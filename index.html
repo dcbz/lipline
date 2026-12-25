@@ -46,6 +46,15 @@
   #summary { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; z-index: 20; background: rgba(4,16,24,.55); backdrop-filter: blur(3px); }
   #summaryTxt { background: #0c2c3a; border: 1px solid #2f6d82; border-radius: 14px; padding: 30px 46px; font-size: 17px; line-height: 1.9; text-align: center; }
   #summaryTxt .num { color: #ffd76e; font-weight: 800; font-size: 22px; }
+  /* ---------- loading card ---------- */
+  #loadOverlay { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center;
+    background: radial-gradient(ellipse at 50% 120%, #0a3348 0%, #06131c 65%); z-index: 40; text-align: center; }
+  #loadOverlay .lt { font-size: 15px; letter-spacing: 6px; margin-bottom: 24px; color: #bfe8f2; }
+  #loadBarWrap { width: 300px; height: 4px; background: rgba(255,255,255,.12); border-radius: 2px; overflow: hidden; }
+  #loadBar { height: 100%; width: 40%; border-radius: 2px; background: linear-gradient(90deg, transparent, #57d9ff, #ffe9a8, transparent);
+    animation: loadslide 1.15s ease-in-out infinite; }
+  @keyframes loadslide { 0% { transform: translateX(-110%); } 100% { transform: translateX(360%); } }
+  #loadOverlay .ls { margin-top: 18px; font-size: 11.5px; opacity: .5; letter-spacing: 2px; }
 </style>
 </head>
 <body>
@@ -63,6 +72,12 @@
     <kbd>W</kbd>/<kbd>↑</kbd> paddle &nbsp; <kbd>A</kbd><kbd>D</kbd>/arrows <b>or mouse</b> steer &nbsp; <kbd>S</kbd> brake &nbsp; <kbd>Shift</kbd> sprint &nbsp; <kbd>E</kbd> slash / hit the lip &nbsp; <kbd>Space</kbd> duck-dive &nbsp; <kbd>R</kbd> respawn &nbsp; <kbd>M</kbd> mute<br>
     Catch the shoulder of a set to drop in — trim down the fall line, use the ramp sections, and find the barrel where the lip pitches over the bar.
   </div>
+</div>
+
+<div id="loadOverlay">
+  <div class="lt">BUILDING THE OCEAN…</div>
+  <div id="loadBarWrap"><div id="loadBar"></div></div>
+  <div class="ls">RUNNING THE SHALLOW-WATER SOLVER · SEEDING A FRESH SWELL TRAIN</div>
 </div>
 
 <div id="hud">

@@ -467,6 +467,7 @@ function beginRide(waveH, wedge) {
   if (wedge) score('WEDGE CAUGHT', 180);
   else if (waveH > 2.6) score('BIG WAVE', 120);
   audio.thud(clamp(waveH / 3, 0.2, 1));
+  post.flash = 0.3; audio.whoosh(0.55, 1500);
 }
 function endRide(reason) {
   if (rider.rideScore > 0) {
@@ -486,6 +487,7 @@ function wipeout(reason) {
   combo.n = 0;
   banner('WIPEOUT — ' + reason, 'bad');
   audio.thud(1.1); camera.shake = 1;
+  post.red = 1; post.flash = 0.22; post.wet = Math.max(post.wet, 0.8); audio.whoosh(1, 900);
 }
 
 let lastEtaFrame = 0;
@@ -670,6 +672,7 @@ function riderStep(dt) {
     r.mode = (tt.inTube && tt.tb && tt.tb.r > 4.5) ? 'tube' : 'ride';
     r.tubeD = tt.d; r.tubeCover = tt.cover; r.curTube = tt.tb;
     if (r.mode === 'tube') {
+      if (!wasTube) { audio.whoosh(0.8, 320); post.flash = 0.12; }
       session.tubes += wasTube ? 0 : 1;
       score('IN THE TUBE', 30);
       r.breath = clamp(r.breath - dt * 0.10, 0, 1);
@@ -740,6 +743,7 @@ let seaU = null;
 let ringMeshes = [];
 let camPos, camLook, camState = { x: 0, y: 3, z: -8 };
 let camera = { shake: 0, slowmo: 0, fov: 62 };
+let introT = 0;   // cinematic opening pan (seconds left)
 let frameDt = 1 / 60;
 const sunDir = [-0.38, 0.21, 0.66];   // low NW sun, ahead of the usual lineup view — backlit crests
 { const l = Math.hypot(...sunDir); sunDir[0] /= l; sunDir[1] /= l; sunDir[2] /= l; }
@@ -827,21 +831,37 @@ void main(){
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 }`;
 
+// Shared atmosphere: same sky (with clouds) painted by the dome AND mirrored in the water
+const SKY_GLSL = `
+float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y); }
+float fbm2(vec2 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * vnoise(p); p = p * 2.03 + vec2(3.1, -1.7); a *= 0.5; } return s; }
+vec3 skyCol(vec3 d){
+  float h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
+  vec3 zen = vec3(0.16, 0.36, 0.62);
+  vec3 hor = vec3(0.90, 0.76, 0.62);
+  vec3 c = mix(hor, zen, pow(h, 0.8));
+  float sd = max(dot(d, uSun), 0.0);
+  c += vec3(1.0, 0.80, 0.55) * pow(sd, 6500.0) * 4.0;
+  c += vec3(1.0, 0.62, 0.34) * pow(sd, 7.0) * 0.35 * smoothstep(-0.1, 0.3, d.y);
+  c += vec3(1.0, 0.72, 0.46) * pow(sd, 1.6) * 0.12;
+  if (d.y > 0.015) {
+    vec2 p = d.xz / (d.y + 0.16) * 0.16 + vec2(uT * 0.004, uT * 0.002);
+    float w = fbm2(p * 0.9 + fbm2(p * 1.7 + vec2(uT * 0.01, 0.0)) * 0.7);
+    float cl = smoothstep(0.42, 0.72, w);
+    vec3 cc = mix(vec3(0.55, 0.60, 0.68), vec3(1.0, 0.96, 0.90), cl);
+    cc += vec3(0.9, 0.55, 0.3) * pow(sd, 3.0) * 0.5 * cl;
+    c = mix(c, cc, cl * 0.75 * smoothstep(0.015, 0.16, d.y));
+  }
+  return c;
+}`;
+
 const SEA_FS = `
 precision highp float;
 varying vec3 vW; varying vec3 vN; varying float vEta; varying float vBrk; varying float vFoam; varying float vD; varying float vCurl;
 uniform vec3 uSun; uniform vec3 uCamPos; uniform float uFogD; uniform vec3 uFogCol; uniform float uT;
-vec3 skyCol(vec3 d){
-  float h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
-  vec3 zen = vec3(0.22, 0.42, 0.66);
-  vec3 hor = vec3(0.88, 0.79, 0.66);
-  vec3 c = mix(hor, zen, pow(h, 0.8));
-  float sd = max(dot(d, uSun), 0.0);
-  c += vec3(1.0, 0.78, 0.5) * pow(sd, 4200.0) * 3.0;
-  c += vec3(1.0, 0.62, 0.32) * pow(sd, 7.0) * 0.32 * smoothstep(-0.08, 0.3, d.y);
-  c += vec3(1.0, 0.7, 0.45) * pow(sd, 2.0) * 0.10;
-  return c;
-}
+${SKY_GLSL}
 void main(){
   vec3 n = normalize(vN);
   float dist = length(uCamPos - vW);
@@ -889,21 +909,8 @@ void main(){
 }`;
 
 const SKY_VS = `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
-const SKY_FS = `precision highp float; varying vec3 vDir; uniform vec3 uSun;
-vec3 skyCol(vec3 d){
-  float h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
-  vec3 zen = vec3(0.22, 0.42, 0.66);
-  vec3 hor = vec3(0.88, 0.79, 0.66);
-  vec3 c = mix(hor, zen, pow(h, 0.8));
-  float sd = max(dot(d, uSun), 0.0);
-  c += vec3(1.0, 0.78, 0.5) * pow(sd, 4200.0) * 3.0;
-  c += vec3(1.0, 0.62, 0.32) * pow(sd, 7.0) * 0.32 * smoothstep(-0.08, 0.3, d.y);
-  c += vec3(1.0, 0.7, 0.45) * pow(sd, 2.0) * 0.10;
-  // clouds
-  float cl = smoothstep(0.45, 0.75, fract(sin(dot(d.xz * 8.0, vec2(12.9898,78.233))) * 43758.5453 * (0.5 + 0.5 * d.y)));
-  c = mix(c, vec3(0.98, 0.93, 0.87), cl * 0.22 * smoothstep(0.02, 0.3, d.y));
-  return c;
-}
+const SKY_FS = `precision highp float; varying vec3 vDir; uniform vec3 uSun; uniform float uT;
+${SKY_GLSL}
 void main(){ gl_FragColor = vec4(skyCol(normalize(vDir)), 1.0); }`;
 
 let P; // particle system
@@ -1255,7 +1262,7 @@ function initThree(canvas) {
 
   // sky dome
   skyMesh = new THREE.Mesh(new THREE.SphereGeometry(5600, 24, 16),
-    new THREE.ShaderMaterial({ uniforms: { uSun: { value: new THREE.Vector3(...sunDir) } }, vertexShader: SKY_VS, fragmentShader: SKY_FS, side: THREE.BackSide, depthWrite: false }));
+    new THREE.ShaderMaterial({ uniforms: { uSun: { value: new THREE.Vector3(...sunDir) }, uT: seaUniforms.uT }, vertexShader: SKY_VS, fragmentShader: SKY_FS, side: THREE.BackSide, depthWrite: false }));
   scene.add(skyMesh);
 
   // horizon disc: open ocean fading to fog beyond the sim domain
@@ -1280,6 +1287,7 @@ function initThree(canvas) {
     ring.visible = false; scene.add(ring); ringMeshes.push(ring);
   }
   buildTubeRoofs();
+  try { buildPostFX(); } catch (e) { console.warn('post-fx unavailable', e); postRT = null; }
 
   buildParticles();
   buildRiderMesh();
@@ -1345,6 +1353,7 @@ function onResize() {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h);
   camera3.aspect = w / h; camera3.updateProjectionMatrix();
+  if (postRT) { postRT.setSize(w, h); post.mat.uniforms.uRes.value.set(w, h); }
 }
 
 /* ---- per-frame texture sync (pack to half-float) ---- */
@@ -1372,20 +1381,24 @@ function updateCamera(dt) {
   const tube = (r.mode === 'tube');
   tx = r.x - Math.cos(a) * 26; tz = r.z - Math.sin(a) * 26; ty = sfc + 9 + spd * 0.25 + envC * 0.30;
   if (tube && r.curTube) {
-    const tr = clamp(r.curTube.r, 4, 34);
-    // chest-cam in the pocket: the exit light shines downwave through the gap under the lip
-    const g3 = gradEta(r.x, r.z); const gl3 = Math.hypot(g3[0], g3[1]) + 1e-5;
+    const tb = r.curTube, tr = clamp(tb.r, 4, 34), pts = tb.pts;
+    // inside the arch: corridor runs along the spine; anchor heights to the SMOOTHED envelope so
+    // raw η spikes in the collapse zone can't shove the cam into the wave wall or above the lip
     let sBest = 0, sd = 1e18;
-    for (let i = 0; i < r.curTube.pts.length; i++) { const q = r.curTube.pts[i]; const ddx = q.x - r.x, ddz = q.z - r.z, dd = ddx * ddx + ddz * ddz; if (dd < sd) { sd = dd; sBest = i; } }
-    const spineY = (smp(eta, r.curTube.pts[sBest].x, r.curTube.pts[sBest].z) + smp(env, r.curTube.pts[sBest].x, r.curTube.pts[sBest].z)) * 0.5;
-    lx = r.x - g3[0] / gl3 * tr * 3.2; lz = r.z - g3[1] / gl3 * tr * 3.2;
-    ly = smp(eta, lx, lz) + tr * 0.3;
-    tx = r.x + g3[0] / gl3 * tr * 0.9; tz = r.z + g3[1] / gl3 * tr * 0.9;
-    ty = spineY + tr * 0.5;
+    for (let i = 0; i < pts.length; i++) { const dx = pts[i].x - r.x, dz = pts[i].z - r.z, d2 = dx * dx + dz * dz; if (d2 < sd) { sd = d2; sBest = i; } }
+    const p0 = pts[sBest], pB = pts[Math.max(0, sBest - 1)], pF = pts[Math.min(pts.length - 1, sBest + 1)];
+    let ax = pF.x - pB.x, az = pF.z - pB.z; const al = Math.hypot(ax, az) + 1e-6; ax /= al; az /= al;
+    const sp = Math.hypot(r.vx, r.vz) + 1e-6, mx = r.vx / sp, mz = r.vz / sp;
+    if (ax * mx + az * mz < 0) { ax = -ax; az = -az; }                       // forward = the way we're traveling
+    const wy = 0.45 * smp(eta, p0.x, p0.z) + 0.55 * smp(env, p0.x, p0.z) - tr * 0.12;  // ring center (roof-anchored)
+    tx = r.x - mx * tr * 0.55; tz = r.z - mz * tr * 0.55;
+    ty = wy + tr * 0.42 + clamp((r.y || 0) - wy, -tr * 0.32, tr * 0.14);     // ride the pocket, but stay inside the dome
+    lx = p0.x + ax * tr * 3.2 + mx * tr * 0.9; lz = p0.z + az * tr * 3.2 + mz * tr * 0.9;
+    ly = wy + tr * 0.5;
   } else if (r.mode === 'ride' || r.mode === 'air') {
     // low skim cam just behind the pocket, pitched UP so the pitching crest towers against the sky
-    const back = clamp(13 + spd * 0.45, 13, 30);
-    const up = 6.5 + spd * 0.22 + envC * 0.26;
+    const back = clamp(12 + spd * 0.35, 12, 20);
+    const up = 5.5 + spd * 0.16 + envC * 0.18;
     tx = r.x - Math.cos(a) * back; tz = r.z - Math.sin(a) * back; ty = sfc + up;
     const ahead = back + 85;
     lx = r.x + Math.cos(a) * ahead; lz = r.z + Math.sin(a) * ahead;
@@ -1397,15 +1410,27 @@ function updateCamera(dt) {
   }
   // keep camera above water & inside domain
   if (!tube) {
-    // lift over any swell crest standing between us and the rider (the "behind the wave" fix)
+    // lift over any swell crest standing between us and the rider (the "behind the wave" fix).
+    // riding: the line of sight runs along the shoulder, so a light skim clears it —
+    // big lifts turn the shot into a drone and murder the sense of scale
     let m = smp(eta, tx, tz);
     for (let s = 1; s <= 6; s++) {
       const t = s / 7;
       m = Math.max(m, smp(eta, tx + (r.x - tx) * t, tz + (r.z - tz) * t));
     }
-    ty = Math.max(ty, m + 4.5 + spd * 0.1);
+    const lift = (r.mode === 'paddle' || r.mode === 'wipeout') ? 4.5 + spd * 0.1 : 2.2;
+    ty = Math.max(ty, m + lift);
   }
   tx = clamp(tx, -L2 + 40, L2 - 40); tz = clamp(tz, -L2 + 40, L2 + 250);
+  // cinematic opening: a wide drone over the swell that swoops in behind the rider
+  if (introT > 0) {
+    introT = Math.max(0, introT - dt);
+    const e = clamp(introT / 6.5, 0, 1), s = e * e * (3 - 2 * e);
+    tx = lerp(tx, r.x + Math.cos(a) * 210, s);        // out in front, on the open swell
+    tz = lerp(tz, r.z - 240, s);                      // offshore side
+    ty = lerp(ty, smp(eta, r.x, r.z) + 75, s);         // high establishing shot
+    lx = lerp(lx, r.x, s); lz = lerp(lz, r.z, s); ly = lerp(ly, surfY + 8, s);
+  }
   const k = clamp(dt * 4.5, 0, 1);
   camState.x = lerp(camState.x, tx, k); camState.y = lerp(camState.y, ty, k); camState.z = lerp(camState.z, tz, k);
   camera.shake = Math.max(0, camera.shake - dt * 1.6);
@@ -1417,7 +1442,7 @@ function updateCamera(dt) {
   camera3.lookAt(camLook);
   const bank = clamp((r.rail || 0) * 0.055 + (r.mode === 'air' ? Math.sin(r.spin) * 0.035 : 0), -0.085, 0.085);
   camera3.rotateZ(bank);
-  const fovT = tube ? 95 : (r.mode === 'air' ? 78 : 70);
+  const fovT = introT > 0 ? 86 : (tube ? 95 : (r.mode === 'air' ? 78 : 70));
   camera3.fov = lerp(camera3.fov, fovT, dt * 2.5); camera3.updateProjectionMatrix();
   skyMesh.position.set(camera3.position.x, 0, camera3.position.z);
   seaNear.position.set(Math.round(r.x / DX) * DX, 0, Math.round(r.z / DX) * DX);
@@ -1515,7 +1540,9 @@ const audio = { ctx: null, windGain: null, hissGain: null, tubeGain: null, maste
       s.connect(f); f.connect(g); g.connect(audio.master); s.start();
       return g;
     };
-    audio.master = ctx.createGain(); audio.master.gain.value = 0.5; audio.master.connect(ctx.destination);
+    audio.master = ctx.createGain(); audio.master.gain.value = 0.5;
+    audio.muffle = ctx.createBiquadFilter(); audio.muffle.type = 'lowpass'; audio.muffle.frequency.value = 20000;
+    audio.master.connect(audio.muffle); audio.muffle.connect(ctx.destination);
     audio.rumbleGain = mk(110, 'lowpass');
     audio.hissGain = mk(1600, 'highpass');
     audio.tubeGain = mk(70, 'lowpass');
@@ -1532,6 +1559,20 @@ const audio = { ctx: null, windGain: null, hissGain: null, tubeGain: null, maste
     audio.hissGain.gain.setTargetAtTime(fin(clamp((spd - 12) * 0.012, 0, 0.5) + (rider.duck > 0.5 ? 0.18 : 0), 0), audio.ctx.currentTime, 0.12);
     const inTube = rider.mode === 'tube';
     audio.tubeGain.gain.setTargetAtTime(inTube ? 0.75 : 0, audio.ctx.currentTime, 0.15);
+    audio.muffle.frequency.setTargetAtTime(inTube ? 420 : (rider.duck > 0.6 ? 900 : 20000), audio.ctx.currentTime, 0.2);
+  },
+  whoosh(v, f0) {                       // swept noise burst — drop-ins, wipeouts, big sprays
+    if (!audio.ctx) return;
+    const ctx = audio.ctx, t = ctx.currentTime;
+    const s = ctx.createBufferSource(); s.buffer = audio.src;
+    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 0.8;
+    f.frequency.setValueAtTime(f0, t);
+    f.frequency.exponentialRampToValueAtTime(Math.max(120, f0 * 0.22), t + 0.65);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.001, v * 0.5), t + 0.07);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
+    s.connect(f); f.connect(g); g.connect(audio.master); s.start(); s.stop(t + 0.75);
   },
   thud(v) {
     if (!audio.ctx) return;
@@ -1563,6 +1604,7 @@ function bindInput() {
   };
   window.addEventListener('keydown', (e) => {
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+    introT = 0;                      // any input skips the opening pan
     set(e.code, 1);
     if (e.code === 'Space') input.duck = 1;
     if (e.code === 'KeyR') { endRide('reset'); riderReset(); }
@@ -1575,7 +1617,85 @@ function bindInput() {
   });
 }
 
-/* ---- tube roof: an open lip sheet swept along each barrel's live spine ---- */
+/* ---- post-processing: grade, vignette, speed smear, lens water, wipeout flash ---- */
+let postRT, postScene, postCam, postQuad;
+let post = { speed: 0, wet: 0, red: 0, flash: 0 };
+function buildPostFX() {
+  const w = window.innerWidth, h = window.innerHeight;
+  postRT = new THREE.WebGLRenderTarget(w, h, {
+    minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+    format: THREE.RGBAFormat, type: THREE.HalfFloatType,
+  });
+  if ('samples' in postRT) postRT.samples = 4;   // MSAA into the target (WebGL2)
+  postScene = new THREE.Scene();
+  postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      tMap: { value: postRT.texture },
+      uRes: { value: new THREE.Vector2(w, h) },
+      uT: { value: 0 }, uSpeed: { value: 0 }, uWet: { value: 0 }, uRed: { value: 0 }, uFlash: { value: 0 },
+      uSunScreen: { value: new THREE.Vector2(0.5, 0.4) },
+    },
+    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy * 2.0, 0.0, 1.0); }`,
+    fragmentShader: `precision highp float;
+      varying vec2 vUv;
+      uniform sampler2D tMap; uniform vec2 uRes; uniform float uT, uSpeed, uWet, uRed, uFlash; uniform vec2 uSunScreen;
+      float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      void main(){
+        vec2 cc = vUv - 0.5; float r2 = dot(cc, cc);
+        vec3 col = texture2D(tMap, vUv).rgb;
+        // radial speed smear toward the center of frame
+        float sm = uSpeed * 0.14;
+        if (sm > 0.001) {
+          vec3 acc = vec3(0.0);
+          for (int i = 0; i < 5; i++) acc += texture2D(tMap, 0.5 + cc * (1.0 - sm * (0.2 + 0.2 * float(i)))).rgb;
+          col = mix(col, acc / 5.0, clamp(uSpeed, 0.0, 1.0) * 0.55);
+        }
+        // anamorphic sun streak + bloom-ish glints
+        float sun = texture2D(tMap, vec2(uSunScreen.x, uSunScreen.y)).g;
+        // lens water: small refractive droplets that bead, glint and slide down
+        if (uWet > 0.02) {
+          for (int i = 0; i < 9; i++) {
+            float fi = float(i);
+            float seedx = h21(vec2(fi, 1.3)), seedy = h21(vec2(fi, 7.7));
+            float rad = (0.004 + 0.009 * h21(vec2(fi, 3.1))) * (0.45 + 0.55 * uWet);
+            float slide = fract(seedy + uT * (0.02 + 0.10 * h21(vec2(fi, 9.2))));
+            vec2 c = vec2(mix(0.05, 0.95, seedx), 1.08 - slide * 1.2);
+            float skyFade = 1.0 - 0.8 * smoothstep(0.52, 0.85, c.y);       // spray beads the water half of frame
+            float wb = uWet * skyFade;
+            if (wb < 0.02) continue;
+            vec2 d = (vUv - c) * vec2(uRes.y / uRes.x, 1.0);
+            float dist = length(d);
+            if (dist < rad) {
+              float nn = dist / rad;
+              vec2 off = d * (0.10 - 0.45 * nn * nn);                      // gentle magnifier, bends at the rim
+              col = mix(col, texture2D(tMap, vUv + off).rgb * vec3(1.02, 1.04, 1.07), wb * 0.4 * (1.0 - smoothstep(0.55, 1.0, nn)));
+              col += vec3(0.9, 0.96, 1.0) * pow(nn, 10.0) * wb * 0.22;     // faint rim glint
+              col *= 1.0 - 0.10 * wb * (1.0 - nn);                         // soft core shadow
+            }
+          }
+        }
+        // cinematic vignette
+        col *= 1.0 - 0.5 * smoothstep(0.22, 0.85, r2 * 1.7);
+        // split tone: cool the shadows, warm the highlights
+        float lum = dot(col, vec3(0.299, 0.587, 0.114));
+        col = mix(col, col * vec3(0.80, 1.03, 1.08), 0.4 * (1.0 - smoothstep(0.0, 0.5, lum)));
+        col = mix(col, col * vec3(1.08, 1.0, 0.86), 0.35 * smoothstep(0.5, 1.0, lum));
+        // soft filmic toe
+        col = clamp(col, 0.0, 1.0); col = col * col * (3.0 - 2.0 * col) * 0.5 + col * 0.5;
+        // wipeout red throb + white flash on impact
+        col = mix(col, vec3(1.0, 0.22, 0.12) * max(lum, 0.2), uRed * 0.5 * smoothstep(0.02, 0.7, r2));
+        col += vec3(1.0) * uFlash;
+        // film grain
+        col += (h21(gl_FragCoord.xy + fract(uT) * vec2(17.3, 9.1)) - 0.5) * 0.014;
+        gl_FragColor = vec4(col, 1.0);
+      }`,
+  });
+  postQuad = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
+  postQuad.frustumCulled = false;
+  postScene.add(postQuad);
+  post.mat = mat;
+}
 let tubeRoofs = [];
 const TRINGS = 16, TARC = 13;
 const ROOF_A0 = 0.75, ROOF_A1 = Math.PI + 0.12;   // lip tip (airborne) → back seam into the face
@@ -1705,7 +1825,23 @@ function gameLoop(now) {
   syncTextures();
   if (seaU) seaU.uT.value = simT;
   audio.update(dt);
-  renderer.render(scene, camera3);
+  // ---- post chain: scene → HDR target → grade/smear/wet lens → screen ----
+  if (postRT) {
+    const spd = Math.hypot(rider.vx, rider.vz);
+    const inTube = rider.mode === 'tube';
+    const wetT = inTube ? 1 : (rider.mode === 'wipeout' ? 0.75 : (smp(brk, rider.x, rider.z) > 0.7 ? 0.4 : 0));
+    post.wet += (wetT - post.wet) * clamp(rawDt * (wetT > post.wet ? 7 : 0.55), 0, 1);
+    post.speed += ((clamp((spd - 12) / 16, 0, 1) * 0.7 + (inTube ? 0.5 : 0)) - post.speed) * clamp(rawDt * 2.2, 0, 1);
+    post.red = Math.max(0, post.red - rawDt * 0.85);
+    post.flash = Math.max(0, post.flash - rawDt * 3.2);
+    const pu = post.mat.uniforms;
+    pu.uT.value = simT; pu.uSpeed.value = post.speed; pu.uWet.value = post.wet;
+    pu.uRed.value = post.red; pu.uFlash.value = post.flash;
+    renderer.setRenderTarget(postRT);
+    renderer.render(scene, camera3);
+    renderer.setRenderTarget(null);
+    renderer.render(postScene, postCam);
+  } else renderer.render(scene, camera3);
   updateHUD();
   updateMinimap();
 }
@@ -1730,15 +1866,25 @@ function startGame(spotKey) {
   buildSponge();
   refreshSand();
   riderReset();
-  // warm-up: run the sim so a first set is already in the pipeline
+  if (HEADLESS) { finishStartGame(); return; }
+  // paint the loading card first — the warm-up below blocks the main thread for a second
+  document.getElementById('startOverlay').style.display = 'none';
+  const lov = document.getElementById('loadOverlay');
+  if (lov) lov.style.display = 'flex';
+  setTimeout(finishStartGame, 90);
+}
+function finishStartGame() {
   // warm up: fill the 2400 m domain with the swell train (big dt to save real time)
   for (let s = 0; s < 620; s++) { etaPrev.set(eta); simStep(0.16); simStep(0.16); updateFields(0.32); updateSwellEnvelope(0.32); }
   started = true;
   if (!HEADLESS) {
     audio.init();
     document.getElementById('startOverlay').style.display = 'none';
+    const lov = document.getElementById('loadOverlay'); if (lov) lov.style.display = 'none';
     document.getElementById('hud').style.display = 'block';
     rafLast = performance.now();
+    const q = new URLSearchParams(location.search);
+    introT = q.get('auto') ? 0 : 6.5;   // rigs with ?auto skip the opening pan
   }
 }
 function buildSponge() {

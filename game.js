@@ -476,6 +476,9 @@ function endRide(reason) {
   }
   rider.engaged = false; rider.rideScore = 0;
   if (rider.mode !== 'wipeout') rider.mode = 'paddle';
+  // never strand the rider inside the impact zone/beach: auto-return to the lineup
+  const dOut = smp(D, rider.x, rider.z);
+  if (dOut < 22 || rider.z > Z_SHORE - 320) { banner('PADDLE BACK OUT', 'good'); riderReset(); }
 }
 function wipeout(reason) {
   if (rider.mode === 'wipeout') return;
@@ -537,7 +540,7 @@ function riderStep(dt) {
   const steerT = kbd !== 0 ? kbd : mAct;
   steerSm += (steerT - steerSm) * clamp(dt * 7, 0, 1);
   const steer = steerSm;
-  const fs = clamp(spd / 22, 0.3, 1);
+  const fs = clamp(spd / 14, 0.4, 1);
 
   if (r.mode === 'air') {
     r.x += r.vx * dt; r.z += r.vz * dt;
@@ -558,7 +561,7 @@ function riderStep(dt) {
       if (r.airCleared && r.airT > 0.35) score(r.airT > 0.9 ? 'BIG AIR' : 'AIR', Math.round(20 + r.airT * 55));
       if (r.airSpin > 5.5) score('FULL ROTATION', 30);
       r.airSpin = 0;
-      if (impact > 20 || (slopeLand > 0.85 && r.airCleared)) {
+      if (impact > 26 || (slopeLand > 1.3 && r.airCleared)) {
         wipeout('bad landing');
       } else {
         r.mode = r.engaged ? 'ride' : 'paddle'; r.spin = 0;
@@ -581,10 +584,10 @@ function riderStep(dt) {
 
   if (r.mode === 'paddle') {
     // heading + paddle thrust
-    r.heading += steer * 2.0 * dt * clamp(spd / 8 + 0.4, 0.4, 1);
+    r.heading += steer * 2.2 * dt * clamp(spd / 5 + 0.4, 0.4, 1);
     if (input.dn) r.heading += 0;
-    const thrust = (input.up ? 4.6 : 0) + (input.boost && input.up ? 2.4 : 0);
-    r.paddleT += dt * (input.up ? 4.5 : 1.2);
+    const thrust = (input.up ? 9.5 : 0) + (input.boost && input.up ? 3.5 : 0);
+    r.paddleT += dt * (input.up ? 5.5 : 1.2);
     r.vx += Math.cos(r.heading) * thrust * dt; r.vz += Math.sin(r.heading) * thrust * dt;
     // mild slope pull (floating); a free body is carried by the crest it sits on
     const crestGate = sstep(0.3, 0.75, eR / Math.max(3, envR + 0.2));
@@ -613,10 +616,13 @@ function riderStep(dt) {
       r.heldT += dt * brkR;
       if (r.heldT > 1.15) { wipeout('held down'); r.heldT = 0; return; }
     } else r.heldT = Math.max(0, r.heldT - dt * 0.8);
+    // stuck in the shallows inside (can't paddle out through foam): auto-return to lineup
+    if (dR < 9 && spd < 2.5) { r.flatT += dt; if (r.flatT > 5) { banner('PADDLE BACK OUT', 'good'); riderReset(); return; } }
+    else r.flatT = 0;
     if (r.duck > 0.6 && brkR > 1.0) { r.vz += dt * 5 * dnz; r.vx += dt * 5 * dnx; } // pushed through
   } else if (r.mode === 'ride' || r.mode === 'tube') {
     // ---- the physics core: gravity along the free surface ----
-    const slopeK = 0.75;
+    const slopeK = 1.0;
     r.vx += -G0 * g[0] * slopeK * dt;
     r.vz += -G0 * g[1] * slopeK * dt;
     const dvx = r.vx - uwx, dvz = r.vz - uwz, ds = Math.hypot(dvx, dvz);
@@ -624,7 +630,7 @@ function riderStep(dt) {
     r.vx -= Cd * ds * dvx * dt; r.vz -= Cd * ds * dvz * dt;
     // the crest grips you: orbital flow carries a lagging rider with the wave
     const cg2 = sstep(0.3, 0.7, Math.max(0, eR) / Math.max(0.4, envR));
-    const grip = dt * (0.25 + cg2 * 0.9);
+    const grip = dt * (0.35 + cg2 * 1.05);
     r.vx += Math.max(0, uwx - r.vx) * grip;
     r.vz += Math.max(0, uwz - r.vz) * grip;
     // current transport
@@ -683,9 +689,9 @@ function riderStep(dt) {
     if (brkR > 0.8 && tt.cover) r.breath = clamp(r.breath - dt * 0.2, 0, 1);
     else r.breath = clamp(r.breath + dt * 0.25, 0, 1);
 
-    // air off the ramp: fast, on the crest, and the surface is shooting you upward (never out of a barrel)
-    if (r.mode !== 'tube' && r.vy > 20 && sv > 16 && eR > 0.5 * Math.max(3, envR)) {
-      r.mode = 'air'; r.airT = 0; r.airCleared = false; r.airSpin = 0; r.vy = Math.min(24, r.vy * 0.9 + 3);
+    // air off the ramp: only a genuine high-speed lip hit — not merely riding a steep face
+    if (r.mode !== 'tube' && r.vy > 26 && sv > 28 && eR > 0.6 * Math.max(3, envR) && brkR < 1.1) {
+      r.mode = 'air'; r.airT = 0; r.airCleared = false; r.airSpin = 0; r.vy = Math.min(21, r.vy * 0.62);
       return;
     }
     // trick (E)
@@ -1364,8 +1370,7 @@ function updateCamera(dt) {
   const sfc = (r.mode === 'air') ? Math.max(surfY, r.y) : surfY;   // during an air, anchor to the rider, not the trough
   const envC = smp(env, r.x, r.z);      // local wave amplitude — the camera must clear this
   const tube = (r.mode === 'tube');
-  const back = tube ? 14 : clamp(22 + spd * 0.9, 22, 60);
-  tx = r.x - Math.cos(a) * back; tz = r.z - Math.sin(a) * back; ty = sfc + 15 + spd * 0.5;
+  tx = r.x - Math.cos(a) * 26; tz = r.z - Math.sin(a) * 26; ty = sfc + 9 + spd * 0.25 + envC * 0.30;
   if (tube && r.curTube) {
     const tr = clamp(r.curTube.r, 4, 34);
     // chest-cam in the pocket: the exit light shines downwave through the gap under the lip
@@ -1378,11 +1383,17 @@ function updateCamera(dt) {
     tx = r.x + g3[0] / gl3 * tr * 0.9; tz = r.z + g3[1] / gl3 * tr * 0.9;
     ty = spineY + tr * 0.5;
   } else if (r.mode === 'ride' || r.mode === 'air') {
-    // close chase just above the shoulder, pitched down the line so the pitching crest looms over the rider
-    lx = r.x + Math.cos(a) * 60; lz = r.z + Math.sin(a) * 60;
-    ly = surfY - envC * 0.25;
+    // low skim cam just behind the pocket, pitched UP so the pitching crest towers against the sky
+    const back = clamp(13 + spd * 0.45, 13, 30);
+    const up = 6.5 + spd * 0.22 + envC * 0.26;
+    tx = r.x - Math.cos(a) * back; tz = r.z - Math.sin(a) * back; ty = sfc + up;
+    const ahead = back + 85;
+    lx = r.x + Math.cos(a) * ahead; lz = r.z + Math.sin(a) * ahead;
+    ly = surfY + envC * 0.9 + 8;
   } else {
-    lx = r.x + Math.cos(a) * 22; lz = r.z + Math.sin(a) * 22; ly = surfY - 1.5;   // keep the rider in frame at the lineup
+    // lineup cam: sit near the water on the swell, nose of the board ahead, horizon + oncoming walls high
+    lx = r.x + Math.cos(a) * 70; lz = r.z + Math.sin(a) * 70;
+    ly = surfY + envC * 0.55 + 5;
   }
   // keep camera above water & inside domain
   if (!tube) {
@@ -1392,7 +1403,7 @@ function updateCamera(dt) {
       const t = s / 7;
       m = Math.max(m, smp(eta, tx + (r.x - tx) * t, tz + (r.z - tz) * t));
     }
-    ty = Math.max(ty, m + 10 + envC * 0.5);
+    ty = Math.max(ty, m + 4.5 + spd * 0.1);
   }
   tx = clamp(tx, -L2 + 40, L2 - 40); tz = clamp(tz, -L2 + 40, L2 + 250);
   const k = clamp(dt * 4.5, 0, 1);
@@ -1406,7 +1417,7 @@ function updateCamera(dt) {
   camera3.lookAt(camLook);
   const bank = clamp((r.rail || 0) * 0.055 + (r.mode === 'air' ? Math.sin(r.spin) * 0.035 : 0), -0.085, 0.085);
   camera3.rotateZ(bank);
-  const fovT = tube ? 92 : (r.mode === 'air' ? 74 : 62);
+  const fovT = tube ? 95 : (r.mode === 'air' ? 78 : 70);
   camera3.fov = lerp(camera3.fov, fovT, dt * 2.5); camera3.updateProjectionMatrix();
   skyMesh.position.set(camera3.position.x, 0, camera3.position.z);
   seaNear.position.set(Math.round(r.x / DX) * DX, 0, Math.round(r.z / DX) * DX);

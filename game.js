@@ -1,0 +1,1794 @@
+'use strict';
+/* =====================================================================
+   LIPLINE — a physics-based bodyboarding game
+   Shallow-water-equation ocean · dynamic sandbars · wedges · barrels
+   ===================================================================== */
+const HEADLESS = (typeof window === 'undefined');
+
+/* ============================= 0. utils ============================= */
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => v < a ? a : (v > b ? b : v);
+const lerp = (a, b, t) => a + (b - a) * t;
+const sstep = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
+
+// seeded hash noise
+function hash2(x, y, s) {
+  let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(s | 0, 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16;
+  return (h >>> 0) / 4294967295;
+}
+function vnoise(x, y, s) {
+  const xi = Math.floor(x), yi = Math.floor(y), tx = x - xi, ty = y - yi;
+  const u = tx * tx * (3 - 2 * tx), v = ty * ty * (3 - 2 * ty);
+  const a = hash2(xi, yi, s), b = hash2(xi + 1, yi, s), c = hash2(xi, yi + 1, s), d = hash2(xi + 1, yi + 1, s);
+  return lerp(lerp(a, b, u), lerp(c, d, u), v);
+}
+function fbm(x, y, s) { return vnoise(x, y, s) * 0.55 + vnoise(x * 2.1, y * 2.1, s ^ 911) * 0.28 + vnoise(x * 4.3, y * 4.3, s ^ 3131) * 0.17; }
+function sn(x, y, s) { return fbm(x, y, s) * 2 - 1; } // signed fbm, ~[-1,1]
+
+/* ============================ 1. constants =========================== */
+/* BIG-WAVE MODE: everything scaled ~8.4x in length, ~20x in height.
+   A 2400 m domain, 60 m deep offshore water, 15 s groundswell:
+   35-45 m walls breaking over a bar at 5-9 m depth.  */
+const G0 = 9.81;
+const N = 304;               // grid cells per side
+const L = 2400;              // domain side length (m)
+const DX = L / (N - 1), IDX = 1 / DX, L2 = L / 2;
+const NN = N * N;
+const Z_SHORE = 1080;        // world z where still depth reaches zero (beach)
+const WORLD0 = -L2;          // cell i -> x = WORLD0 + i*DX
+
+/* ========================= 2. grid fields ============================ */
+const eta = new Float32Array(NN);
+const etaPrev = new Float32Array(NN);
+const D = new Float32Array(NN);     // still-water depth (>=0)
+const U = new Float32Array(NN);     // face velocity x (at face between i-1,i)
+const V = new Float32Array(NN);     // face velocity z
+const U0 = new Float32Array(NN), V0 = new Float32Array(NN);
+const env = new Float32Array(NN);   // wave envelope (max-decay of |eta|)
+const brk = new Float32Array(NN);   // breaking intensity
+const fmd = new Float32Array(NN);   // foam
+const crl = new Float32Array(NN);   // curl / lip mask
+const crest = new Float32Array(NN); // crest-top mask
+const Cu = new Float32Array(NN), Cv = new Float32Array(NN); // mean current (ripps)
+const pTmp = new Float32Array(NN);
+const spX = new Float32Array(N);    // x-edge sponge
+
+let simT = 0;
+
+/* ======================== 3. spots / swell =========================== */
+const SPOTS = {
+  right: { name: 'THE RIGHT', ang1: 18, T1: 18.0, wedge: 0.55, barK: 1.0, peakX: 60, seed0: 7717, desc: 'Punchy right-hand peak over a zig-zag bar. Wedges when the second swell lands.' },
+  slab:  { name: 'SLAB POINT', ang1: -26, T1: 19.5, wedge: 0.30, barK: 1.25, peakX: -20, seed0: 5531, desc: 'Heavy, steep slabs firing over a shallow reef shelf. Big barrels, less room.' },
+  wedge: { name: 'WEDGE REEF', ang1: 8, T1: 17.0, wedge: 0.95, barK: 0.8, peakX: -70, seed0: 9011, desc: 'Two crossing swells. Vertical walls, double-overhead wedges, rocket sections.' },
+};
+let swell = { T1: 18, L1: 506, ang1: 0.28, base: 10, T2: 22, L2w: 754, wedge: 0.5, seed: 1, peakX: 0, barK: 1 };
+
+/* bathymetry generator */
+let bathySeed = 12345;
+function buildBathymetry() {
+  const s = bathySeed;
+  const barZ = 600, barSig = 110, slopeZ = -600;
+  for (let j = 0; j < N; j++) {
+    const z = WORLD0 + j * DX;
+    for (let i = 0; i < N; i++) {
+      const x = WORLD0 + i * DX;
+      let d;
+      if (z < slopeZ) d = 60.0;
+      else d = 60.0 * (1 - Math.pow((z - slopeZ) / (Z_SHORE - slopeZ), 2.0));
+      // longshore zig-zag bar: the plunge zone (crest ~5-8 m)
+      const zig = sn(x * 0.0014 + swell.peakX * 0.0012, 0, s ^ 55); // bar wiggles in z
+      const bz = barZ + zig * 130;
+      const dz = (z - bz) / barSig;
+      d -= (13 * swell.barK + 4 * sn(x * 0.006, z * 0.006, s ^ 91)) * Math.exp(-dz * dz);
+      // reef peak (sandbar bump)
+      const px = swell.peakX + sn(0, 3, s ^ 17) * 150, pz = 700;
+      const rx = (x - px) / 290, rz = (z - pz) / 200;
+      d -= 10 * Math.exp(-(rx * rx + rz * rz));
+      // rip channels: deep slots across the bar at 2 spots
+      for (let c = 0; c < 2; c++) {
+        const cx = px + (c === 0 ? -470 : 410) + sn(c * 7 + 1, 2, s ^ 23) * 70;
+        const q = (x - cx) / 95;
+        d += 9 * Math.exp(-q * q) * sstep(430, 530, z) * (1 - sstep(790, 930, z));
+      }
+      // seabed rubble
+      d -= 0.6 * sn(x * 0.0025 + 11, z * 0.0025, s ^ 451);
+      // submerged shelf: the bar stays wet (min ~4.5 m), beach shallows naturally
+      if (z < Z_SHORE - 110) d = Math.max(d, 4.5);
+      D[i + j * N] = Math.max(0, d);
+    }
+  }
+}
+
+/* ============================ 4. sampling ============================ */
+function smp(f, x, z) {
+  let gx = (x - WORLD0) * IDX - 0.5, gz = (z - WORLD0) * IDX - 0.5;
+  gx = clamp(gx, 0, N - 1.001); gz = clamp(gz, 0, N - 1.001);
+  const i = gx | 0, j = gz | 0, tx = gx - i, tz = gz - j, k = i + j * N;
+  const a = f[k], b = f[k + 1], c = f[k + N], d = f[k + N + 1];
+  return (a * (1 - tx) + b * tx) * (1 - tz) + (c * (1 - tx) + d * tx) * tz;
+}
+function cellIdx(x, z) {
+  const i = clamp(((x - WORLD0) * IDX - 0.5 + 0.5) | 0, 0, N - 1);
+  const j = clamp(((z - WORLD0) * IDX - 0.5 + 0.5) | 0, 0, N - 1);
+  return i + j * N;
+}
+function gradEta(x, z) { // returns [gx, gz] in eta-per-metre
+  const i = clamp(((x - WORLD0) * IDX) | 0, 1, N - 2), j = clamp(((z - WORLD0) * IDX) | 0, 1, N - 2);
+  const k = i + j * N;
+  return [(eta[k + 1] - eta[k - 1]) * 0.5 * IDX, (eta[k + N] - eta[k - N]) * 0.5 * IDX];
+}
+function faceVel(x, z) { // bilinear-ish average of face velocities -> [u,v]
+  const i = clamp(((x - WORLD0) * IDX) | 0, 1, N - 2), j = clamp(((z - WORLD0) * IDX) | 0, 1, N - 2);
+  const k = i + j * N;
+  return [0.25 * (U[k] + U[k + 1] + U[k - N] + U[k + 1 - N]), 0.25 * (V[k] + V[k + N] + V[k - 1] + V[k + N - 1])];
+}
+
+/* =========================== 5. wave maker =========================== */
+let setEnv1 = 0.7, setEnv2 = 0.5, bigOne = 0;
+function updateSwellEnvelope(dt) {
+  const t = simT;
+  const n1 = fbm(t * 0.021, 0.5, swell.seed ^ 3);
+  const target = clamp(0.5 + n1 * 1.05, 0.42, 1.4);
+  setEnv1 += (target - setEnv1) * clamp(dt * 0.5, 0, 1);
+  bigOne = Math.max(0, setEnv1 - 1.05) * 0.5;
+  const n2 = fbm(t * 0.013 + 40, 7.7, swell.seed ^ 77);
+  setEnv2 = clamp((n2 - 0.5) * 2.0, 0, 1) * swell.wedge;
+}
+function genSouth(x, t) {
+  const A = swell.base * (setEnv1 + bigOne);
+  const phi = TAU * (t / swell.T1 + x * Math.sin(swell.ang1) / swell.L1) + 0.9;
+  // Stokes-like: peaked crest, flat trough
+  let w = A * (Math.sin(phi) + 0.09 * Math.sin(2 * phi + 0.6) + 0.03 * Math.sin(3 * phi) + 0.04 * Math.pow(Math.max(0, Math.sin(phi)), 3));
+  w *= 0.85 + 0.45 * fbm(x * 0.0022 + t * 0.008, 3.3, swell.seed ^ 11); // grouping
+  return w;
+}
+function genWest(x, z, t) {
+  const A = swell.base * 0.85 * setEnv2;
+  const phi = TAU * (t / swell.T2 + (z - x * 0.42) / swell.L2w);
+  return A * Math.sin(phi);
+}
+
+/* ======================= 6. solver step (SWE) ======================== */
+function simStep(dt) {
+  // -- momentum -------------------------------------------------------
+  // U faces: i in [1, N-2] interior; i=0 (domain edge) and i=N-1 (east wall) kept 0
+  for (let j = 0; j < N; j++) {
+    const jN = j * N;
+    U[jN] = 0; U[jN + N - 1] = 0;
+    for (let i = 1; i < N - 1; i++) {
+      const k = jN + i;
+      let u = U[k] - dt * G0 * (eta[k] - eta[k - 1]) * IDX;
+      const hb = (Math.max(0, brk[k]) + Math.max(0, brk[k - 1])) * 0.5;
+      u *= Math.max(0, 1 - dt * 2.2 * Math.max(0, hb - 0.85) * (crest[k] + crest[k - 1]) * 0.5);
+      const hA = 0.5 * (D[k] + D[k - 1]) + 0.25 * (eta[k] + eta[k - 1]);
+      if (hA < 0.04) u = 0;
+      // weak x-diffusion to quiet the computational mode
+      u += 0.0015 * (U[k + 1] + U[k - 1] - 2 * u);
+      U[k] = u;
+    }
+  }
+  for (let j = 1; j < N - 1; j++) {
+    const jN = j * N;
+    for (let i = 0; i < N; i++) {
+      const k = jN + i;
+      let v = V[k] - dt * G0 * (eta[k] - eta[k - N]) * IDX;
+      const hb = (Math.max(0, brk[k]) + Math.max(0, brk[k - N])) * 0.5;
+      const cm = (crest[k] + crest[k - N]) * 0.5;
+      v *= Math.max(0, 1 - dt * 2.6 * Math.max(0, hb - 0.85) * cm);
+      const hA = 0.5 * (D[k] + D[k - N]) + 0.25 * (eta[k] + eta[k - N]);
+      if (hA < 0.04) v = 0;
+      v += 0.0015 * (V[k + N] + V[k - N] - 2 * v);
+      V[k] = v;
+    }
+  }
+  for (let i = 0; i < N; i++) { V[i] = 0; V[i + (N - 1) * N] = 0; }
+  // -- continuity ------------------------------------------------------
+  for (let j = 0; j < N; j++) {
+    const jN = j * N;
+    for (let i = 0; i < N; i++) {
+      const k = jN + i;
+      const fR = i < N - 1 ? Math.max(0.02, 0.5 * (D[k] + D[k + 1]) + 0.25 * (eta[k] + eta[k + 1])) * U[k + 1] : 0;
+      const fL = i > 0 ? Math.max(0.02, 0.5 * (D[k] + D[k - 1]) + 0.25 * (eta[k] + eta[k - 1])) * U[k] : 0;
+      const fT = j < N - 1 ? Math.max(0.02, 0.5 * (D[k] + D[k + N]) + 0.25 * (eta[k] + eta[k + N])) * V[k + N] : 0;
+      const fB = j > 0 ? Math.max(0.02, 0.5 * (D[k] + D[k - N]) + 0.25 * (eta[k] + eta[k - N])) * V[k] : 0;
+      let e = eta[k] - dt * (fR - fL + fT - fB) * IDX;
+      eta[k] = e;
+    }
+  }
+  // light LF filter (kills grid-mode noise, leaves resolved waves alone)
+  // (none — face diffusion above suffices; per-step eta filtering was attenuating swell)
+  // -- boundaries ------------------------------------------------------
+  // south: inflow (Dirichlet elevation; the staggered velocity follows from momentum)
+  for (let i = 0; i < N; i++) {
+    const x = WORLD0 + i * DX;
+    eta[i] = genSouth(x, simT);
+    U[i] = 0;
+  }
+  // north: beach absorption
+  for (let i = 0; i < N; i++) {
+    eta[i + (N - 1) * N] = 0; eta[i + (N - 2) * N] *= 1 - 0.45 * clamp(dt * 60, 0, 2);
+    V[i + (N - 1) * N] = 0; V[i + (N - 2) * N] *= 1 - 0.6 * clamp(dt * 60, 0, 2);
+  }
+  // x-edges: sponge; west edge doubles as the wedge inflow
+  const spw = clamp(dt * 60, 0, 2.5);
+  for (let j = 0; j < N; j++) {
+    const jN = j * N, z = WORLD0 + j * DX;
+    for (let i = 0; i < N; i++) {
+      const k = jN + i;
+      const se = 1 - (1 - spX[i]) * spw;
+      eta[k] *= se; U[k] *= se; V[k] *= se;
+    }
+    const zi = sstep(-1200, -1050, z) * (1 - sstep(320, 470, z)); // outer-reef zone only
+    for (let i = 0; i < 8; i++) {
+      const x = WORLD0 + i * DX;
+      const tgt = genWest(x, z, simT) * zi;
+      const w = (1 - i / 8) * 0.5;
+      eta[jN + i] = lerp(eta[jN + i], tgt, w);
+      V[jN + i] = lerp(V[jN + i], tgt * Math.sqrt(G0 / Math.max(2, D[jN + i])) * 0.6, w);
+    }
+  }
+  simT += dt;
+}
+
+/* ============== 7. envelope / breaking / foam / curl / currents ====== */
+function updateFields(dtf) {
+  const decay = Math.exp(-dtf / Math.max(2.5, swell.T1 * 0.75));
+  const fdec = Math.exp(-dtf / 9);
+  for (let j = 1; j < N - 1; j++) {
+    const jN = j * N;
+    for (let i = 1; i < N - 1; i++) {
+      const k = jN + i;
+      const e = eta[k], ae = e < 0 ? -e : e;
+      const ev = ae > env[k] ? ae : env[k] * decay;
+      env[k] = ev;
+      const gx = (eta[k + 1] - eta[k - 1]) * 0.5 * IDX;
+      const gz = (eta[k + N] - eta[k - N]) * 0.5 * IDX;
+      const sl = Math.sqrt(gx * gx + gz * gz);
+      const dk = D[k];
+      const B1 = 2.35 * ev / Math.max(0.08, dk + 0.5 * ev); // breaker criterion H≈0.85h with H≈2·env
+      const B2 = (sl / 0.7) * sstep(48, 20, dk);            // steep faces break in mid-depth too
+      const b = Math.max(B1, B2);
+      brk[k] = Math.max(brk[k] * Math.exp(-dtf / 0.16), b);
+      crest[k] = sstep(0.2 * ev + 0.02, 0.62 * ev + 0.05, e);
+      if (b > 0.85 && crest[k] > 0.25) {
+        const g = (b - 0.85) * crest[k];
+        fmd[k] = Math.min(1.6, fmd[k] + g * dtf * 1.1);
+        crl[k] = Math.min(1.5, crl[k] + (b - 0.92) * crest[k] * dtf * 3.6);
+      }
+      fmd[k] *= Math.exp(-dtf / 4.5); crl[k] *= Math.exp(-dtf / 2.6);
+      // radiation-stress-driven mean current (setup toward low env)
+      const gex = (env[k + 1] - env[k - 1]) * 0.5 * IDX;
+      const gez = (env[k + N] - env[k - N]) * 0.5 * IDX;
+      const inv = 1 / Math.max(6.0, dk + 5);
+      Cu[k] += -dtf * 0.045 * gex * ev * inv;
+      Cv[k] += -dtf * 0.045 * gez * ev * inv + dtf * 0.12 * Math.max(0, b - 0.9) * crest[k] * inv;
+      Cu[k] *= 0.999; Cv[k] *= 0.999;
+    }
+  }
+  // curl propagates downwave (toward shore, +z): the lip value arriving at k comes from k-N
+  const cAdv = Math.pow(0.85, dtf * 60), fAdv = Math.pow(0.50, dtf * 60);
+  for (let j = N - 2; j >= 1; j--) {
+    const jN = j * N;
+    for (let i = 1; i < N - 1; i++) {
+      const k = jN + i;
+      crl[k] = Math.max(crl[k], cAdv * crl[k - N]);
+    }
+  }
+  // foam creeps shoreward (whitewater runs)
+  for (let j = N - 2; j >= 1; j--) {
+    const jN = j * N;
+    for (let i = 1; i < N - 1; i++) {
+      const k = jN + i;
+      fmd[k] = Math.max(fmd[k], fAdv * fmd[k - N] * (0.75 + 0.5 * fmd[k]));
+    }
+  }
+  // project currents near-divergence-free -> rips through channels
+  for (let j = 1; j < N - 1; j++) {
+    const jN = j * N;
+    for (let i = 1; i < N - 1; i++) {
+      const k = jN + i;
+      pTmp[k] = -( (Cu[k + 1] + Cu[k]) * 0.5 - (Cu[k] + Cu[k - 1]) * 0.5 + (Cv[k + N] + Cv[k]) * 0.5 - (Cv[k] + Cv[k - N]) * 0.5 ) * 0.5;
+    }
+  }
+  for (let it = 0; it < 5; it++) {
+    for (let j = 2; j < N - 2; j++) {
+      const jN = j * N;
+      for (let i = 2; i < N - 2; i++) {
+        const k = jN + i;
+        Cu[k] = pTmp[k] * 0.9 + 0.25 * (Cu[k + 1] + Cu[k - 1] + Cu[k + N] + Cu[k - N]);
+        Cv[k] = pTmp[k] * 0.9 + 0.25 * (Cv[k + N] + Cv[k - N] + Cv[k + 1] + Cv[k - 1]);
+      }
+    }
+  }
+  // magnitude clamp
+  for (let k = 0; k < NN; k++) {
+    const m = Math.sqrt(Cu[k] * Cu[k] + Cv[k] * Cv[k]);
+    if (m > 7) { const f2 = 7 / m; Cu[k] *= f2; Cv[k] *= f2; }
+  }
+}
+
+/* ============================ 8. tubes =============================== */
+const tubes = [];
+const MAX_TUBES = 5;
+function spawnTubeScan() {
+  if (tubes.length >= MAX_TUBES) return;
+  // systematic strided scan for the strongest unclaimed breaking crest over the bar
+  let bi = -1, bj = -1, bestScore = 0;
+  for (let j = 202; j < 268; j += 2) {
+    const jN = j * N;
+    for (let i = 6; i < N - 6; i += 2) {
+      const k = jN + i;
+      if (D[k] < 5 || D[k] > 28) continue;
+      if (brk[k] < 1.05 || env[k] < 9) continue; // only plunger-grade breaks tube up
+      if (eta[k] < 0.5 * env[k]) continue;
+      const sc = brk[k] * 1.2 + env[k];
+      if (sc <= bestScore) continue;
+      const x = WORLD0 + i * DX, z = WORLD0 + j * DX;
+      let dup = false;
+      for (const tb of tubes) { if (dup) break; for (const p of tb.pts) {
+        const ddx = p.x - x, ddz = p.z - z;
+        if (ddx * ddx + ddz * ddz < 120 * 120) { dup = true; break; }
+      } }
+      if (!dup) { bi = i; bj = j; bestScore = sc; }
+    }
+  }
+  if (bi < 0) return;
+  session.tubeSpawns++;
+  const best = bi + bj * N;
+  const i0 = best % N, j0 = (best / N) | 0;
+  // walk the contour both ways, projecting onto eta = const
+  const eTar = eta[best];
+  const pts = [];
+  for (let dir = -1; dir <= 1; dir += 2) {
+    let ci = i0, cj = j0;
+    for (let st = 0; st < 7; st++) {
+      const k = ci + cj * N;
+      const gx = (eta[k + 1] - eta[k - 1]) * 0.5 * IDX, gz = (eta[k + N] - eta[k - N]) * 0.5 * IDX;
+      const gl = Math.sqrt(gx * gx + gz * gz) + 1e-6;
+      let tx = -gz / gl * dir, tz = gx / gl * dir;   // tangent
+      ci = clamp(ci + tx * 1.9, 2, N - 3); cj = clamp(cj + tz * 1.9, 2, N - 3);
+      const k2 = (ci | 0) + (cj | 0) * N;
+      const g2x = (eta[k2 + 1] - eta[k2 - 1]) * 0.5 * IDX, g2z = (eta[k2 + N] - eta[k2 - N]) * 0.5 * IDX;
+      const corr = (eTar - eta[k2]) / (g2x * g2x + g2z * g2z + 1e-5) * 0.9;
+      ci -= g2x * corr * IDX; cj -= g2z * corr * IDX;
+    }
+  }
+  // rebuild ordered spine: negative side then positive
+  const walk = (dir) => {
+    let ci = i0, cj = j0; const out = [];
+    for (let st = 0; st < 8; st++) {
+      out.push({ x: WORLD0 + ci * DX, z: WORLD0 + cj * DX });
+      const k = clamp(ci | 0, 1, N - 2) + clamp(cj | 0, 1, N - 2) * N;
+      const gx = (eta[k + 1] - eta[k - 1]) * 0.5 * IDX, gz = (eta[k + N] - eta[k - N]) * 0.5 * IDX;
+      const gl = Math.sqrt(gx * gx + gz * gz) + 1e-6;
+      ci = clamp(ci - gz / gl * dir * 1.9, 2, N - 3); cj = clamp(cj + gx / gl * dir * 1.9, 2, N - 3);
+      const k2 = (ci | 0) + (cj | 0) * N;
+      const g2x = (eta[k2 + 1] - eta[k2 - 1]) * 0.5 * IDX, g2z = (eta[k2 + N] - eta[k2 - N]) * 0.5 * IDX;
+      const corr = (eTar - eta[k2]) / (g2x * g2x + g2z * g2z + 1e-5) * 0.9;
+      ci -= g2x * corr * IDX; cj -= g2z * corr * IDX;
+    }
+    return dir < 0 ? out.reverse() : out;
+  };
+  const spine = [...walk(-1).slice(0, -1), ...walk(1)];
+  const strength = clamp((brk[best] - 1.0) * 1.1 + (env[best] - 8) * 0.05, 0.25, 1.15);
+  const r0 = clamp(env[best] * 0.45 * strength * 1.9, 4.5, 30);
+  tubes.push({
+    pts: spine, r: r0 * 0.8, rMax: r0, life: 0, maxLife: 45,
+    mouth: null, alive: true, strength,
+  });
+  const tb = tubes[tubes.length - 1];
+  tb.mouth = { x: tb.pts[0].x, z: tb.pts[0].z };
+}
+function tubesUpdate(dt) {
+  for (let ti = tubes.length - 1; ti >= 0; ti--) {
+    const tb = tubes[ti];
+    tb.life += dt;
+    let bAvg = 0;
+    for (const p of tb.pts) {
+      const k = cellIdx(p.x, p.z);
+      let gx = (eta[k + 1] - eta[k - 1]) * 0.5 * IDX, gz = (eta[k + N] - eta[k - N]) * 0.5 * IDX;
+      let gl = Math.sqrt(gx * gx + gz * gz);
+      // travel direction: half straight-downwave (+z), half local downhill across the face
+      let dx = 0, dz = 1;
+      if (gl > 0.03) { dx += -gx / gl * 0.6; dz += -gz / gl * 0.6; }
+      const dl = Math.hypot(dx, dz); dx /= dl; dz /= dl;
+      const c = Math.sqrt(G0 * Math.max(0.6, D[k] + Math.max(0, eta[k]))) * 1.05;
+      p.x += dx * c * dt; p.z += dz * c * dt;
+      bAvg += brk[k];
+    }
+    bAvg /= tb.pts.length;
+    const target = tb.strength * clamp(bAvg + 0.4, 0.55, 1.3) * tb.rMax;
+    tb.r += (Math.max(0, target) - tb.r) * dt * 1.3;
+    if (bAvg < 0.45) tb.r -= dt * 2.5;
+    // die when a spine washes into the inside shelf
+    let zAvg = 0; for (const p of tb.pts) zAvg += p.z; zAvg /= tb.pts.length;
+    if (zAvg > Z_SHORE - 260) tb.r -= dt * 4;
+    tb.mouth = tb.pts[0];
+    if (tb.life > tb.maxLife || tb.r < 4) tubes.splice(ti, 1);
+  }
+}
+function tubeTest(x, z) { // returns {inTube, cover, tb, d}
+  let bestD = 1e9, bestTb = null;
+  for (const tb of tubes) {
+    for (let s = 0; s < tb.pts.length - 1; s++) {
+      const a = tb.pts[s], b = tb.pts[s + 1];
+      const abx = b.x - a.x, abz = b.z - a.z;
+      const len2 = abx * abx + abz * abz + 1e-6;
+      let t = ((x - a.x) * abx + (z - a.z) * abz) / len2; t = clamp(t, 0, 1);
+      const px = a.x + abx * t, pz = a.z + abz * t;
+      const d = Math.hypot(x - px, z - pz);
+      if (d < bestD) { bestD = d; bestTb = tb; }
+    }
+  }
+  if (!bestTb) return { inTube: false, cover: false, tb: null, d: 1e9 };
+  return { inTube: bestD < bestTb.r * 0.88, cover: bestD < bestTb.r * 2.6, tb: bestTb, d: bestD };
+}
+
+/* ============================ 9. rider =============================== */
+const rider = {
+  x: 0, z: 20, vx: 0, vz: 0, y: 0, vy: 0, heading: Math.PI / 2, vdir: Math.PI / 2,
+  mode: 'paddle', engaged: false, rail: 0, spin: 0, tumble: 0,
+  duck: 0, diveOff: 0, paddleT: 0, breath: 1, slowT: 0,
+  rideT: 0, rideScore: 0, rideWaveH: 0, flatT: 0, slowWatch: 0, wipeoutT: 0,
+  airT: 0, airCleared: false, heldT: 0, spinV: 0,
+};
+const input = { up: 0, dn: 0, lf: 0, rt: 0, trick: 0, duck: 0, boost: 0 };
+let steerSm = 0;
+const mouseSteer = { v: 0, at: -9999 };
+
+let trickFeed = [];
+function banner(txt, cls) { trickFeed.push({ txt, cls: cls || '', t: 3 }); if (trickFeed.length > 5) trickFeed.shift(); }
+let combo = { n: 0, last: -99 };
+function score(ev, pts) {
+  if (!rider.engaged && rider.mode !== 'ride' && rider.mode !== 'tube') return;
+  const now = simT;
+  combo.n = (now - combo.last < 8) ? combo.n + 1 : 1;
+  combo.last = now;
+  const mult = 1 + combo.n * 0.25;
+  const p = Math.round(pts * mult);
+  rider.rideScore += p; session.riding += p;
+  if (!HEADLESS) showEvent(ev + ' +' + p);
+}
+const session = { riding: 0, total: 0, best: (HEADLESS ? 0 : (parseInt(localStorage.getItem('lipline-best') || '0', 10) || 0)), waves: 0, tubes: 0, tubeSpawns: 0 };
+
+function riderReset() {
+  rider.x = clamp(swell.peakX * 0.4, -350, 350); rider.z = 430;
+  rider.vx = 0; rider.vz = 0; rider.heading = Math.PI / 2; rider.vdir = Math.PI / 2;
+  rider.mode = 'paddle'; rider.engaged = false; rider.diveOff = 0; rider.duck = 0;
+  rider.breath = 1; rider.rideT = 0; rider.flatT = 0; rider.slowWatch = 0;
+  rider.y = 0; rider.vy = 0; rider.spin = 0; rider.tumble = 0;
+  combo.n = 0; combo.last = -99;
+}
+function beginRide(waveH, wedge) {
+  rider.mode = 'ride'; rider.engaged = true; rider.rideT = 0; rider.rideScore = 0;
+  rider.rideWaveH = waveH; session.waves++;
+  score('DROP IN', Math.round(30 + waveH * 18));
+  if (wedge) score('WEDGE CAUGHT', 180);
+  else if (waveH > 2.6) score('BIG WAVE', 120);
+  audio.thud(clamp(waveH / 3, 0.2, 1));
+}
+function endRide(reason) {
+  if (rider.rideScore > 0) {
+    session.total += rider.rideScore;
+    if (!HEADLESS) showRideSummary(rider.rideScore, reason);
+    if (session.total > session.best) { session.best = session.total; if (!HEADLESS) localStorage.setItem('lipline-best', String(session.best)); }
+  }
+  rider.engaged = false; rider.rideScore = 0;
+  if (rider.mode !== 'wipeout') rider.mode = 'paddle';
+}
+function wipeout(reason) {
+  if (rider.mode === 'wipeout') return;
+  rider.mode = 'wipeout'; rider.wipeoutT = 1.9; rider.spinV = (Math.random() * 2 - 1) * 6;
+  combo.n = 0;
+  banner('WIPEOUT — ' + reason, 'bad');
+  audio.thud(1.1); camera.shake = 1;
+}
+
+let lastEtaFrame = 0;
+function riderStep(dt) {
+  const r = rider;
+  const k = cellIdx(r.x, r.z);
+  const eR = smp(eta, r.x, r.z);
+  const dR = smp(D, r.x, r.z);
+  const g = gradEta(r.x, r.z);
+  const gmag = Math.hypot(g[0], g[1]);
+  const fv = faceVel(r.x, r.z);
+  const cu = Cu[k], cv = Cv[k];
+  // orbital velocity of the wave crest (linear theory): u = eta*sqrt(g/D) along -grad
+  let dnx = 0, dnz = 1;
+  if (gmag > 1e-4) { dnx = -g[0] / gmag; dnz = -g[1] / gmag; }
+  const orb = eR * Math.sqrt(G0 / Math.max(6, dR)) * 1.12;
+  // orbital flow runs in the wave's propagation direction (shoreward +z), face-biased —
+  // not straight down the local slope (that would run seaward on a back face)
+  let onx = dnx * 0.45, onz = dnz * 0.45 + 1;
+  const ol = Math.hypot(onx, onz); onx /= ol; onz /= ol;
+  const uwx = cu + onx * orb + fv[0];
+  const uwz = cv + onz * orb + fv[1];
+  const envR = smp(env, r.x, r.z);
+  const brkR = smp(brk, r.x, r.z);
+  const foamR = smp(fmd, r.x, r.z);
+  const curlR = smp(crl, r.x, r.z);
+  const waveH = envR * 2.0;
+  r.waveH = waveH;
+
+  const spd = Math.hypot(r.vx, r.vz);
+  const tNow = simT;
+
+  // ---- mode handling -------------------------------------------------
+  if (r.mode === 'wipeout') {
+    r.wipeoutT -= dt;
+    r.spin += r.spinV * dt; r.spinV *= (1 - dt * 0.8);
+    // tumbler: fully coupled to water
+    r.vx += (uwx * 1.25 - r.vx) * dt * 2.2; r.vz += (uwz * 1.25 - r.vz) * dt * 2.2;
+    r.x += r.vx * dt; r.z += r.vz * dt;
+    r.breath = clamp(r.breath - dt * (eR > 0 ? 0.18 : 0.06), 0, 1);
+    if (dR < 0.25) { r.vx *= 0.9; r.vz *= 0.9; r.wipeoutT -= dt * 2.5; }
+    if (r.wipeoutT <= 0) {
+      endRide('wiped out');
+      riderReset();
+    }
+    return;
+  }
+
+  // steering (analog: keyboard or recent mouse, smoothed)
+  const kbd = (input.lf - input.rt);
+  const mAct = (!HEADLESS && performance.now() - mouseSteer.at < 400) ? mouseSteer.v : 0;
+  const steerT = kbd !== 0 ? kbd : mAct;
+  steerSm += (steerT - steerSm) * clamp(dt * 7, 0, 1);
+  const steer = steerSm;
+  const fs = clamp(spd / 22, 0.3, 1);
+
+  if (r.mode === 'air') {
+    r.x += r.vx * dt; r.z += r.vz * dt;
+    r.vy -= G0 * dt; r.y += r.vy * dt;
+    r.airT += dt;
+    const spinRate = (input.trick ? 9 : 3);
+    r.spin += spinRate * dt;
+    r.airSpin = (r.airSpin || 0) + spinRate * dt;
+    const sfc = smp(eta, r.x, r.z);
+    if (r.z > 0) r.airCleared = true;
+    if (r.y <= sfc && tNow - lastEtaFrame > 0) {
+      // landing
+      const g2 = gradEta(r.x, r.z);
+      const dEtaDt = (sfc - smp(etaPrev, r.x, r.z)) / Math.max(1e-3, frameDt);
+      const impact = Math.abs(r.vy - dEtaDt);
+      const slopeLand = Math.hypot(g2[0], g2[1]);
+      r.y = sfc; r.vy = 0;
+      if (r.airCleared && r.airT > 0.35) score(r.airT > 0.9 ? 'BIG AIR' : 'AIR', Math.round(20 + r.airT * 55));
+      if (r.airSpin > 5.5) score('FULL ROTATION', 30);
+      r.airSpin = 0;
+      if (impact > 20 || (slopeLand > 0.85 && r.airCleared)) {
+        wipeout('bad landing');
+      } else {
+        r.mode = r.engaged ? 'ride' : 'paddle'; r.spin = 0;
+      }
+      if (impact > 8) camera.shake = clamp(impact / 30, 0.15, 0.8);
+      r.airT = 0; r.airCleared = false;
+    }
+    return;
+  }
+
+  // duck / dive
+  if (r.mode === 'paddle' || r.mode === 'ride') {
+    if (input.duck && dR > 4 && dR < 50 && r.mode === 'paddle') {
+      r.duck = Math.min(1, r.duck + dt * 1.8);
+    } else if (!input.duck) {
+      r.duck = Math.max(0, r.duck - dt * 1.2);
+    }
+  }
+  r.diveOff = -9.3 * r.duck;   // dive ~9 m under the swell surface
+
+  if (r.mode === 'paddle') {
+    // heading + paddle thrust
+    r.heading += steer * 2.0 * dt * clamp(spd / 8 + 0.4, 0.4, 1);
+    if (input.dn) r.heading += 0;
+    const thrust = (input.up ? 4.6 : 0) + (input.boost && input.up ? 2.4 : 0);
+    r.paddleT += dt * (input.up ? 4.5 : 1.2);
+    r.vx += Math.cos(r.heading) * thrust * dt; r.vz += Math.sin(r.heading) * thrust * dt;
+    // mild slope pull (floating); a free body is carried by the crest it sits on
+    const crestGate = sstep(0.3, 0.75, eR / Math.max(3, envR + 0.2));
+    r.vx += -G0 * g[0] * 0.42 * dt; r.vz += -G0 * g[1] * 0.42 * dt;
+    const cp = 0.55 + crestGate * 1.45;
+    r.vx += (uwx - r.vx) * dt * cp; r.vz += (uwz - r.vz) * dt * cp;
+    // quadratic drag
+    const dvx = r.vx - uwx, dvz = r.vz - uwz, ds = Math.hypot(dvx, dvz);
+    const kq = r.duck > 0.5 ? 0.16 : 0.30;
+    r.vx -= kq * ds * dvx * dt; r.vz -= kq * ds * dvz * dt;
+    r.vdir = Math.atan2(r.vz, r.vx);
+
+    // engagement: the wave overtakes us on its shoulder (shoaling water, steep face)
+    const cw = Math.sqrt(G0 * Math.max(0.5, dR + Math.max(0, eR))); // local celerity
+    const crestOver = eR > 0.55 * Math.max(4, envR) && eR > 3.0;
+    if (r.duck < 0.4 && dR < 45 && gmag > 0.05 && crestOver && dnz > -0.35 && (cw > spd * 0.75 + 4 || spd > 9 || (dR < 34 && eR > 0.85 * Math.max(4, envR)))) {
+      const wedge = (envR > 11 && Math.abs(g[0]) > gmag * 0.55);
+      r.vz = Math.max(r.vz, Math.min(cw * 0.55, 14)); r.vx += dnx * 4;  // you catch the wave moving with it
+      r.vdir = Math.atan2(Math.max(0.6, dnz), dnx * 0.7); r.heading = r.vdir;  // drop line faces the beach
+      beginRide(waveH, wedge);
+      return;
+    }
+
+    // held down by a breaking lip (only if we're not planing)
+    if (r.duck < 0.6 && spd < 9 && brkR > 1.05 && crestOver) {
+      r.heldT += dt * brkR;
+      if (r.heldT > 1.15) { wipeout('held down'); r.heldT = 0; return; }
+    } else r.heldT = Math.max(0, r.heldT - dt * 0.8);
+    if (r.duck > 0.6 && brkR > 1.0) { r.vz += dt * 5 * dnz; r.vx += dt * 5 * dnx; } // pushed through
+  } else if (r.mode === 'ride' || r.mode === 'tube') {
+    // ---- the physics core: gravity along the free surface ----
+    const slopeK = 0.75;
+    r.vx += -G0 * g[0] * slopeK * dt;
+    r.vz += -G0 * g[1] * slopeK * dt;
+    const dvx = r.vx - uwx, dvz = r.vz - uwz, ds = Math.hypot(dvx, dvz);
+    const Cd = ds > 22 ? 0.012 : 0.10;     // planing -> skin drag collapses
+    r.vx -= Cd * ds * dvx * dt; r.vz -= Cd * ds * dvz * dt;
+    // the crest grips you: orbital flow carries a lagging rider with the wave
+    const cg2 = sstep(0.3, 0.7, Math.max(0, eR) / Math.max(0.4, envR));
+    const grip = dt * (0.25 + cg2 * 0.9);
+    r.vx += Math.max(0, uwx - r.vx) * grip;
+    r.vz += Math.max(0, uwz - r.vz) * grip;
+    // current transport
+    r.vx += (cu - 0) * dt * 0.12; r.vz += (cv - 0) * dt * 0.12;
+
+    // brake/tuck
+    if (input.dn) { const bk = clamp(dt * 1.7, 0, 0.6); r.vx -= r.vx * bk; r.vz -= r.vz * bk; }
+    // steering & auto-trim
+    r.vdir = Math.atan2(r.vz, r.vx);
+    let downhill = Math.atan2(dnz, dnx);
+    let da = ((downhill - r.heading) + Math.PI * 3) % TAU - Math.PI;
+    if (Math.abs(steer) > 0.02) {
+      r.heading += steer * 2.6 * fs * dt;
+    } else {
+      r.heading += da * dt * 0.55; // trims toward the fall line
+    }
+    // carve: velocity eases toward heading (forces still shape the path)
+    const va = ((r.heading - r.vdir) + Math.PI * 3) % TAU - Math.PI;
+    r.vdir += clamp(va, -1, 1) * 3.4 * fs * dt;
+    const sv = Math.hypot(r.vx, r.vz);
+    const wvx = Math.cos(r.vdir) * sv, wvz = Math.sin(r.vdir) * sv;
+    r.vx += (wvx - r.vx) * clamp(dt * 2.4, 0, 1); r.vz += (wvz - r.vz) * clamp(dt * 2.4, 0, 1);
+    r.rail = lerp(r.rail, clamp(-va * 1.6 - steer * 0.5, -1, 1), dt * 6);
+    if (Math.abs(r.rail) > 0.55 && sv > 20 && Math.random() < dt * 22) spawnSpray(r.x, r.z, 3);
+    r.lipNear = smp(brk, r.x + dnx * 45, r.z + dnz * 45) > 0.85 && eR > 0.5 * Math.max(3, envR) && sv > 18;
+
+    r.x += r.vx * dt; r.z += r.vz * dt;
+    r.rideT += dt;
+
+    // surface tracking + vertical velocity
+    const dEtaDt = (eR - smp(etaPrev, r.x, r.z)) / Math.max(1e-3, frameDt);
+    r.y = eR; r.vy = dEtaDt + (r.vx * g[0] + r.vz * g[1]);
+
+    // tube / cover status
+    const tt = tubeTest(r.x, r.z);
+    const wasTube = r.mode === 'tube';
+    r.mode = (tt.inTube && tt.tb && tt.tb.r > 4.5) ? 'tube' : 'ride';
+    r.tubeD = tt.d; r.tubeCover = tt.cover; r.curTube = tt.tb;
+    if (r.mode === 'tube') {
+      session.tubes += wasTube ? 0 : 1;
+      score('IN THE TUBE', 30);
+      r.breath = clamp(r.breath - dt * 0.10, 0, 1);
+      camera.slowmo = Math.max(camera.slowmo, 0.6);
+    } else if (wasTube) {
+      score('ESCAPED', 60);
+    }
+
+    // sections
+    const along = g[0] * Math.cos(r.vdir) + g[1] * Math.sin(r.vdir);
+    r.secT = (r.secT || 0) + dt;
+    if (r.secT > 1.6) {
+      if (sv > 40 && along < -0.22) { score('RAMP SECTION', 25); r.secT = 0; }
+      else if (r.mode !== 'tube' && r.tubeCover && tt.tb && tt.tb.r > 5 && sv > 30) { score('CLOSE CALL', 20); r.secT = 0; }
+      else if (sv > 26 && foamR > 0.3) { score('FAST', 12); r.secT = 1.1; }
+    }
+    if (brkR > 0.8 && tt.cover) r.breath = clamp(r.breath - dt * 0.2, 0, 1);
+    else r.breath = clamp(r.breath + dt * 0.25, 0, 1);
+
+    // air off the ramp: fast, on the crest, and the surface is shooting you upward (never out of a barrel)
+    if (r.mode !== 'tube' && r.vy > 20 && sv > 16 && eR > 0.5 * Math.max(3, envR)) {
+      r.mode = 'air'; r.airT = 0; r.airCleared = false; r.airSpin = 0; r.vy = Math.min(24, r.vy * 0.9 + 3);
+      return;
+    }
+    // trick (E)
+    if (input.trick && !r.trickCool) {
+      r.trickCool = 0.6;
+      const lipFront = smp(brk, r.x + dnx * 20, r.z + dnz * 20);
+      if (eR > 0.55 * envR && lipFront > 0.8 && sv > 18) {
+        r.mode = 'air'; r.airT = 0; r.airCleared = false; r.airSpin = 0;
+        r.vy = 15 + clamp(sv / 4, 0, 8);
+        r.vx += Math.cos(r.vdir) * 8; r.vz += Math.sin(r.vdir) * 8;
+        return;
+      } else if (gmag > 0.05 && sv > 12) {
+        // slash / hang turn
+        r.vdir += (steer >= 0 ? 1 : -1) * 1.5;
+        const sv2 = Math.hypot(r.vx, r.vz) * 0.88;
+        r.vx = Math.cos(r.vdir) * sv2; r.vz = Math.sin(r.vdir) * sv2;
+        score('SLASH', 12); camera.shake = Math.max(camera.shake, 0.2);
+        spawnSpray(r.x, r.z, 14);
+      }
+    }
+    r.trickCool = Math.max(0, (r.trickCool || 0) - dt);
+    input.trick = 0;
+
+    // buried by the lip
+    if (foamR > 0.65 && brkR > 1.5 && curlR > 0.25 && sv < 9) { wipeout('buried'); return; }
+    // sand
+    if (dR < 0.6) {
+      if (sv > 22) { wipeout('dropped on the sand'); return; }
+      score('WASHED UP', 6);
+      endRide('finished'); riderReset(); return;
+    }
+    // dying out
+    if (sv < 6) r.slowWatch += dt; else r.slowWatch = 0;
+    if (r.slowWatch > 2.4) { endRide('finished'); }
+  }
+  if (r.mode === 'paddle') { r.x += r.vx * dt; r.z += r.vz * dt; r.y = eR * (1 - r.duck) + r.diveOff; }
+  // domain walls
+  r.x = clamp(r.x, -L2 + 3, L2 - 3); r.z = clamp(r.z, -L2 + 3, L2 - 2);
+}
+
+/* ============================ 10. three.js =========================== */
+let renderer, scene, camera3, clock;
+let texA, texB, aArr, bArr;
+let seaFar, seaNear, sandMesh, skyMesh, riderGrp, boardMesh, headMesh;
+let seaU = null;
+let ringMeshes = [];
+let camPos, camLook, camState = { x: 0, y: 3, z: -8 };
+let camera = { shake: 0, slowmo: 0, fov: 62 };
+let frameDt = 1 / 60;
+const sunDir = [-0.38, 0.21, 0.66];   // low NW sun, ahead of the usual lineup view — backlit crests
+{ const l = Math.hypot(...sunDir); sunDir[0] /= l; sunDir[1] /= l; sunDir[2] /= l; }
+
+const SEA_VS = `
+precision highp float;
+uniform sampler2D uA; uniform sampler2D uB;
+uniform vec2 uOrigin; uniform float uScale; uniform float uBias; uniform float uDx; uniform float uTex;
+uniform float uT;
+varying vec3 vW; varying vec3 vN; varying float vEta; varying float vBrk; varying float vFoam; varying float vD; varying float vCurl;
+float chop(vec2 q, float damp){
+  float c = 0.0;
+  c += sin(dot(q, vec2( 0.30, 0.37)) + uT * 1.1) * 0.10;
+  c += sin(dot(q, vec2(-0.44, 0.21)) + uT * 1.5) * 0.07;
+  c += sin(dot(q, vec2( 0.66,-0.56)) + uT * 2.0) * 0.045;
+  c += sin(dot(q, vec2(-0.18,-0.85)) + uT * 1.7) * 0.05;
+  return c * damp;
+}
+vec2 chopGrad(vec2 q, float damp){
+  vec2 g = vec2(0.0);
+  g += vec2( 0.30, 0.37) * cos(dot(q, vec2( 0.30, 0.37)) + uT * 1.1) * 0.10;
+  g += vec2(-0.44, 0.21) * cos(dot(q, vec2(-0.44, 0.21)) + uT * 1.5) * 0.07;
+  g += vec2( 0.66,-0.56) * cos(dot(q, vec2( 0.66,-0.56)) + uT * 2.0) * 0.045;
+  g += vec2(-0.18,-0.85) * cos(dot(q, vec2(-0.18,-0.85)) + uT * 1.7) * 0.05;
+  return g * damp;
+}
+// Catmull-Rom weights + derivative (uniform, cardinal)
+void crw(float s, out vec4 h, out vec4 d){
+  float s2 = s * s, s3 = s2 * s;
+  h = 0.5 * vec4(-s3 + 2.0*s2 - s, 3.0*s3 - 5.0*s2 + 2.0, -3.0*s3 + 4.0*s2 + s, s3 - s2);
+  d = 0.5 * vec4(-3.0*s2 + 4.0*s - 1.0, 9.0*s2 - 10.0*s, -9.0*s2 + 8.0*s + 1.0, 3.0*s2 - 2.0*s);
+}
+vec4 rowA(vec2 n){  // eta at node n, columns n.x-1 .. n.x+2
+  return vec4(
+    texture2D(uA, (n + vec2(-0.5, 0.5)) * uTex).r,
+    texture2D(uA, (n + vec2( 0.5, 0.5)) * uTex).r,
+    texture2D(uA, (n + vec2( 1.5, 0.5)) * uTex).r,
+    texture2D(uA, (n + vec2( 2.5, 0.5)) * uTex).r);
+}
+void main(){
+  // bicubic (Catmull-Rom) resampling of the physics grid: C1 surface, smooth
+  // analytic gradients even where vertices land exactly on grid nodes
+  vec2 pc = (vec2(position.x, position.z) - uOrigin) / uDx;
+  vec2 gi = floor(pc); vec2 gf = pc - gi;
+  vec4 hx, dx, hy, dy;
+  crw(gf.x, hx, dx);
+  crw(gf.y, hy, dy);
+  mat4 M = mat4(rowA(gi + vec2(0.0, -1.0)), rowA(gi + vec2(0.0, 0.0)), rowA(gi + vec2(0.0, 1.0)), rowA(gi + vec2(0.0, 2.0)));
+  // M[i][k] = eta at (gi.x+i-1, gi.y+k-1); x weights contract inside columns, y across rows
+  float etaCR = dot(hx, M * hy);
+  vec2 gCR = vec2(dot(dx, M * hy), dot(hx, M * dy)) / uDx;
+  vec2 uv = (vec2(position.x, position.z) - uOrigin) * uScale + uBias;
+  vec4 a = texture2D(uA, uv);
+  vec4 b = texture2D(uB, uv);
+  // bilinear fallback where the field oscillates cell-to-cell (break chaos):
+  // Catmull-Rom rings into knives there — blend it out when gradients disagree
+  vec2 gBI = vec2(
+    texture2D(uA, uv + vec2(uTex, 0.0)).r - texture2D(uA, uv - vec2(uTex, 0.0)).r,
+    texture2D(uA, uv + vec2(0.0, uTex)).r - texture2D(uA, uv - vec2(0.0, uTex)).r
+  ) / (2.0 * uDx);
+  float ag = dot(gCR, gBI) / (length(gCR) * length(gBI) + 1e-5);
+  float lim = 1.0 - smoothstep(0.15, 0.9, ag);
+  vec2 gvec = mix(gCR, gBI, lim);
+  float gl2 = length(gvec);
+  vec3 p = position;
+  float etaV = mix(etaCR, a.r, lim);
+  // thin water over dry sand sinks under the beach
+  etaV -= max(0.0, 2.0 - a.g) * 1.2;
+  // Stokes-ish crest sharpening on the swell top + wind chop, damped on foam/shallows
+  float chopDamp = (0.4 + 0.6 * smoothstep(0.0, 20.0, a.g)) * (1.0 - min(1.0, b.r) * 0.7);
+  etaV += max(0.0, etaCR) * 0.10 * smoothstep(0.10, 0.40, gl2);
+  p.y = etaV + chop((modelMatrix * vec4(position, 1.0)).xz, chopDamp);
+  // lip curl: crest vertices pitch forward + pocket scoops
+  float over = smoothstep(3.0, 15.0, a.r) * min(1.0, b.g);
+  if (gl2 > 1e-4) {
+    vec2 down = -gvec / gl2;
+    p.xz += down * b.g * 6.0 * over;
+    p.y   -= b.g * 1.6 * over;
+  }
+  vec2 wq2 = (modelMatrix * vec4(position, 1.0)).xz;
+  vec2 cg = chopGrad(wq2, chopDamp);
+  vN = normalize(vec3(-(gvec.x + cg.x), 1.0, -(gvec.y + cg.y)));
+  vW = (modelMatrix * vec4(p, 1.0)).xyz;
+  vEta = a.r; vBrk = a.b; vFoam = b.r; vD = a.g; vCurl = b.g;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+}`;
+
+const SEA_FS = `
+precision highp float;
+varying vec3 vW; varying vec3 vN; varying float vEta; varying float vBrk; varying float vFoam; varying float vD; varying float vCurl;
+uniform vec3 uSun; uniform vec3 uCamPos; uniform float uFogD; uniform vec3 uFogCol; uniform float uT;
+vec3 skyCol(vec3 d){
+  float h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
+  vec3 zen = vec3(0.22, 0.42, 0.66);
+  vec3 hor = vec3(0.88, 0.79, 0.66);
+  vec3 c = mix(hor, zen, pow(h, 0.8));
+  float sd = max(dot(d, uSun), 0.0);
+  c += vec3(1.0, 0.78, 0.5) * pow(sd, 4200.0) * 3.0;
+  c += vec3(1.0, 0.62, 0.32) * pow(sd, 7.0) * 0.32 * smoothstep(-0.08, 0.3, d.y);
+  c += vec3(1.0, 0.7, 0.45) * pow(sd, 2.0) * 0.10;
+  return c;
+}
+void main(){
+  vec3 n = normalize(vN);
+  float dist = length(uCamPos - vW);
+  // wind-ripple micro detail: two crossed advected wavelets, faded with distance
+  vec2 wp = vW.xz * 0.85 + vec2(uT * 0.45, uT * 0.28);
+  float r1 = sin(wp.x * 2.3 + sin(wp.y * 0.8 + uT * 1.1) * 1.5);
+  float r2 = sin(wp.y * 2.9 + sin(wp.x * 1.05 - uT * 0.9) * 1.7);
+  float det = 0.011 * exp(-dist * 0.004);
+  n = normalize(n + vec3(r1, 0.0, r2) * det);
+  vec3 Vd = normalize(uCamPos - vW);
+  vec3 R = reflect(-Vd, n);
+  vec3 sky = skyCol(R);
+  float fres = pow(1.0 - max(dot(Vd, n), 0.0), 4.0);
+  vec3 deep = vec3(0.02, 0.13, 0.22);
+  vec3 sandTint = vec3(0.62, 0.55, 0.40);
+  vec3 body = mix(mix(sandTint, vec3(0.05, 0.45, 0.46), smoothstep(1.0, 14.0, vD)), deep, smoothstep(10.0, 52.0, vD));
+  // crest thinning: water above a raised surface reads lighter
+  body = mix(body, vec3(0.10, 0.52, 0.52), smoothstep(6.0, 26.0, vEta) * 0.38);
+  vec3 col = mix(body, sky, clamp(0.14 + fres * 0.55, 0.0, 0.68));
+  // sun glitter path + broad backlit sweep
+  float spec = pow(max(dot(R, uSun), 0.0), 140.0);
+  col += vec3(1.0, 0.88, 0.66) * spec * 2.2;
+  col += vec3(1.0, 0.75, 0.5) * pow(max(dot(R, uSun), 0.0), 5.0) * 0.07;
+  // subsurface glow through wave crests when looking toward the sun
+  float sss = pow(max(0.0, dot(-Vd, uSun)), 3.0) * smoothstep(2.0, 12.0, vEta) * smoothstep(0.35, 0.0, n.y - 0.9);
+  col += vec3(0.15, 0.55, 0.52) * sss * 0.35;
+  // white water with bubbly texture
+  float fb = 0.82 + 0.18 * sin(vW.x * 0.38 + uT * 1.4) * sin(vW.z * 0.32 - uT * 1.1);
+  float churn = clamp((vFoam + max(0.0, vBrk - 0.75) * 0.6 * smoothstep(1.5, 8.0, vEta)) * fb, 0.0, 1.0);
+  // waterline edge foam
+  float edge = smoothstep(3.5, 0.8, vD) * (1.0 - smoothstep(0.15, 0.0, vD));
+  churn = clamp(churn + edge * 0.75, 0.0, 1.0);
+  vec3 foamCol = vec3(0.95, 0.96, 0.98) * (0.6 + 0.4 * sky.y);
+  col = mix(col, foamCol, churn * 0.72);
+  // steep faces: aeration + shadowed underside glow
+  float steep = 1.0 - n.y;
+  col = mix(col, vec3(0.9, 0.94, 0.97), smoothstep(0.22, 0.5, steep) * 0.35 * smoothstep(0.9, 1.3, vBrk));
+  if (n.y < 0.02) col = mix(col, vec3(0.02, 0.09, 0.11), 0.7); // underside of the lip
+  // shoreline
+  col = mix(col, vec3(0.86, 0.80, 0.66), smoothstep(2.2, 0.0, vD - max(vEta, 0.0)) * 0.4);
+  // fog
+  float f = 1.0 - exp(-dist * dist * uFogD * uFogD);
+  col = mix(col, uFogCol, f);
+  gl_FragColor = vec4(col, 1.0);
+}`;
+
+const SKY_VS = `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const SKY_FS = `precision highp float; varying vec3 vDir; uniform vec3 uSun;
+vec3 skyCol(vec3 d){
+  float h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
+  vec3 zen = vec3(0.22, 0.42, 0.66);
+  vec3 hor = vec3(0.88, 0.79, 0.66);
+  vec3 c = mix(hor, zen, pow(h, 0.8));
+  float sd = max(dot(d, uSun), 0.0);
+  c += vec3(1.0, 0.78, 0.5) * pow(sd, 4200.0) * 3.0;
+  c += vec3(1.0, 0.62, 0.32) * pow(sd, 7.0) * 0.32 * smoothstep(-0.08, 0.3, d.y);
+  c += vec3(1.0, 0.7, 0.45) * pow(sd, 2.0) * 0.10;
+  // clouds
+  float cl = smoothstep(0.45, 0.75, fract(sin(dot(d.xz * 8.0, vec2(12.9898,78.233))) * 43758.5453 * (0.5 + 0.5 * d.y)));
+  c = mix(c, vec3(0.98, 0.93, 0.87), cl * 0.22 * smoothstep(0.02, 0.3, d.y));
+  return c;
+}
+void main(){ gl_FragColor = vec4(skyCol(normalize(vDir)), 1.0); }`;
+
+let P; // particle system
+function buildParticles() {
+  const M = 1400;
+  P = { M, i: 0,
+    px: new Float32Array(M), py: new Float32Array(M), pz: new Float32Array(M),
+    vx: new Float32Array(M), vy: new Float32Array(M), vz: new Float32Array(M),
+    life: new Float32Array(M), size: new Float32Array(M), kind: new Uint8Array(M),
+    geom: null, posArr: new Float32Array(M * 3), szArr: new Float32Array(M), colArr: new Float32Array(M * 3) };
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.BufferAttribute(P.posArr, 3));
+  geom.setAttribute('aSize', new THREE.BufferAttribute(P.szArr, 1));
+  geom.setAttribute('aColor', new THREE.BufferAttribute(P.colArr, 3));
+  const mat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    uniforms: { uPix: { value: 700 } },
+    vertexShader: `attribute float aSize; attribute vec3 aColor; varying vec3 vC; varying float vFade;
+      void main(){ vC = aColor; vec4 mv = modelViewMatrix * vec4(position,1.0);
+      float d = -mv.z;
+      gl_PointSize = min(26.0, aSize * 620.0 / max(1.0, d));
+      vFade = smoothstep(14.0, 55.0, d) * smoothstep(1050.0, 780.0, d);
+      gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `varying vec3 vC; varying float vFade;
+      void main(){ vec2 uv = gl_PointCoord - 0.5; float d = dot(uv,uv);
+      float a = smoothstep(0.25, 0.02, d) * vFade; if (a < 0.01) discard; gl_FragColor = vec4(vC, a); }`,
+  });
+  const pts = new THREE.Points(geom, mat);
+  pts.frustumCulled = false;
+  P.mesh = pts; scene.add(pts); P.geom = geom;
+}
+function spawnParticle(x, y, z, vx, vy, vz, size, kind, life) {
+  const i = P.i = (P.i + 1) % P.M;
+  P.px[i] = x; P.py[i] = y; P.pz[i] = z;
+  P.vx[i] = vx; P.vy[i] = vy; P.vz[i] = vz;
+  P.size[i] = size; P.kind[i] = kind; P.life[i] = life;
+}
+function spawnSpray(x, z, n) {
+  for (let k = 0; k < n; k++) {
+    const e = smp(eta, x, z);
+    spawnParticle(x + (Math.random() - 0.5) * 7, e + 1.2, z + (Math.random() - 0.5) * 7,
+      (Math.random() - 0.5) * 10, 9 + Math.random() * 9, (Math.random() - 0.5) * 10, 0.4 + Math.random() * 0.5, 0, 1.2 + Math.random() * 1.1);
+  }
+}
+function particleSpawnFromWaves(dt) {
+  const rx = rider.x, rz = rider.z;
+  let budget = 16;
+  for (let j = 2; j < N - 2 && budget > 0; j += 2) {
+    for (let i = 2; i < N - 2 && budget > 0; i += 2) {
+      const k = i + j * N;
+      if (brk[k] > 0.9 && crest[k] > 0.4) {
+        const x = WORLD0 + i * DX, z = WORLD0 + j * DX;
+        const d = Math.hypot(x - rx, z - rz);
+        if (d < 500 && Math.random() < (brk[k] - 0.8) * 0.08 * (300 / (90 + d)) * budget * dt * 2) {
+          const g = gradEta(x, z), gl = Math.hypot(g[0], g[1]) + 1e-5;
+          spawnParticle(x, eta[k] + 1.2, z,
+            -g[0] / gl * (2 + Math.random() * 6) + (Math.random() - 0.5) * 5,
+            5 + Math.random() * 9 * brk[k],
+            -g[1] / gl * (2 + Math.random() * 6) + (Math.random() - 0.5) * 5,
+            0.25 + Math.random() * 0.4, 0, 1.4 + Math.random() * 1.2);
+          budget -= 3;
+        }
+      }
+    }
+  }
+  // rider wake spray
+  const spd = Math.hypot(rider.vx, rider.vz);
+  if (spd > 18 && Math.random() < dt * 30) {
+    const a = Math.atan2(rider.vz, rider.vx);
+    spawnParticle(rider.x - Math.cos(a) * 3, rider.y + 0.4, rider.z - Math.sin(a) * 3,
+      (Math.random() - 0.5) * 5, 3.5 + Math.random() * 5, (Math.random() - 0.5) * 5, 0.4, 0, 0.7);
+  }
+}
+function particleUpdate(dt) {
+  for (let i = 0; i < P.M; i++) {
+    if (P.life[i] <= 0) { P.szArr[i] = 0; continue; }
+    P.life[i] -= dt;
+    P.vy[i] -= G0 * dt;
+    P.vx[i] *= (1 - dt * 0.6); P.vz[i] *= (1 - dt * 0.6);
+    P.px[i] += P.vx[i] * dt; P.py[i] += P.vy[i] * dt; P.pz[i] += P.vz[i] * dt;
+    const e = smp(eta, P.px[i], P.pz[i]);
+    if (P.py[i] < e) { P.py[i] = e; P.vy[i] = Math.abs(P.vy[i]) * 0.25; P.life[i] -= dt * 2; }
+    const idx = i * 3;
+    P.posArr[idx] = P.px[i]; P.posArr[idx + 1] = P.py[i]; P.posArr[idx + 2] = P.pz[i];
+    const lf = clamp(P.life[i], 0, 1);
+    P.szArr[i] = P.size[i] * (0.6 + 0.4 * lf);
+    if (P.kind[i] === 0) {
+      P.colArr[idx] = 0.92; P.colArr[idx + 1] = 0.96; P.colArr[idx + 2] = 0.98;
+    }
+  }
+  P.geom.attributes.position.needsUpdate = true;
+  P.geom.attributes.aSize.needsUpdate = true;
+  P.geom.attributes.aColor.needsUpdate = true;
+}
+
+/* ---- rider mesh: a cartoon bodyboarder — toon shading, ink outlines, a face ---- */
+let armLG, armRG, legLG, legRG, headGrp, eyeLg, eyeRg, pupL, pupR;
+let toonGrad = null;
+function toonMat(color) {
+  if (!toonGrad) {
+    toonGrad = new THREE.DataTexture(new Uint8Array([90, 90, 90, 255, 168, 168, 168, 255, 220, 220, 220, 255, 255, 255, 255, 255]), 4, 1, THREE.RGBAFormat);
+    toonGrad.magFilter = toonGrad.minFilter = THREE.NearestFilter;
+    toonGrad.needsUpdate = true;
+  }
+  return new THREE.MeshToonMaterial({ color, gradientMap: toonGrad });
+}
+function addOutlines(root) {   // inverted-hull ink outline on every solid part
+  const mat = new THREE.MeshBasicMaterial({ color: 0x121a26, side: THREE.BackSide });
+  const list = [];
+  root.traverse(o => { if (o.isMesh && !o.userData.nool) list.push(o); });
+  for (const m of list) {
+    const o = new THREE.Mesh(m.geometry, mat);
+    o.position.copy(m.position); o.rotation.copy(m.rotation);
+    o.scale.copy(m.scale).multiplyScalar(1.05);
+    m.parent.add(o);
+  }
+}
+function buildRiderMesh() {
+  riderGrp = new THREE.Group();
+  riderGrp.rotation.order = 'YXZ';
+  const skin = toonMat(0xe6b177);
+  const suit = toonMat(0xff5a36);          // bold coral rash guard
+  const suit2 = toonMat(0x223052);         // ink-blue boardshorts
+  const dark = toonMat(0x171d29);
+  const white = toonMat(0xf2efe4);
+  const boardMat = toonMat(0xffd23f);      // punchy sunflower deck
+
+  boardMesh = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.06, 2.0), boardMat);
+  const nose = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.05, 0.44), boardMat);
+  nose.position.set(0, 0.03, 1.12); nose.rotation.x = 0.16;
+  const noseGuard = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.065, 0.1), dark);
+  noseGuard.position.set(0, 0.03, 1.32);
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.07, 2.02), suit);
+  stripe.position.set(0, 0.005, 0);
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.02, 1.1), white);
+  deck.position.set(0, 0.045, -0.28);
+  const tailPad = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.07, 0.4), dark);
+  tailPad.position.set(0, 0.01, -0.82);
+  riderGrp.add(boardMesh, nose, noseGuard, stripe, deck, tailPad);
+
+  // body: hips → chest → shoulders → head (all overlapping into one solid line)
+  const hips = new THREE.Mesh(new THREE.CapsuleGeometry(0.115, 0.26, 4, 10), suit2);
+  hips.rotation.x = Math.PI / 2; hips.position.set(0, 0.13, -0.28);
+  const chest = new THREE.Mesh(new THREE.CapsuleGeometry(0.125, 0.36, 4, 10), suit);
+  chest.rotation.x = Math.PI / 2; chest.position.set(0, 0.15, 0.16);
+  const shoul = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.4, 3, 8), suit);
+  shoul.rotation.z = Math.PI / 2; shoul.position.set(0, 0.19, 0.4);
+  const neck = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.08, 3, 8), skin);
+  neck.rotation.x = Math.PI / 2 - 0.5; neck.position.set(0, 0.24, 0.5);
+  riderGrp.add(hips, chest, shoul, neck);
+
+  // ---- head: a group so it can look around, blink, get dizzy — chin UP like a real prone rider ----
+  headGrp = new THREE.Group();
+  const HX = 0, HY = 0.26, HZ = 0.55;                       // neck pivot
+  headGrp.position.set(HX, HY, HZ);
+  const headPart = (mesh, x, y, z) => { mesh.position.set(x - HX, y - HY, z - HZ); headGrp.add(mesh); return mesh; };
+  headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.115, 14, 12), skin);
+  headPart(headMesh, 0, 0.33, 0.6);
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.119, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.4), white);
+  headPart(cap, 0, 0.332, 0.6);
+  const capStripe = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.022, 0.16), suit);
+  headPart(capStripe, 0, 0.44, 0.62); capStripe.rotation.x = -0.2;
+  const mkEye = (side) => {
+    const g = new THREE.Group();
+    g.position.set(0.047 * side, 0.354 - HY, 0.7 - HZ);
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), white);
+    const pup = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), dark);
+    pup.position.set(0.012 * side, 0.005, 0.026); pup.userData.nool = true;
+    g.add(ball, pup);
+    g.userData.pup = pup;
+    return g;
+  };
+  eyeLg = mkEye(-1); eyeRg = mkEye(1);
+  headGrp.add(eyeLg, eyeRg);
+  const brow = (side) => {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.011, 0.014), dark);
+    b.position.set(0.049 * side, 0.398 - HY, 0.664 - HZ); b.rotation.z = -0.16 * side;   // set, slightly cocky
+    b.userData.nool = true;
+    headGrp.add(b);
+  };
+  brow(-1); brow(1);
+  const noseTip = new THREE.Mesh(new THREE.SphereGeometry(0.015, 8, 6), skin);
+  headPart(noseTip, 0, 0.322, 0.71);
+  const smile = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.0062, 6, 14, Math.PI * 0.9), dark);
+  smile.position.set(0, 0.292 - HY, 0.69 - HZ); smile.rotation.z = Math.PI;
+  smile.userData.nool = true; headGrp.add(smile);
+  // goggles parked on the forehead: a snug band + two tinted lenses
+  const band = new THREE.Mesh(new THREE.TorusGeometry(0.094, 0.013, 8, 22), dark);
+  headPart(band, 0, 0.404, 0.6); band.rotation.x = Math.PI / 2 - 0.25;
+  const lens = (side) => {
+    const l = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.016, 12), toonMat(0x2f7f8c));
+    l.position.set(0.042 * side, 0.416 - HY, 0.676 - HZ); l.rotation.x = Math.PI / 2 - 0.35;
+    l.userData.nool = true; headGrp.add(l);
+  };
+  lens(-1); lens(1);
+  riderGrp.add(headGrp);
+  pupL = eyeLg.userData.pup; pupR = eyeRg.userData.pup;
+
+  // arms: shoulder pivot → upper arm → elbow group → forearm
+  const mkArm = (side) => {
+    const g = new THREE.Group();
+    g.position.set(0.21 * side, 0.17, 0.44);
+    const up = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.3, 3, 8), suit);
+    up.position.set(0.05 * side, 0, 0.05); up.rotation.x = Math.PI / 2;
+    const fg = new THREE.Group(); fg.position.set(0.09 * side, 0, 0.2);
+    const fore = new THREE.Mesh(new THREE.CapsuleGeometry(0.034, 0.28, 3, 8), skin);
+    fore.rotation.x = Math.PI / 2; fore.position.z = 0.14;
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.034, 8, 6), skin);
+    hand.scale.set(0.9, 0.55, 1.35);
+    hand.position.z = 0.3;
+    fg.add(fore, hand); g.add(up, fg);
+    g.userData.fg = fg;
+    return g;
+  };
+  armLG = mkArm(-1); armRG = mkArm(1);
+  riderGrp.add(armLG, armRG);
+
+  // legs: hip pivot → thigh → knee group → calf + bare foot
+  const mkLeg = (side) => {
+    const g = new THREE.Group();
+    g.position.set(0.09 * side, 0.1, -0.42);
+    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.28, 3, 8), suit2);
+    thigh.rotation.x = Math.PI / 2; thigh.position.z = -0.16;
+    const kg = new THREE.Group(); kg.position.z = -0.33;
+    const calf = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.3, 3, 8), skin);
+    calf.rotation.x = Math.PI / 2; calf.position.z = -0.17;
+    const foot = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), skin);
+    foot.scale.set(0.8, 0.6, 1.5); foot.position.set(0, -0.012, -0.33);
+    kg.add(calf, foot); g.add(thigh, kg);
+    g.userData.kg = kg;
+    return g;
+  };
+  legLG = mkLeg(-1); legRG = mkLeg(1);
+  riderGrp.add(legLG, legRG);
+
+  addOutlines(riderGrp);
+  riderGrp.scale.setScalar(2.6);   // scaled world: keep the rider readable against 40 m walls
+  scene.add(riderGrp);
+}
+function updateRiderMesh(dt) {
+  if (!riderGrp) return;
+  const r = rider;
+  riderGrp.position.set(r.x, (r.mode === 'air' ? r.y : smp(eta, r.x, r.z)) + (r.diveOff || 0) * 0.9 + (r.engaged ? 0.6 : 0.4), r.z);
+  if (r.mode === 'wipeout') {
+    riderGrp.rotation.set(Math.sin(r.spin) * 1.2, r.spin, Math.cos(r.spin * 0.7) * 1.4);
+  } else {
+    const a = (r.mode === 'air') ? r.vdir : (r.engaged ? r.vdir : r.heading);
+    const g = gradEta(r.x, r.z);
+    const along = g[0] * Math.cos(a) + g[1] * Math.sin(a);
+    const bp = clamp(-along * 0.7, -0.32, 0.32);
+    riderGrp.rotation.set(bp, -a + Math.PI / 2, r.mode === 'air' ? r.spin : clamp(-r.rail, -0.9, 0.9));
+    if (headGrp) headGrp.userData.bpitch = bp;   // neck arches to hold the horizon
+  }
+  // limbs
+  const paddling = r.mode === 'paddle';
+  const ph = r.paddleT;
+  const sw = paddling ? 1 : 0;
+  let aL, aR;
+  if (paddling) {
+    aL = Math.sin(ph) * 0.9 - 0.35;
+    aR = Math.sin(ph + Math.PI) * 0.9 - 0.35;
+  } else {
+    // rail-hug: elbows in, hands gripping the board rails
+    aL = 0.45 + Math.sin(simT * 1.6) * 0.05; aR = 0.45 + Math.sin(simT * 1.6 + 2) * 0.05;
+    armLG.rotation.z = 0.3; armRG.rotation.z = -0.3;
+  }
+  if (paddling) { armLG.rotation.z = 0.5; armRG.rotation.z = -0.5; }
+  armLG.rotation.x = aL; armRG.rotation.x = aR;
+  armLG.userData.fg.rotation.x = sw ? -0.5 + Math.max(0, Math.sin(ph)) * 1.15 : -1.05;
+  armRG.userData.fg.rotation.x = sw ? -0.5 + Math.max(0, Math.sin(ph + Math.PI)) * 1.15 : -1.05;
+  const kick = (r.engaged ? 0.22 : 0.07) + (paddling && input.up ? 0.1 : 0);
+  const k1 = Math.sin(simT * 5.2) * kick, k2 = Math.sin(simT * 5.2 + Math.PI) * kick;
+  legLG.rotation.x = -0.05 + k1 * 0.35; legRG.rotation.x = -0.05 + k2 * 0.35;
+  legLG.userData.kg.rotation.x = -0.22 + k1; legRG.userData.kg.rotation.x = -0.22 + k2;
+  // ---- face: look lines, blink, wipeout googly eyes ----
+  if (headGrp) {
+    const bp = headGrp.userData.bpitch || 0;
+    let hPitch = -0.05 - bp * 0.9, hYaw = 0;                                  // arch the neck, hold the horizon
+    if (r.mode === 'tube') hPitch -= 0.18;                                     // eyes on the exit
+    else if (r.mode === 'air') { hPitch -= 0.08; hYaw = Math.sin(r.spin * 0.6) * 0.4; }  // checking the rotation
+    else if (r.mode === 'wipeout') hYaw = Math.sin(r.spin * 2.4) * 0.5;
+    headGrp.rotation.set(hPitch, hYaw, 0);
+    const blink = (simT % 4.3) < 0.11 ? 0.12 : 1;
+    eyeLg.scale.y = blink; eyeRg.scale.y = blink;
+    if (r.mode === 'wipeout') {                    // X_X — swimming
+      pupL.position.x = -0.013 + Math.sin(r.spin * 7) * 0.009;
+      pupR.position.x = 0.013 + Math.sin(r.spin * 7 + 2.1) * 0.009;
+      pupL.position.y = Math.cos(r.spin * 6) * 0.006; pupR.position.y = Math.cos(r.spin * 6 + 1.4) * 0.006;
+    } else {
+      pupL.position.x = -0.013; pupL.position.y = 0.0065;
+      pupR.position.x = 0.013; pupR.position.y = 0.0065;
+    }
+  }
+}
+
+/* ---- scene ---- */
+function initThree(canvas) {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  scene = new THREE.Scene();
+  scene.fog = new THREE.FogExp2(0xd6c6ae, 0.00024);
+  camera3 = new THREE.PerspectiveCamera(camera.fov, 1, 0.5, 6000);
+  camPos = new THREE.Vector3(0, 5, -40); camLook = new THREE.Vector3();
+  scene.add(new THREE.AmbientLight(0xd9cbb8, 0.5));
+  const sun = new THREE.DirectionalLight(0xffdcae, 1.9);
+  sun.position.set(sunDir[0], sunDir[1], sunDir[2]).multiplyScalar(100);
+  scene.add(sun);
+
+  // textures (half-float RGBA: R=eta G=depth B=break | R=foam G=curl)
+  const toH = THREE.DataUtils.toHalfFloat;
+  aArr = new Uint16Array(NN * 4); bArr = new Uint16Array(NN * 4);
+  texA = new THREE.DataTexture(aArr, N, N, THREE.RGBAFormat, THREE.HalfFloatType);
+  texB = new THREE.DataTexture(bArr, N, N, THREE.RGBAFormat, THREE.HalfFloatType);
+  for (const t of [texA, texB]) {
+    t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearFilter;
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.generateMipmaps = false; t.needsUpdate = true;
+  }
+  const uvS = IDX / N, uvB = 0.5 / N;
+
+  const seaUniforms = {
+    uA: { value: texA }, uB: { value: texB },
+    uOrigin: { value: new THREE.Vector2(WORLD0, WORLD0) },
+    uScale: { value: uvS }, uBias: { value: uvB }, uDx: { value: DX }, uTex: { value: 1 / N },
+    uSun: { value: new THREE.Vector3(...sunDir) },
+    uCamPos: { value: new THREE.Vector3() },
+    uFogD: { value: 0.00025 }, uFogCol: { value: new THREE.Vector3(0.84, 0.79, 0.70) },
+    uT: { value: 0 },
+  };
+  seaU = seaUniforms;
+  const seaMat = new THREE.ShaderMaterial({ uniforms: seaUniforms, vertexShader: SEA_VS, fragmentShader: SEA_FS, extensions: { derivatives: true } });
+  seaFar = new THREE.Mesh(makeGrid(L, N - 1), seaMat);
+  scene.add(seaFar);
+
+  const SPAN = 900, PR = 240;
+  const nearU = {
+    uA: { value: texA }, uB: { value: texB },
+    uOrigin: { value: new THREE.Vector2(WORLD0, WORLD0) },
+    uScale: { value: uvS }, uBias: { value: uvB }, uDx: { value: DX }, uTex: { value: 1 / N },
+    uSun: seaUniforms.uSun, uCamPos: seaUniforms.uCamPos, uFogD: seaUniforms.uFogD, uFogCol: { value: new THREE.Vector3(0.84, 0.79, 0.70) }, uT: seaUniforms.uT,
+  };
+  seaNear = new THREE.Mesh(makeGrid(SPAN, PR), new THREE.ShaderMaterial({ uniforms: nearU, vertexShader: SEA_VS, fragmentShader: SEA_FS, extensions: { derivatives: true } }));
+  scene.add(seaNear);
+  seaNear.userData = { SPAN, uniforms: nearU };
+
+  // ---- sand (built from the CURRENT bathymetry; refreshSand() after re-seed) ----
+  buildSandMesh();
+
+  // sky dome
+  skyMesh = new THREE.Mesh(new THREE.SphereGeometry(5600, 24, 16),
+    new THREE.ShaderMaterial({ uniforms: { uSun: { value: new THREE.Vector3(...sunDir) } }, vertexShader: SKY_VS, fragmentShader: SKY_FS, side: THREE.BackSide, depthWrite: false }));
+  scene.add(skyMesh);
+
+  // horizon disc: open ocean fading to fog beyond the sim domain
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(5400, 48),
+    new THREE.ShaderMaterial({
+      uniforms: { uCamPos: seaUniforms.uCamPos, uFogD: { value: 0.0003 }, uFogCol: seaUniforms.uFogCol, uDeep: { value: new THREE.Vector3(0.02, 0.13, 0.21) } },
+      vertexShader: `varying vec3 vW; void main(){ vW = (modelMatrix * vec4(position,1.0)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+      fragmentShader: `varying vec3 vW; uniform vec3 uCamPos, uFogCol, uDeep; uniform float uFogD;
+        void main(){ float d = length(uCamPos - vW); float f = 1.0 - exp(-d*d*uFogD*uFogD*0.9);
+        vec3 c = mix(mix(uDeep, uFogCol, 0.35), uFogCol, f); gl_FragColor = vec4(c, 1.0); }`,
+      depthWrite: false,
+    }));
+  disc.rotation.x = -Math.PI / 2;
+  disc.position.y = -6;
+  disc.renderOrder = -1;
+  scene.add(disc);
+
+  // tube mouth rings
+  for (let t = 0; t < MAX_TUBES; t++) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1, 0.16, 8, 28),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false }));
+    ring.visible = false; scene.add(ring); ringMeshes.push(ring);
+  }
+  buildTubeRoofs();
+
+  buildParticles();
+  buildRiderMesh();
+  buildHUDRefs();
+
+  window.addEventListener('resize', onResize); onResize();
+}
+function fillSandVerts(v) {
+  for (let j = 0; j < N; j++) {
+    const z = WORLD0 + j * DX;
+    for (let i = 0; i < N; i++) {
+      const k = i + j * N, o = k * 3;
+      v[o] = WORLD0 + i * DX;
+      v[o + 1] = -D[k] + 0.05 + landBoost(z) + 1.5 * sn(WORLD0 + i * DX * 0.012, z * 0.012, bathySeed ^ 88);
+      v[o + 2] = z;
+    }
+  }
+}
+function buildSandMesh() {
+  const sg = new THREE.BufferGeometry();
+  const verts = new Float32Array(N * N * 3);
+  fillSandVerts(verts);
+  const idxArr = [];
+  for (let j = 0; j < N - 1; j++) for (let i = 0; i < N - 1; i++) {
+    const a = i + j * N, b = a + 1, c = a + N, d = c + 1;
+    idxArr.push(a, c, b, b, c, d);
+  }
+  sg.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+  sg.setIndex(idxArr);
+  sg.computeVertexNormals();
+  sandMesh = new THREE.Mesh(sg, new THREE.MeshStandardMaterial({ color: 0xd8c49a, roughness: 1 }));
+  scene.add(sandMesh);
+}
+function refreshSand() {
+  if (HEADLESS || !sandMesh) return;
+  const at = sandMesh.geometry.attributes.position;
+  fillSandVerts(at.array);
+  at.needsUpdate = true;
+  sandMesh.geometry.computeVertexNormals();
+}
+function landBoost(z) {
+  if (z < Z_SHORE - 40) return 0;
+  const t = (z - (Z_SHORE - 40)) / 300;
+  return Math.min(16, t * t * 20); // berm + dunes
+}
+function makeGrid(size, res) {
+  const g = new THREE.BufferGeometry();
+  const v = new Float32Array((res + 1) * (res + 1) * 3);
+  let o = 0;
+  for (let j = 0; j <= res; j++) for (let i = 0; i <= res; i++) {
+    v[o++] = -size / 2 + (i / res) * size; v[o++] = 0; v[o++] = -size / 2 + (j / res) * size;
+  }
+  const idx = [];
+  for (let j = 0; j < res; j++) for (let i = 0; i < res; i++) {
+    const a = i + j * (res + 1), b = a + 1, c = a + res + 1, d = c + 1;
+    idx.push(a, c, b, b, c, d);
+  }
+  g.setAttribute('position', new THREE.BufferAttribute(v, 3));
+  g.setIndex(idx);
+  return g;
+}
+function onResize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h);
+  camera3.aspect = w / h; camera3.updateProjectionMatrix();
+}
+
+/* ---- per-frame texture sync (pack to half-float) ---- */
+let toHalf = null;
+function syncTextures() {
+  if (!toHalf) toHalf = THREE.DataUtils.toHalfFloat;
+  let o = 0;
+  for (let k = 0; k < NN; k++) {
+    aArr[o] = toHalf(eta[k]); aArr[o + 1] = toHalf(D[k]); aArr[o + 2] = toHalf(clamp(brk[k], 0, 3)); aArr[o + 3] = 0;
+    bArr[o] = toHalf(clamp(fmd[k], 0, 1.5)); bArr[o + 1] = toHalf(clamp(crl[k], 0, 1.5)); bArr[o + 2] = 0; bArr[o + 3] = 15360; // half-float 1.0
+    o += 4;
+  }
+  texA.needsUpdate = true; texB.needsUpdate = true;
+}
+
+/* ============================ 11. camera ============================= */
+function updateCamera(dt) {
+  const r = rider;
+  const spd = Math.hypot(r.vx, r.vz);
+  const a = r.mode === 'paddle' ? r.heading : r.vdir;
+  let tx, tz, ty, lx, lz, ly;
+  const surfY = smp(eta, r.x, r.z);
+  const sfc = (r.mode === 'air') ? Math.max(surfY, r.y) : surfY;   // during an air, anchor to the rider, not the trough
+  const envC = smp(env, r.x, r.z);      // local wave amplitude — the camera must clear this
+  const tube = (r.mode === 'tube');
+  const back = tube ? 14 : clamp(22 + spd * 0.9, 22, 60);
+  tx = r.x - Math.cos(a) * back; tz = r.z - Math.sin(a) * back; ty = sfc + 15 + spd * 0.5;
+  if (tube && r.curTube) {
+    const tr = clamp(r.curTube.r, 4, 34);
+    // chest-cam in the pocket: the exit light shines downwave through the gap under the lip
+    const g3 = gradEta(r.x, r.z); const gl3 = Math.hypot(g3[0], g3[1]) + 1e-5;
+    let sBest = 0, sd = 1e18;
+    for (let i = 0; i < r.curTube.pts.length; i++) { const q = r.curTube.pts[i]; const ddx = q.x - r.x, ddz = q.z - r.z, dd = ddx * ddx + ddz * ddz; if (dd < sd) { sd = dd; sBest = i; } }
+    const spineY = (smp(eta, r.curTube.pts[sBest].x, r.curTube.pts[sBest].z) + smp(env, r.curTube.pts[sBest].x, r.curTube.pts[sBest].z)) * 0.5;
+    lx = r.x - g3[0] / gl3 * tr * 3.2; lz = r.z - g3[1] / gl3 * tr * 3.2;
+    ly = smp(eta, lx, lz) + tr * 0.3;
+    tx = r.x + g3[0] / gl3 * tr * 0.9; tz = r.z + g3[1] / gl3 * tr * 0.9;
+    ty = spineY + tr * 0.5;
+  } else if (r.mode === 'ride' || r.mode === 'air') {
+    // close chase just above the shoulder, pitched down the line so the pitching crest looms over the rider
+    lx = r.x + Math.cos(a) * 60; lz = r.z + Math.sin(a) * 60;
+    ly = surfY - envC * 0.25;
+  } else {
+    lx = r.x + Math.cos(a) * 22; lz = r.z + Math.sin(a) * 22; ly = surfY - 1.5;   // keep the rider in frame at the lineup
+  }
+  // keep camera above water & inside domain
+  if (!tube) {
+    // lift over any swell crest standing between us and the rider (the "behind the wave" fix)
+    let m = smp(eta, tx, tz);
+    for (let s = 1; s <= 6; s++) {
+      const t = s / 7;
+      m = Math.max(m, smp(eta, tx + (r.x - tx) * t, tz + (r.z - tz) * t));
+    }
+    ty = Math.max(ty, m + 10 + envC * 0.5);
+  }
+  tx = clamp(tx, -L2 + 40, L2 - 40); tz = clamp(tz, -L2 + 40, L2 + 250);
+  const k = clamp(dt * 4.5, 0, 1);
+  camState.x = lerp(camState.x, tx, k); camState.y = lerp(camState.y, ty, k); camState.z = lerp(camState.z, tz, k);
+  camera.shake = Math.max(0, camera.shake - dt * 1.6);
+  camera.slowmo = Math.max(0, camera.slowmo - dt * 0.8);
+  const sh = camera.shake;
+  camPos.set(camState.x + (Math.random() - 0.5) * sh * 5, camState.y + (Math.random() - 0.5) * sh * 5, camState.z + (Math.random() - 0.5) * sh * 4);
+  camera3.position.copy(camPos);
+  camLook.lerp(new THREE.Vector3(lx, ly, lz), clamp(dt * 5.5, 0, 1));
+  camera3.lookAt(camLook);
+  const bank = clamp((r.rail || 0) * 0.055 + (r.mode === 'air' ? Math.sin(r.spin) * 0.035 : 0), -0.085, 0.085);
+  camera3.rotateZ(bank);
+  const fovT = tube ? 92 : (r.mode === 'air' ? 74 : 62);
+  camera3.fov = lerp(camera3.fov, fovT, dt * 2.5); camera3.updateProjectionMatrix();
+  skyMesh.position.set(camera3.position.x, 0, camera3.position.z);
+  seaNear.position.set(Math.round(r.x / DX) * DX, 0, Math.round(r.z / DX) * DX);
+  seaNear.userData.uniforms.uOrigin.value.set(WORLD0 - seaNear.position.x, WORLD0 - seaNear.position.z);
+}
+
+/* ============================ 12. HUD ================================ */
+let H = {};
+function buildHUDRefs() {
+  for (const id of ['speed', 'score', 'combo', 'waveH', 'centerMsg', 'feed', 'breathBar', 'minimap', 'startOverlay', 'summary', 'summaryTxt', 'best', 'statusLine'])
+    H[id] = document.getElementById(id);
+  H.miniCtx = H.minimap ? H.minimap.getContext('2d') : null;
+  H.miniImg = H.miniCtx ? H.miniCtx.createImageData(N, N) : null;
+}
+function updateHUD() {
+  const r = rider, spd = Math.hypot(r.vx, r.vz);
+  H.speed && (H.speed.textContent = (spd * 3.6).toFixed(0));
+  H.score && (H.score.textContent = String(session.total + r.rideScore));
+  H.best && (H.best.textContent = String(session.best));
+  H.combo && (H.combo.textContent = combo.n > 0 ? '×' + (1 + combo.n * 0.25).toFixed(2) : '');
+  H.waveH && (H.waveH.textContent = r.waveH ? (r.waveH * 1.1).toFixed(1) + ' m' : '—');
+  H.breathBar && (H.breathBar.style.width = (rider.breath * 100) + '%');
+  let msg = '';
+  if (r.mode === 'tube') msg = '🌊 BARREL';
+  else if (r.mode === 'air') msg = '✈ AIR';
+  else if (r.mode === 'wipeout') msg = 'WIPED OUT';
+  else if (r.mode === 'ride') msg = 'RIDING' + (r.lipNear ? ' — [E] HIT LIP' : (spd > 10 ? ' · ' + (spd * 3.6).toFixed(0) + ' km/h' : ''));
+  else if (r.duck > 0.4) msg = 'DUCK DIVING';
+  else msg = 'PADDLE — find the peak';
+  H.centerMsg && (H.centerMsg.textContent = msg);
+  if (H.feed) {
+    trickFeed = trickFeed.filter(e => (e.t -= 0.05) > 0);
+    H.feed.innerHTML = trickFeed.map(e => '<div class="ev ' + e.cls + '">' + e.txt + '</div>').join('');
+  }
+}
+let showEventQueue = [];
+function showEvent(txt) { banner(txt, 'good'); }
+function showRideSummary(scoreVal, reason) {
+  if (!H.summary) return;
+  H.summaryTxt.innerHTML = '<b>' + (rider.waveH || 0).toFixed(1) + ' m wave</b> — ' + reason +
+    '<br>ride score <span class="num">' + scoreVal + '</span><br>session <span class="num">' + session.total + '</span> · best <span class="num">' + session.best + '</span>';
+  H.summary.style.display = 'flex';
+  setTimeout(() => { if (H.summary) H.summary.style.display = 'none'; }, 3400);
+}
+let mapFrame = 0;
+function updateMinimap() {
+  if (!H.miniCtx) return;
+  if ((mapFrame++ % 2) === 0) return;
+  const img = H.miniImg, px = img.data;
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < N; i++) {
+      const k = i + j * N, o = (i + (N - 1 - j) * N) * 4; // flip z so north is up
+      const d = D[k];
+      let r0, g0, b0;
+      if (d < 0.6) { const t = clamp(landBoost(WORLD0 + j * DX) / 16, 0, 1); r0 = 216 - t * 40; g0 = 196 - t * 40; b0 = 154 - t * 50; }
+      else { const t = clamp(d / 60, 0, 1); r0 = lerp(90, 8, t); g0 = lerp(160, 55, t); b0 = lerp(175, 90, t); }
+      const f = clamp(fmd[k], 0, 1);
+      r0 = lerp(r0, 250, f); g0 = lerp(g0, 252, f); b0 = lerp(b0, 255, f);
+      px[o] = r0; px[o + 1] = g0; px[o + 2] = b0; px[o + 3] = 255;
+    }
+  }
+  H.miniCtx.putImageData(img, 0, 0);
+  const c = H.miniCtx;
+  // rider dot
+  c.fillStyle = '#3f3';
+  c.fillRect(clamp(((rider.x + L2) / L) * N, 0, N) - 1.5, clamp((1 - (rider.z + L2) / L) * N, 0, N) - 1.5, 3, 3);
+  // tubes
+  c.strokeStyle = 'rgba(255,230,80,0.9)'; c.lineWidth = 1.5;
+  for (const tb of tubes) {
+    c.beginPath();
+    for (let s = 0; s < tb.pts.length; s++) {
+      const p = tb.pts[s], mx = ((p.x + L2) / L) * N, mz = (1 - (p.z + L2) / L) * N;
+      s === 0 ? c.moveTo(mx, mz) : c.lineTo(mx, mz);
+    }
+    c.stroke();
+  }
+}
+
+/* ============================ 13. audio ============================== */
+const audio = { ctx: null, windGain: null, hissGain: null, tubeGain: null, master: null,
+  init() {
+    if (HEADLESS || audio.ctx) return;
+    const C = window.AudioContext || window.webkitAudioContext;
+    const ctx = audio.ctx = new C();
+    if (ctx.state === 'suspended') ctx.resume();
+    const nb = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    const dd = nb.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0;
+    for (let i = 0; i < dd.length; i++) { const w = Math.random() * 2 - 1; b0 = 0.99 * b0 + 0.01 * w; b1 = 0.96 * b1 + 0.04 * w; b2 = 0.85 * b2 + 0.15 * w; dd[i] = (b0 + b1 + b2) * 0.2; }
+    audio.src = nb;
+    const mk = (freq, type) => {
+      const s = ctx.createBufferSource(); s.buffer = nb; s.loop = true;
+      const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq;
+      const g = ctx.createGain(); g.gain.value = 0;
+      s.connect(f); f.connect(g); g.connect(audio.master); s.start();
+      return g;
+    };
+    audio.master = ctx.createGain(); audio.master.gain.value = 0.5; audio.master.connect(ctx.destination);
+    audio.rumbleGain = mk(110, 'lowpass');
+    audio.hissGain = mk(1600, 'highpass');
+    audio.tubeGain = mk(70, 'lowpass');
+    audio.birdGain = null;
+  },
+  update(dt) {
+    if (!audio.ctx) return;
+    const fin = (v, d) => isFinite(v) ? v : d;
+    const spd = fin(Math.hypot(rider.vx, rider.vz), 0);
+    let energy = 0;
+    for (let k = 0; k < NN; k += 7) energy += Math.max(0, brk[k] - 0.8) * crest[k];
+    energy = fin(clamp(energy * 0.00040, 0, 1), 0);
+    audio.rumbleGain.gain.setTargetAtTime(0.35 + energy * 0.55, audio.ctx.currentTime, 0.25);
+    audio.hissGain.gain.setTargetAtTime(fin(clamp((spd - 12) * 0.012, 0, 0.5) + (rider.duck > 0.5 ? 0.18 : 0), 0), audio.ctx.currentTime, 0.12);
+    const inTube = rider.mode === 'tube';
+    audio.tubeGain.gain.setTargetAtTime(inTube ? 0.75 : 0, audio.ctx.currentTime, 0.15);
+  },
+  thud(v) {
+    if (!audio.ctx) return;
+    const ctx = audio.ctx;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.value = 46 + v * 22; o.type = 'sine';
+    g.gain.setValueAtTime(v * 0.6, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    o.connect(g); g.connect(audio.master); o.start(); o.stop(ctx.currentTime + 0.4);
+    const s = ctx.createBufferSource(); s.buffer = audio.src;
+    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 800;
+    const g2 = ctx.createGain(); g2.gain.setValueAtTime(v * 0.4, ctx.currentTime);
+    g2.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.5);
+    s.connect(f); f.connect(g2); g2.connect(audio.master); s.start(); s.stop(ctx.currentTime + 0.55);
+  }
+};
+
+/* ============================ 14. input ============================== */
+function bindInput() {
+  const set = (code, v) => {
+    switch (code) {
+      case 'KeyW': case 'ArrowUp': input.up = v; break;
+      case 'KeyS': case 'ArrowDown': input.dn = v; break;
+      case 'KeyA': case 'ArrowLeft': input.lf = v; break;
+      case 'KeyD': case 'ArrowRight': input.rt = v; break;
+      case 'ShiftLeft': case 'ShiftRight': input.boost = v; break;
+      case 'KeyE': case 'Space': if (code === 'KeyE') input.trick = v; break;
+    }
+  };
+  window.addEventListener('keydown', (e) => {
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+    set(e.code, 1);
+    if (e.code === 'Space') input.duck = 1;
+    if (e.code === 'KeyR') { endRide('reset'); riderReset(); }
+    if (e.code === 'KeyM') { if (audio.master) audio.master.gain.value = audio.master.gain.value > 0 ? 0 : 0.5; }
+  });
+  window.addEventListener('keyup', (e) => { set(e.code, 0); if (e.code === 'Space') input.duck = 0; });
+  window.addEventListener('mousemove', (e) => {
+    mouseSteer.v = clamp((e.clientX / window.innerWidth - 0.5) * 2.6, -1, 1);
+    mouseSteer.at = performance.now();
+  });
+}
+
+/* ---- tube roof: an open lip sheet swept along each barrel's live spine ---- */
+let tubeRoofs = [];
+const TRINGS = 16, TARC = 13;
+const ROOF_A0 = 0.75, ROOF_A1 = Math.PI + 0.12;   // lip tip (airborne) → back seam into the face
+function buildTubeRoofs() {
+  for (let t = 0; t < MAX_TUBES; t++) {
+    const g = new THREE.BufferGeometry();
+    const pos = new Float32Array(TRINGS * TARC * 3);
+    const col = new Float32Array(TRINGS * TARC * 3);
+    for (let i = 0; i < TRINGS; i++) {
+      for (let j = 0; j < TARC; j++) {
+        const th = ROOF_A0 + (ROOF_A1 - ROOF_A0) * j / (TARC - 1);
+        const o = (i * TARC + j) * 3;
+        let cr = 0.20, cg = 0.50, cb = 0.53;                       // thin ceiling: backlit, glows
+        if (j <= 1 || j >= TARC - 2) { cr = 0.85; cg = 0.92; cb = 0.95; }  // lip tip + face seam: aerated
+        else if (Math.sin(th) > 0.8) { cr = 0.08; cg = 0.28; cb = 0.34; }  // thick top of the curl
+        col[o] = cr; col[o + 1] = cg; col[o + 2] = cb;
+      }
+    }
+    const idx = [];
+    for (let i = 0; i < TRINGS - 1; i++) for (let j = 0; j < TARC - 1; j++) {
+      const v = i * TARC + j;
+      idx.push(v, v + TARC, v + 1, v + 1, v + TARC, v + TARC + 1);
+    }
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.setIndex(idx);
+    const m = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity: 0.8, fog: true });
+    const mesh = new THREE.Mesh(g, m);
+    mesh.visible = false; mesh.frustumCulled = false;
+    scene.add(mesh); tubeRoofs.push(mesh);
+  }
+}
+function updateTubeRoofs() {
+  for (let t = 0; t < tubeRoofs.length; t++) {
+    const mesh = tubeRoofs[t], tb = tubes[t];
+    if (!tb || tb.r < 5 || tb.pts.length < 4) { mesh.visible = false; continue; }
+    // only show a roof you're actually inside, or closing on head-first — never as scenery
+    const inMine = rider.curTube === tb && rider.mode === 'tube';
+    let d2 = 1e18;
+    for (const p of tb.pts) { const dx = p.x - rider.x, dz = p.z - rider.z; d2 = Math.min(d2, dx * dx + dz * dz); }
+    if (!inMine && (d2 > 2500 || tb.r < 12)) { mesh.visible = false; continue; }   // >50 m & not yours: hide
+    mesh.visible = true;
+    const n = Math.min(TRINGS, tb.pts.length);
+    const arr = mesh.geometry.attributes.position.array;
+    // smoothed downwave vectors: per-cell gradients flip in the collapse zone — that's what tears the roof
+    let Vx = 0, Vz = 1;
+    for (let i = 0; i < n; i++) {
+      const p = tb.pts[Math.min(i, tb.pts.length - 1)];
+      const g2 = gradEta(p.x, p.z);
+      const gl = Math.hypot(g2[0], g2[1]) + 1e-5;
+      let vx = -g2[0] / gl, vz = -g2[1] / gl;
+      if (i > 0) {
+        if (vx * Vx + vz * Vz < 0) { vx = -vx; vz = -vz; }
+        const bx = 0.55 * vx + 0.45 * Vx, bz = 0.55 * vz + 0.45 * Vz;
+        const bl = Math.hypot(bx, bz) + 1e-5; vx = bx / bl; vz = bz / bl;
+      }
+      Vx = vx; Vz = vz;
+      const u = n > 1 ? i / (n - 1) : 0.5;
+      const taper = 0.5 + 0.5 * Math.sqrt(Math.max(0, 1 - (2 * u - 1) * (2 * u - 1)));
+      const rr = tb.r * taper;
+      // anchor to the smoothed envelope, not the raw broken crest — keeps the arch fair
+      const wy = (smp(eta, p.x, p.z) + smp(env, p.x, p.z)) * 0.5 - rr * 0.12;
+      for (let j = 0; j < TARC; j++) {
+        const th = ROOF_A0 + (ROOF_A1 - ROOF_A0) * j / (TARC - 1);
+        const o = (i * TARC + j) * 3;
+        // the spine follows a constant-eta contour, so a fixed rim plane meets the water naturally —
+        // sampling eta per vertex instead is what crumpled the sheet
+        arr[o] = p.x + Vx * rr * 1.05 * Math.cos(th);
+        arr[o + 1] = wy + rr * 1.02 * Math.sin(th);
+        arr[o + 2] = p.z + Vz * rr * 1.05 * Math.cos(th);
+      }
+    }
+    for (let i = n; i < TRINGS; i++) {  // collapse unused rings onto the last
+      for (let j = 0; j < TARC; j++) {
+        const src = ((n - 1) * TARC + j) * 3, o = (i * TARC + j) * 3;
+        arr[o] = arr[src]; arr[o + 1] = arr[src + 1]; arr[o + 2] = arr[src + 2];
+      }
+    }
+    mesh.geometry.attributes.position.needsUpdate = true;
+  }
+}
+
+/* ============================ 15. main loop ========================== */
+let started = false, rafLast = 0, simSpeed = 1;
+let waveTrailTimer = 0, scanTimer = 0;
+function gameLoop(now) {
+  requestAnimationFrame(gameLoop);
+  if (!started) return;
+  const rawDt = clamp(((now || performance.now()) - rafLast) / 1000, 0.004, 0.05) || 0.016;
+  rafLast = now || performance.now();
+  const slow = camera.slowmo > 0.05 ? lerp(1, 0.35, clamp(camera.slowmo, 0, 1)) : 1;
+  const dt = clamp(rawDt * slow * simSpeed, 0.004, 0.12);
+  frameDt = dt;
+  // physics
+  etaPrev.set(eta);
+  const SUB = 2 * simSpeed;
+  for (let s = 0; s < SUB; s++) simStep(dt / SUB);
+  if (window.__chk) window.__chk('sim', simT);
+  updateFields(dt);
+  if (window.__chk) window.__chk('fields', simT);
+  updateSwellEnvelope(dt);
+  scanTimer -= dt;
+  if (scanTimer <= 0) { scanTimer = 0.45; spawnTubeScan(); }
+  tubesUpdate(dt);
+  if (window.__chk) window.__chk('tubes', simT);
+  riderStep(dt);
+  if (window.__chk) window.__chk('rider', simT);
+  // effects
+  particleSpawnFromWaves(dt);
+  particleUpdate(rawDt);
+  updateCamera(rawDt);
+  updateRiderMesh(rawDt);
+  // tube rings
+  for (let t = 0; t < ringMeshes.length; t++) {
+    const ring = ringMeshes[t], tb = tubes[t];
+    if (tb && tb.r > 0.9) {
+      ring.visible = true;
+      ring.position.set(tb.mouth.x, smp(eta, tb.mouth.x, tb.mouth.z) + tb.r * 0.15, tb.mouth.z);
+      const g = gradEta(tb.mouth.x, tb.mouth.z);
+      ring.lookAt(tb.mouth.x - g[0] * 10, tb.r * 0.2, tb.mouth.z - g[1] * 10);
+      const rr = clamp(tb.r * 1.05, 4, 32);
+      ring.scale.set(rr, rr * 0.72, rr);
+      ring.material.opacity = clamp((tb.r - 4) * 0.012, 0, 0.10);
+    } else ring.visible = false;
+  }
+  updateTubeRoofs();
+  syncTextures();
+  if (seaU) seaU.uT.value = simT;
+  audio.update(dt);
+  renderer.render(scene, camera3);
+  updateHUD();
+  updateMinimap();
+}
+
+/* ============================ 16. boot =============================== */
+function startGame(spotKey) {
+  const spot = SPOTS[spotKey];
+  swell.ang1 = spot.ang1 * Math.PI / 180;
+  swell.T1 = spot.T1 * (0.92 + Math.random() * 0.16);
+  swell.L1 = 1.561 * swell.T1 * swell.T1;
+  swell.T2 = swell.T1 * (1.2 + Math.random() * 0.35);
+  swell.L2w = 1.561 * swell.T2 * swell.T2;
+  swell.wedge = spot.wedge; swell.barK = spot.barK;
+  swell.base = spotKey === 'slab' ? 11 : 9.5;
+  swell.seed = (Math.random() * 65535) | 0;
+  bathySeed = spot.seed0 + ((Math.random() * 1000) | 0);
+  swell.peakX = spot.peakX + sn(3, 1, bathySeed) * 140;
+  eta.fill(0); etaPrev.fill(0); U.fill(0); V.fill(0); env.fill(0); brk.fill(0);
+  fmd.fill(0); crl.fill(0); Cu.fill(0); Cv.fill(0); tubes.length = 0;
+  simT = 0; setEnv1 = 0.7; session.riding = 0; session.total = 0; session.waves = 0;
+  buildBathymetry();
+  buildSponge();
+  refreshSand();
+  riderReset();
+  // warm-up: run the sim so a first set is already in the pipeline
+  // warm up: fill the 2400 m domain with the swell train (big dt to save real time)
+  for (let s = 0; s < 620; s++) { etaPrev.set(eta); simStep(0.16); simStep(0.16); updateFields(0.32); updateSwellEnvelope(0.32); }
+  started = true;
+  if (!HEADLESS) {
+    audio.init();
+    document.getElementById('startOverlay').style.display = 'none';
+    document.getElementById('hud').style.display = 'block';
+    rafLast = performance.now();
+  }
+}
+function buildSponge() {
+  for (let i = 0; i < N; i++) {
+    const edge = Math.min(i, N - 1 - i);
+    spX[i] = edge < 12 ? 1 - 0.13 * Math.pow(1 - edge / 12, 2) : 1;
+  }
+}
+
+/* browser boot */
+if (!HEADLESS) {
+  window.addEventListener('DOMContentLoaded', () => {
+    initThree(document.getElementById('c'));
+    bindInput();
+    buildSponge(); buildBathymetry();
+    requestAnimationFrame(gameLoop);
+    for (const btn of document.querySelectorAll('[data-spot]'))
+      btn.addEventListener('click', () => startGame(btn.dataset.spot));
+    // headless/render-test hook: index.html?auto=wedge[&secs=8]
+    try {
+      const q = new URLSearchParams(location.search);
+      if (q.get('speed')) simSpeed = clamp(parseFloat(q.get('speed')) || 1, 1, 5);
+      if (q.get('auto')) setTimeout(() => startGame(q.get('auto')), 60);
+    } catch (e) { /* noop */ }
+  });
+}
+
+/* ====================== 17. headless smoke test ====================== */
+if (HEADLESS) {
+  startGame((process.argv[2] || 'wedge'));
+  const STEPS = 1500;             // 50 s
+  let maxEta = 0, maxBrk = 0, nans = 0, breakCells = 0, tubeFrames = 0, maxRide = 0, airT = 0;
+  let drops = 0;
+  input.up = 1;                   // autopaddle toward shore
+  for (let s = 0; s < STEPS; s++) {
+    // simple AI: point at the wall when it's behind us
+    etaPrev.set(eta);
+    simStep(1 / 60); simStep(1 / 60);
+    updateFields(1 / 30);
+    updateSwellEnvelope(1 / 30);
+    if (s % 15 === 0) spawnTubeScan();
+    tubesUpdate(1 / 15);
+    riderStep(1 / 30);
+    if (rider.mode === 'ride' || rider.mode === 'tube') { maxRide = Math.max(maxRide, Math.hypot(rider.vx, rider.vz)); drops++; }
+    if (rider.mode === 'tube') tubeFrames++;
+    if (rider.mode === 'air') airT += 1 / 30;
+    for (let k = 0; k < NN; k += 4) {
+      if (!isFinite(eta[k]) || !isFinite(U[k]) || !isFinite(V[k])) nans++;
+      const ae = Math.abs(eta[k]); if (ae > maxEta) maxEta = ae;
+      if (brk[k] > maxBrk) maxBrk = brk[k];
+      if (brk[k] > 1) breakCells++;
+    }
+  }
+  console.log('LIPLINE headless run: ' + STEPS * 2 + ' SWE substeps (' + simT.toFixed(0) + 's) spot=' + (process.argv[2] || 'wedge'));
+  console.log('  max|eta|      =', maxEta.toFixed(2), 'm');
+  console.log('  maxBreak B    =', maxBrk.toFixed(2), '| breaking cells (sampled):', breakCells);
+  console.log('  tubes spawned =', session.tubeSpawns, '| ridden-into:', session.tubes, '| tube time:', (tubeFrames / 30).toFixed(1) + 's');
+  console.log('  ride frames   =', drops, '| max ride speed:', (maxRide * 3.6).toFixed(0) + ' km/h', '| air:', airT.toFixed(1) + 's');
+  console.log('  rider:', rider.mode, 'at', rider.x.toFixed(0) + ',' + rider.z.toFixed(0), '| waveH', (rider.waveH || 0).toFixed(1), 'm');
+  console.log('  NaN events:', nans, '| score so far:', session.total + rider.rideScore);
+  if (nans > 0 || maxEta > 160) { console.error('SIM UNSTABLE'); process.exit(1); }
+  if (maxBrk < 0.9) { console.error('WAVES NEVER BREAK — check bathymetry'); process.exit(2); }
+  console.log('SIM OK');
+}

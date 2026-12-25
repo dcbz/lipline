@@ -1,0 +1,42 @@
+# LIPLINE — a physics-based bodyboarding game
+
+Waves are not animations. Every wave on screen is computed by a shallow-water
+equations (SWE) solver running live on a 304×304 staggered grid over a 2.4 km
+domain, with a bathymetry generated fresh every session — and in **big-wave
+mode** those waves are 30-50 m walls: 18-second groundswells shoaling over a
+bar crest in 12-20 m of water. The waves you ride are what the solver, the
+sand and the swell happen to conspire to build.
+
+Run it: open `index.html` (local `three.min.js` included; CDN fallback).
+Keyboard: `W/↑` paddle · `A D / ← →` or mouse steer · `S` brake · `Shift` sprint ·
+`E` slash / hit lip · `Space` duck-dive · `R` respawn · `M` mute.
+
+## Big-wave scaling
+
+"20× bigger" is not a multiply of η — a 40 m wave can't break in a bathtub.
+The whole world scales: ~8.4× lengths (285→2400 m, 8→60 m offshore), ~2.5×
+time (5-7 s windswell → 14-20 s groundswell), Froude-consistent velocities
+(rides top out at 50-60 km/h, celerity ~24 m/s). Every gate — engagement
+depth, planing threshold, tube radii (4.5-30 m), camera clearances, fog,
+spray — is in the scaled meters/seconds, and the camera marches its sightline
+to stay above the back of the swell so the wave never blocks you ("behind the
+wave" fix). Barrels get a swept translucent lip sheet stitched to their live
+contour spines.
+
+## What's actually simulated
+
+| System | Model |
+|---|---|
+| Ocean | Nonlinear shallow-water equations (C-grid, leapfrog, wet/dry fluxes), 304² over 2400 m. Bicubic (Catmull-Rom, limiter-guarded) resampling in the vertex shader so 8 m grid cells read as smooth faces. |
+| Bathymetry | Beach shelf + zig-zag longshore bar + reef peak + rip channels, randomly seeded per session; bar wiggle makes peaks, sections and slabs emerge. |
+| Swell | Main groundswell train (14-20 s, oblique phase-tilted crests, peaked Stokes-like profile, grouped by noise → **sets**) + a west cross-swell that injects the **wedge** train; their collision lines stack the biggest walls. |
+| Breaking | `B = max(2.35·env/(D+0.5·env), (|∇η|/0.7)·gate(D))` — depth-limited breaker criterion (H≈0.85h) plus a steepness gate; quadratic dissipation on real crests only, which also drives foam, the curl field, and the mean **setup/rip currents** (radiation stress + Jacobi projection). |
+| Barrels | Plunge-crests over the bar get a contour-walked spine, advected downwave; radius grows while breaking sustains and collapses otherwise. A lip sheet is swept along the spine — the roof you see behind you. |
+| Rider | Buoyant planing body: gravity along the free surface, drag collapse at planing speed, one-sided crest grip, orbital + Stokes + current coupling, `Dη/Dt` air detection, duck-dive, hold-downs. Catch the wave when its shoulder overtakes you. |
+
+## Verification
+
+`node game.js [right|slab|wedge]` runs ~250 s of ocean headless and asserts
+stability, breaking statistics and tube/ride events (expect max|η| 30-50 m,
+40-80 barrels per session, clean SIM OK). There's also a
+`?auto=<spot>&speed=1-5` URL hook for render tests.

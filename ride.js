@@ -178,6 +178,10 @@
         runout(r,dt);return;
       }
     }
+    if(!r.air&&sea.liquidContact){
+      const min=sea.ridge(r.z)+sea.liquidContact(r.z);
+      if(r.x<min){r.x=min;r.lineTarget=Math.max(r.lineTarget,sea.liquidContact(r.z));r.vx=Math.max(r.vx,sea.crestRate(r.z,r.vz));}
+    }
     const water = sea.sample(r.x, r.z);
     const lip = sea.lip(r.z);
     const off = r.x - lip.x;
@@ -370,7 +374,7 @@
         // LIP only buffers the release. It cannot fire on a flat highline
         // or nearby section. The initial height is the sampled board
         // contact and the vertical velocity comes from the rising face.
-        if(r.lip>0&&ready){
+        if(r.lip>0&&ready&&Math.abs(water.y-r.y)<.35){
           const rise=Math.max(0,r.groundRise,forwardRise,lipReady||sideReady?faceRise:0);
           r.launchOff=off;r.fromLip=lipReady;
           r.launchDiagnostics={x:r.x,z:r.z,height:water.y,priorY:r.y,rise,groundRise:r.groundRise,

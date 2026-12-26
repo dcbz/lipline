@@ -221,18 +221,19 @@ function buildWater(scene, mobile, volumeFrames=null) {
       flowMap: {value:currentMap},
       flowBounds:{value:new THREE.Vector4(Surf.X0,Surf.Z0,1/(Surf.DX*stride*flowW),1/(Surf.DX*stride*flowH))},
       flowTexel:{value:new THREE.Vector2(.5/flowW,.5/flowH)},
+      patchMode:{value:0},patchBounds:{value:new THREE.Vector4()},
 
     },
     vertexShader: `
- attribute vec2 surf, flowUV; attribute float inner,ground;
+ attribute vec2 surf, flowUV; attribute float inner,ground,crestQ;varying float vQ;
  varying vec2 vSurf, vFlow; varying float vInner,vGround;
  varying vec3 p,n;
  void main(){
- p=position; n=normal; vSurf=surf; vFlow=flowUV;vInner=inner;vGround=ground;
+ p=position; n=normal; vQ=crestQ; vSurf=surf; vFlow=flowUV;vInner=inner;vGround=ground;
  gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
  }`,
     fragmentShader: `
- uniform float time,travel,wake,wakeSlope;
+ uniform float time,travel,wake,wakeSlope,patchMode;uniform vec4 patchBounds;varying float vQ;
  uniform sampler2D flowMap;uniform vec4 flowBounds;uniform vec2 flowTexel;
  uniform vec3 rider;
  varying vec3 p,n;
@@ -260,6 +261,10 @@ function buildWater(scene, mobile, volumeFrames=null) {
    return mix(c,vec3(.94,.96,.98),smoothstep(.55,.74,clouds)*smoothstep(.04,.24,h)*.83);
  }
  void main(){
+ bool inPatch=vQ>patchBounds.x&&vQ<patchBounds.y&&-p.z>patchBounds.z&&-p.z<patchBounds.w;
+ // The old floor is removed wherever the complete isosurface replaces
+ // it, while the replacement is clipped at the exact same seam.
+ if((patchMode>.5&&inPatch)||(patchMode<-.5&&!inPatch))discard;
  vec3 eye=normalize(cameraPosition-p),raw=normalize(n),norm=raw;
  if(dot(norm,eye)<0.)norm=-norm;
  float d=length(cameraPosition-p);
@@ -385,31 +390,31 @@ function buildWater(scene, mobile, volumeFrames=null) {
     const pos = new THREE.BufferAttribute(new Float32Array(nx * nz * 3), 3),
       s = new THREE.BufferAttribute(new Float32Array(nx * nz * 2), 2),
       flowUV = new THREE.BufferAttribute(new Float32Array(nx*nz*2),2),
-      inner = new THREE.BufferAttribute(new Float32Array(nx*nz),1),ground=new THREE.BufferAttribute(new Float32Array(nx*nz),1);
+      inner = new THREE.BufferAttribute(new Float32Array(nx*nz),1),ground=new THREE.BufferAttribute(new Float32Array(nx*nz),1),crestQ=new THREE.BufferAttribute(new Float32Array(nx*nz),1);
     for (let i = 0; i < nz - 1; i++)
       for (let j = 0; j < nx - 1; j++) {
         const k = i * nx + j;
         idx.push(k, k + 1, k + nx, k + nx, k + 1, k + nx + 1);
       }
     g.setAttribute('position', pos);
-    g.setAttribute('surf', s);g.setAttribute('flowUV',flowUV);g.setAttribute('inner',inner);g.setAttribute('ground',ground);
+    g.setAttribute('surf', s);g.setAttribute('flowUV',flowUV);g.setAttribute('inner',inner);g.setAttribute('ground',ground);g.setAttribute('crestQ',crestQ);
     g.setIndex(idx);
     const mesh = new THREE.Mesh(g, shader);
     mesh.frustumCulled = false;
     scene.add(mesh);
     return {
       pos, mesh,
-      s, flowUV,inner,ground,
+      s, flowUV,inner,ground,crestQ,
       nx,
       nz,
       refresh() {
-        pos.needsUpdate = s.needsUpdate = flowUV.needsUpdate = inner.needsUpdate = ground.needsUpdate = true;
+        pos.needsUpdate = s.needsUpdate = flowUV.needsUpdate = inner.needsUpdate = ground.needsUpdate = crestQ.needsUpdate = true;
         g.computeVertexNormals();
       },
     };
   }
   const face=grid(mobile?137:193,mobile?144:205),spray=[],sections=[];
-  const volume=volumeFrames&&typeof VolumeWave!=='undefined'?VolumeWave.create(scene,shader,volumeFrames):null;
+  const volume=volumeFrames?.kind==='union'&&typeof UnifiedWave!=='undefined'?UnifiedWave.create(scene,shader,volumeFrames.frames):volumeFrames&&typeof VolumeWave!=='undefined'?VolumeWave.create(scene,shader,volumeFrames):null;
   // A separate plunging jet. A heightfield can't represent an aerated
   // curtain falling through air; this skin bridges lip to impact only in
   // sections actually breaking, leaving the advancing tube mouth clear.
@@ -515,7 +520,7 @@ function buildWater(scene, mobile, volumeFrames=null) {
     shader.uniforms.travel.value=r.vx/Math.max(4,r.speed);
     const local=sea.sample(r.x,r.z);shader.uniforms.wakeSlope.value=Surf.clamp((local.sx*r.vx+local.sz*r.vz)/Math.max(4,Math.abs(r.vz)),-1.6,1.6);
     shader.uniforms.wake.value=r.air||r.crash?0:r.phase==='paddle'?.16:1;
-    const {pos,s,flowUV,inner,ground,nx,nz}=face;
+    const {pos,s,flowUV,inner,ground,crestQ,nx,nz}=face;
     const start=r.z-(r.wide?27:12);
     spray.length=0;sections.length=0;
     if(volume)spray.push(...volume.update(r,time));
@@ -542,7 +547,7 @@ function buildWater(scene, mobile, volumeFrames=null) {
           x=knots[i]+(knots[i+1]-knots[i])*f;
         }
         else x=centralHi+(15-centralHi)*(u-.86)/.14;
-        const q=x-cx,base=sea.height(x,z),p=volume?{x,y:base}:section.point(q,base);
+        const q=x-cx,base=volume?.finish?sea.heightUnderVolume(x,z):sea.height(x,z),p=volume?{x,y:base}:section.point(q,base);
         const spilling=Math.max(alpha,smooth(-11,-4,cx)*l.b*.62)*(1-smooth(10,14,cx));
         const lipBand=Math.exp(-((p.x-tip.x)**2+(p.y-tip.y)**2)/.15)*spilling;
         const roller=spilling*(rear+.37*wedge+.77*l.closeout)*Math.exp(-(((q-section.R-1.4)/2.15)**2))*smooth(section.R-.55,section.R+.25,q);
@@ -576,7 +581,7 @@ function buildWater(scene, mobile, volumeFrames=null) {
         const contact=r.air||r.crash||q<section.join?1:
           1-.94*Math.exp(-(((p.x-r.x)/.83)**2)-(((z-r.z+.40)/1.28)**2));
         const drawY=p.y+(chop+heave)*contact;
-        pos.setXYZ(k,p.x,drawY,-z);
+        pos.setXYZ(k,p.x,drawY,-z);crestQ.setX(k,q);
         s.setXY(k,foam,alpha*Math.exp(-(((q-.3)/1.5)**2)));
         // Mask both sides of the return and its tangent-matched join;
         // leave the top of the pitching nose sunlit.
@@ -694,6 +699,7 @@ function buildWater(scene, mobile, volumeFrames=null) {
     }
     jetPos.needsUpdate=jetData.needsUpdate=cloudCenter.needsUpdate=cloudStyle.needsUpdate=true;
     face.refresh();
+    if(volume?.finish)volume.finish(face);
     return spray;
   };
   // Query the same triangulated surface used for drawing. Only visit the
@@ -721,10 +727,10 @@ function buildWater(scene, mobile, volumeFrames=null) {
         const ay=pos.getY(k),by=pos.getY(k+1),cy=pos.getY(m),dy=pos.getY(m+1);
         if(Math.max(ay,by,cy,dy)<ymin||Math.min(ay,by,cy,dy)>ymax)continue;
         A.set(ax,ay,z0);B.set(bx,by,z0);C.set(cx,cy,z1);D.set(dx,dy,z1);
-        if(ray.intersectTriangle(A,B,C,false,hit)&&from.distanceTo(hit)<len-endMargin){
+        if(ray.intersectTriangle(A,B,C,false,hit)&&from.distanceTo(hit)<len-endMargin&&!volume?.covers?.(hit.x,-hit.z)){
           if(!allHits)return true;allHits.push(hit.y);
         }
-        if(ray.intersectTriangle(C,B,D,false,hit)&&from.distanceTo(hit)<len-endMargin){
+        if(ray.intersectTriangle(C,B,D,false,hit)&&from.distanceTo(hit)<len-endMargin&&!volume?.covers?.(hit.x,-hit.z)){
           if(!allHits)return true;allHits.push(hit.y);
         }
       }

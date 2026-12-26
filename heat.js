@@ -49,6 +49,7 @@ function start() {
   clock = 40;
   total = waveEnd = 0;
   state = Line.startRide('wedge',0,1+Math.floor(Math.random()*65534));
+  if(typeof UnifiedWave!=='undefined')UnifiedWave.bindRide(state);
   el('startOverlay').hidden = true;
   el('hud').hidden = false;
   resetControls();
@@ -58,6 +59,7 @@ function nextWave() {
   const wide = state.wide;
   simAccumulator = 0;
   state = Line.startRide('wedge', state.wave + 1,1+((state.seed??state.wave)%65534));
+  if(typeof UnifiedWave!=='undefined')UnifiedWave.bindRide(state);
   state.wide = wide;
   waveEnd = 0;
   lip = legsTap = false;lipPointer=-1;el('btnLip').classList.remove('dn');

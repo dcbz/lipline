@@ -327,8 +327,9 @@ const BreakView = (() => {
     scene.add(rim);
     await coast(scene);
     const lighting=buildDaylight(renderer,mobile);
-    const experimental=new URLSearchParams(location.search).has('volume');
-    const volume=experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
+    const options=new URLSearchParams(location.search),experimental=options.has('volume');
+    const volume=experimental&&options.get('volume')!=='shell'&&typeof UnifiedWave!=='undefined'?await UnifiedWave.load():experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
+    if(volume?.kind==='union')UnifiedWave.activate(volume);
     const surface = buildWater(scene, mobile, volume);
     const pose = buildSurfer(scene);
     pose.root.traverse(o=>o.layers.set(1));

@@ -340,7 +340,9 @@
       const end=row.endEnergy*gauss((q-4.4)/2.55)*ss(1.05,1.65,q)*(1-ss(6.6,8.4,q));
       return heightOnly?side+end:{height:side+end,side,end,energy:row.energy,peak};
     }
-    height(x,z) {
+    height(x,z){const base=this.heightBase(x,z);return this.liquidFloor?this.liquidFloor(x,z,base):base;}
+    heightUnderVolume(x,z){const base=this.heightBase(x,z);return this.liquidUnder?this.liquidUnder(x,z,base):base;}
+    heightBase(x,z) {
       const a=this.at(this.previous,x,z),h=a+(this.at(this.h,x,z)-a)*clamp(this.acc/DT)+this.terminalRoller(x,z);
       // Nonlinear shoaling closure on the shoreward FACE, not a decorative
       // lift of the mesh. Preserve the reflected shoulder and crest height.
@@ -368,11 +370,12 @@
     }
     // Overturning is a sub-grid closure. SWE alone cannot represent an overhang.
     // The cross-section starts on the back of the measured crest, rises and pitches forward.
-    lip(z) {
+    lip(z,baseOnly=false) {
+      const height=(x,z)=>baseOnly?this.heightBase(x,z):this.height(x,z);
       const x = this.ridge(z),
-        h = this.height(x, z),
+        h = height(x, z),
         d = this.at(this.depth, x, z);
-      const face = (h - this.height(x + 4, z)) / 4;
+      const face = (h - height(x + 4, z)) / 4;
       const base=clamp((h/d-.22)*2.15)*clamp(face*3.05);
       let side=0;
       // Read the actual offshore-directed reflected transport across the
@@ -391,14 +394,20 @@
       const closeout=ss(terminal-2,terminal+4,z)*(1-.80*endFoam)*Math.max(.58,present);
       const b=clamp(base+wedge*.46+closeout*.48);
       const reach=Math.min(5.1,b*this.spot.hollow*(3.7+.31*h)+wedge*.92+closeout*.72)*(1-.73*endFoam);
-      return {x,h,b,reach,wedge,closeout,endFoam,contact:1.76,fall:reach*(.53+.15*Math.sin(z*1.23-this.time*9))};
+      return {x,h,b,reach,wedge,closeout,endFoam,contact:baseOnly?1.76:(this.liquidContact?this.liquidContact(z):1.76),fall:reach*(.53+.15*Math.sin(z*1.23-this.time*9))};
     }
     sample(x, z) {
       const y = this.height(x, z),
         q = this.side,
         d = this.at(this.depth, x, z);
-      const sx = (this.height(x + 0.44, z) - this.height(x - 0.44, z)) / 0.88;
-      const sz = (this.height(x, z + 0.44) - this.height(x, z - 0.44)) / 0.88;
+      // When the actual fluid has overturned, don't compute normals or
+      // rail force across the discontinuity from the face to its roof.
+      const left=this.liquidContact?Math.min(x,Math.max(x-.44,this.ridge(z)+this.liquidContact(z))):x-.44;
+      const zplus=z+.44,zminus=z-.44;
+      const xp=this.liquidContact?Math.max(x,this.ridge(zplus)+this.liquidContact(zplus)):x;
+      const xm=this.liquidContact?Math.max(x,this.ridge(zminus)+this.liquidContact(zminus)):x;
+      const sx=(this.height(x+.44,z)-this.height(left,z))/Math.max(.44,x+.44-left);
+      const sz=(this.height(xp,zplus)-this.height(xm,zminus))/.88;
       const ux = (this.at(this.main.u, x, z) + this.at(q.u, x, z)) / d;
       const uz = (this.at(this.main.v, x, z) + this.at(q.v, x, z)) / d;
       const rebound = Math.max(0, Math.min(this.at(q.h, x, z), -this.at(q.u, x, z) / Math.sqrt(G * d)));

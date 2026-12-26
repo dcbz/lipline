@@ -311,3 +311,7 @@ Try [the opt-in volume test](https://dcbz.github.io/lipline/?volume=1). The defa
 
 ### Air release controls
 Hold LIP (touch) or E (keyboard) before and while driving up the face. Pull the touch stick down or steer left / hold S to climb. A tap also buffers release through the drop. Holding LIP arms the next physical contact, but does not lift the board off flat water. Release the button after takeoff; press again for an air trick. The terminal bank also supports a physical release if the board reaches its rising section. `test-human-air.cjs` drives the real pointer and keyboard handlers using time-based human inputs, not solver-aware ramp selection.
+
+## Complete naturally breaking fluid experiment
+
+[Play the new FLIP-derived wave](https://dcbz.github.io/lipline/?volume=1). See [NATURAL-FLUID.md](NATURAL-FLUID.md) for the unbroken-swell simulation, connected mesh, actual board contact sampling and regression tests. The old shell is available at ?volume=shell.

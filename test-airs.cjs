@@ -2,6 +2,7 @@ const assert=require('node:assert/strict');
 const {create,step}=require('./ride');
 const {Ocean}=require('./ocean');
 const dt=1/90;
+const {rampPilot}=require('./test-ramp-pilot.cjs');
 function wash(wall){
  const r=create('wedge');r.sea=new Ocean('wedge',0,wall);r.y=r.sea.height(r.x,r.z);
  let drive=0,speed=0;
@@ -13,9 +14,9 @@ assert.ok(reflected.drive>.8&&absorbed.drive<.1);
 assert.ok(reflected.speed>absorbed.speed+1.0);
 console.log('Sidewash speed',reflected.speed.toFixed(2),'m/s versus wall off',absorbed.speed.toFixed(2));
 function air(trick){
- const r=create('wedge');let started=false,selected=false,roll=0,yaw=0,sign=0,up=-1,firstX,dx=0,land='',maxJump=0,previousRoll=0;
+ const r=create('wedge'),pilot=rampPilot();let started=false,selected=false,roll=0,yaw=0,sign=0,up=-1,firstX,dx=0,land='',maxJump=0,previousRoll=0;
  while(r.t<6&&!r.crash){
-  const was=r.air,c={lip:!r.air&&r.ramp>=0&&!started,steer:0};
+  const was=r.air,c=!r.air&&!started?pilot(r,{}):{steer:0};
   if(r.air>.16&&!selected&&trick!=='none'){
     c.lip=trick!=='roll';c.legsTap=trick==='roll';
     c.steer=trick==='forward'?-1:trick==='reverse'?1:0;

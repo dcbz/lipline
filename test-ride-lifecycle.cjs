@@ -1,6 +1,7 @@
 const assert=require('node:assert/strict'),L=require('./ride'),dt=1/90;
+const {rampPilot}=require('./test-ramp-pilot.cjs');
 function run(seed,mode){
- const r=L.startRide('wedge',0,seed);let phases=[],start=false,trick=false,peak=0,depth=0,separation=0,minFoam=1,preWash=0,endSpeed=0,firstRamp=-1,apex=0,firstRide=0,entered=0,resurface=false,landing='';
+ const r=L.startRide('wedge',0,seed),pilot=rampPilot(mode==='closeout'?'closeout':'wedge');let phases=[],start=false,trick=false,peak=0,depth=0,separation=0,minFoam=1,preWash=0,endSpeed=0,firstRamp=-1,apex=0,firstRide=0,entered=0,resurface=false,landing='';
  for(let i=0;i<1700;i++){
    const c={};
    if(mode==='brake')c.back=true;
@@ -8,12 +9,12 @@ function run(seed,mode){
      if(mode==='lip')c.steer=-1;
      if(mode==='flats')c.steer=1;
      if(['early','late','reverse','closeout'].includes(mode)){
-       if(!r.air&&!start&&r.ramp>=0&&(mode!=='closeout'||r.rampType==='closeout')){c.lip=true;start=true;}
-       if(r.air&&!trick&&r.air>(mode==='late'?.77:.15)){c.airTrick=mode==='closeout'?'invert':mode==='reverse'?'reverse':'forward';trick=true;}
+       if(!r.air&&!start)pilot(r,c);
+       if(r.air&&!trick&&r.air>(mode==='late'?.96:.15)){c.airTrick=mode==='closeout'?'invert':mode==='reverse'?'reverse':'forward';trick=true;}
      }
    }
    if(r.phase==='wash'){c.steer=i%2?1:-1;c.lip=c.legs=true;}
-   L.step(r,c,dt);
+   L.step(r,c,dt);if(r.air)start=true;
    assert.ok([r.x,r.y,r.z,r.vx,r.vz,r.speed].every(Number.isFinite));
    if(phases.at(-1)!==r.phase){phases.push(r.phase);if(r.phase==='ride')firstRide=r.t;if(r.phase==='wash'){entered=r.t;preWash=r.z;}}
    if(r.phase==='ride'&&r.ramp>=0&&firstRamp<0)firstRamp=r.t;

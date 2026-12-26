@@ -292,6 +292,42 @@
       const lump=.82+.16*Math.sin(x*1.8+z*.53-this.time*4.6)+.09*Math.sin(x*4.9-z*1.7+this.time*7);
       return foam*(.36+1.38*front)*lump;
     }
+    // Nonlinear, localized launchable shoulder from the measured
+    // reflected transport. This displacement is part of the height
+    // sampled by both rider and water mesh, not a jump trigger or a
+    // visual-only ramp. No reflected packet means no wedge kicker.
+    launchRamp(x,z,ridge=this.ridge(z),heightOnly=false){
+      const q=x-ridge;
+      if(q<1.05||q>8.4)return heightOnly?0:{height:0,side:0,end:0,energy:0};
+      // Every mesh vertex in this row sees the same coherent collision
+      // crest. Cache measured row primitives for this solver interpolation
+      // instant; do not repeatedly scan the reflected field per vertex.
+      if(!this.rampRows||this.rampRows.time!==this.time||this.rampRows.acc!==this.acc)
+        this.rampRows={time:this.time,acc:this.acc,rows:new Map()};
+      let row=this.rampRows.rows.get(z);
+      if(!row){
+        const reflected=xx=>{
+          const d=Math.max(.4,this.at(this.depth,xx,z));
+          return Math.max(0,Math.min(this.at(this.side.h,xx,z),-this.at(this.side.u,xx,z)/Math.sqrt(G*d)));
+        };
+        const rebound=this.wall?Math.max(reflected(ridge+2)*.86,reflected(ridge+4)*.95,reflected(ridge+6),reflected(ridge+7)*.8):0;
+        const shoal=ss(-18,-5,ridge)*(1-ss(7.5,13,ridge));
+        const energy=ss(.22,.83,rebound)*shoal;
+        const terminal=(this.spot.length-2.1)*9.36,into=z-terminal;
+        const crest=Math.max(0,this.at(this.main.h,ridge,z));
+        const arrival=ss(.35,1.4,crest)*ss(-22,-12,ridge)*(1-ss(8,13,ridge));
+        const endEnergy=2.36*arrival*ss(-3.1,1.2,into)*(1-ss(1.3,6.2,into));
+        row={energy,endEnergy};this.rampRows.rows.set(z,row);
+      }
+      // Continuous cross-face ramp rises toward the actual lip; then
+      // the terminal bank raises a separate short final section.
+      // A short reflected shoulder on the shoreward side of the
+      // hollow, separate from the inner trim line. A rider can choose
+      // to cross toward it rather than having it fill the tube floor.
+      const side=1.94*row.energy*gauss((q-6.35)/1.12)*ss(5.35,5.90,q)*(1-ss(7.5,8.4,q));
+      const end=row.endEnergy*gauss((q-4.4)/2.55)*ss(1.05,1.65,q)*(1-ss(6.6,8.4,q));
+      return heightOnly?side+end:{height:side+end,side,end,energy:row.energy};
+    }
     height(x,z) {
       const a=this.at(this.previous,x,z),h=a+(this.at(this.h,x,z)-a)*clamp(this.acc/DT)+this.terminalRoller(x,z);
       // Nonlinear shoaling closure on the shoreward FACE, not a decorative
@@ -300,10 +336,10 @@
       const ridge=this.ridge(z),q=x-ridge;
       if(q<=.24||q>=8.4)return h;
       const shoal=ss(-17,-5,ridge)*(1-ss(8,13,ridge));
-      if(shoal<.005)return h;
+      if(shoal<.005)return h+this.launchRamp(x,z,ridge,true);
       const main=Math.max(0,this.at(this.main.h,x,z));
       const compression=.64*shoal*ss(.92,3.10,q)*(1-ss(4.8,8.4,q));
-      return h-main*compression;
+      return h-main*compression+this.launchRamp(x,z,ridge,true);
     }
     ridge(z) {
       const v = clamp((z - Z0) / DX, 1, M - 2.001),

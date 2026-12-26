@@ -182,7 +182,7 @@ function hud(r) {
   lipButton.setAttribute('aria-pressed',String(input.lipHeld));
   lipButton.textContent=r.air&&r.airTrick==='invert'&&!r.invertReleased?'RELEASE':
     r.air&&r.airTrick==='roll'&&!r.trickDone?'ARS':
-    r.air?(input.downFace?'ROLL':input.back?'BACKFLIP':input.steer<-.32?'FWD 360':input.steer>.32?'REV 360':'INVERT'):'LIP';
+    r.air?(input.downFace?'ROLL':input.back?'BACKFLIP':input.steer<-.32?'FWD 360':input.steer>.32?'REV 360':'INVERT'):r.lip>0?'ARMED':'LIP';
   el('btnGo').textContent=r.phase==='paddle'?'PADDLE':'GO';
   const available=!r.crash&&(!r.phase||r.phase==='ride');
   const legButton=el('btnLegs');

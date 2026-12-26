@@ -16,7 +16,7 @@
       speed: 9.36, vz: 9.36,
       bottomDrive: 0, dropCharge: .32, cutback: 0, washDrive:0, lipContact:false, contactHold:0, launchOff:0,
       cutbackPeak: 0, cutbackReady: false, bottomTurn: false,
-      closeoutArmed: true, rampType: '', closeout: 0,
+      groundRise:0,rampApproach:false,launchDiagnostics:null,closeoutArmed: true, rampType: '', closeout: 0,
       vy: 0,
       lineTarget: clamp(-sea.ridge(0), 1.6, 8.4),
       pitch: 0,
@@ -136,7 +136,7 @@
   }
   function runout(r,dt){
     const t=r.phaseTime+=dt;
-    r.cue='CLOSEOUT — STRAIGHT INTO FOAM';
+    r.cue=r.outerLanding?'CLEAN AIR — RIDE OUT':'CLOSEOUT — STRAIGHT INTO FOAM';
     // There is no open shoulder after the terminal wall. Lock steering
     // and tricks, carry the rider forward, then let whitewater wash ashore.
     r.vx+=(2.9-r.vx)*Math.min(1,dt*2.8);
@@ -144,7 +144,7 @@
     r.x=Math.min(WALL-.55,r.x+r.vx*dt);r.z+=Math.max(1.8,r.vz)*dt;
     r.y=r.sea.height(r.x,r.z);r.speed=Math.hypot(r.vx,r.vz);
     r.railLoad*=Math.exp(-dt*8);r.lean=r.railLoad;r.legs*=Math.exp(-dt*6);
-    r.closeout=Math.max(.7,r.sea.lip(r.z).endFoam);
+    r.closeout=r.outerLanding?r.sea.lip(r.z).endFoam:Math.max(.7,r.sea.lip(r.z).endFoam);
     if(t>1.35){r.ended=true;r.cue='WAVE COMPLETE';}
   }
   function step(r, c, dt) {
@@ -158,7 +158,7 @@
     };
     for (const k of ['land', 'flash', 'cool', 'bank', 'lip', 'legTap', 'spinCooldown']) r[k] = Math.max(0, r[k] - dt);
     r.cue = '';
-    r.ramp = -1; r.rampType = '';
+    r.ramp = -1; r.rampType = '';r.rampApproach=false;
     if(r.crash){tumble(r,dt);return;}
     if(r.fullRide){
       if(r.ended)return;
@@ -166,7 +166,8 @@
       if(r.phase==='wash'){runout(r,dt);return;}
       r.rideTime+=dt;
       const end=sea.lip(r.z).endFoam;
-      if(!r.air&&!r.backflipRecovery&&(r.closeoutLanded||end>.63||r.rideTime>r.spot.length+2.4)){
+      if(!r.air&&!r.backflipRecovery&&(r.closeoutLanded||r.outerLanded||end>.63||r.rideTime>r.spot.length+2.4)){
+        r.outerLanding=!!r.outerLanded;
         r.phase='wash';r.phaseTime=0;r.surfaceSpinning=false;r.surfaceAngle=0;r.airStyle=0;r.lip=0;r.inTube=false;
         runout(r,dt);return;
       }
@@ -184,7 +185,7 @@
     r.tube += r.inTube ? dt : 0;
     r.lean += (clamp(c.steer || 0, -1, 1) - r.lean) * dt * 7;
     r.duck += ((c.dive && !r.air ? 1 : 0) - r.duck) * dt * 6;
-    if (c.lip) r.lip = r.air ? .55 : .92;
+    if (c.lip) r.lip = r.air ? .55 : 1.20;
     // A tap gives a brief tuck; holding keeps the fins clear. The spin
     // itself comes from stored carve momentum, not from a trick shortcut.
     const pressed = !!c.legs;
@@ -330,48 +331,66 @@
         (nearCrest||impactOff<lipLine+.21)&&r.lineTarget<lipLine+.55;
       r.lipContact=touchingLip;
       if(touchingLip)r.contactHold+=dt;else r.contactHold=Math.max(0,r.contactHold-dt*4);
-      const ordinaryLip=touchingLip&&r.closeout<.8;
-      if(!r.surfaceSpinning&&(sideRamp||endRamp||ordinaryLip)&&r.speed>6&&r.duck<.4&&!r.cool&&off>=lipLine-.15&&off<9){
-        const towardLip=clamp(-(r.vx-crestV)*.24)+r.bottomDrive*.65;
-        // A sidewash can be a separate rising shoulder; the main pitching
-        // lip itself must be approached. Buffer LIP through the bottom turn.
-        const distanceOK=off<Math.max(5.35,lip.reach+1.85)+(endRamp?.65:0);
-        const power=endRamp?Math.max(.48,endSection):sideRamp?Math.max(impulse,collision*.77):Math.max(.18,lip.b*.46);
-        const sectionReady=distanceOK&&(endRamp?endSection>.38:sideRamp&&(power>.39||(power>.29&&r.speed>10.1)));
-        r.ramp=(touchingLip||sectionReady)?1:-1;
-        r.rampType=endRamp?'closeout':sideRamp?'wedge':'lip';
-        r.cue=touchingLip?'LIP CONTACT!':r.ramp>=0?(endRamp?'CLOSEOUT LIP!':'HIT THE WEDGE!'):(intendedClimb?'DRIVE UP TO LIP':'WEDGE APPROACHING');
-        // If actively bottom-turning, don't fire an air while still on the
-        // flats just because the section is nearby. Contact is the trigger.
-        const committed=r.lip>0&&r.ramp>=0&&(!wantCrest||touchingLip||endRamp);
-        if(committed){
-          const rise=clamp(water.st+water.sx*r.vx+water.sz*r.vz,-2,4);
-          const ramp=endRamp?clamp(.68+power*.22+towardLip*.13,.68,.91):clamp(.44+power*.40+towardLip*.19,.44,.90);
-          const y=touchingLip?Math.max(water.y,sea.height(lip.x+lipLine,r.z)):water.y;
-          r.y=y+.045;
-          r.launchOff=off;r.fromLip=touchingLip;
-          // Give a committed reflected peak a more useful vertical impulse;
-          // the wave's measured power, not the trick button, creates airtime.
-          const popLift=r.fullRide?(endRamp?.70:sideRamp?.54+.65*power:touchingLip?.55:0):0;
-          r.launch=r.vy=clamp(r.speed*ramp+Math.max(0,rise)*.25+Math.max(0,climbing)*.85+popLift,3.0,
-            r.fullRide?(touchingLip?9.0:endRamp?8.9:8.7):(touchingLip?8.45:endRamp?8.35:8.15));
+      // Measure the physical rise of the contacted surface along the
+      // upcoming board trajectory. The smoothing removes the SWE
+      // substep jitter without converting horizontal speed into a jump.
+      const predictedZ=r.z+r.vz*dt,predictedX=Math.max(r.x+r.vx*dt,sea.ridge(predictedZ)+lipLine);
+      const nextY=sea.height(predictedX,predictedZ);
+      const rawRise=clamp((nextY-r.y)/dt,-10,12);
+      r.groundRise+=(rawRise-r.groundRise)*Math.min(1,dt*12);
+      const behind=sea.height(r.x-r.vx*.075,r.z-r.vz*.075);
+      const forwardRise=(water.y-behind)/.075;
+      const actualClimb=Math.max(0,-(r.vx-crestV));
+      const faceRise=Math.max(0,-water.sx*actualClimb);
+      const shape=sea.launchRamp(r.x,r.z,lip.x);
+      const noseShape=sea.launchRamp(r.x+r.vx*.12,r.z+r.vz*.12);
+      const lipReady=touchingLip&&r.closeout<.8&&lip.b>.36&&actualClimb>1.0&&
+        Math.max(r.groundRise,faceRise)>2.8;
+      // The wedge shoulder must physically rise into the path; the
+      // reflected-energy flag alone is not a valid launch.
+      const sideReady=sideRamp&&shape.side>.78&&shape.energy>.38&&off<6.92&&off>5.78&&
+        Math.max(forwardRise,r.groundRise,faceRise)>3.45&&r.groundRise>1.5&&
+        (forwardRise>1.35||actualClimb>1.6);
+      const endReady=endRamp&&shape.end>1.48&&Math.max(forwardRise,r.groundRise)>3.3&&r.groundRise>2.4;
+      const ready=endReady||sideReady||lipReady;
+      const approach=!r.surfaceSpinning&&(sideRamp||endRamp||wantCrest&&lip.b>.15)&&r.speed>6&&r.duck<.4&&!r.cool&&off>=lipLine-.15&&off<9;
+      if(approach){
+        r.rampApproach=true;
+        r.ramp=ready?1:-1;
+        r.rampType=endReady||endRamp&&!sideReady&&!lipReady?'closeout':sideReady||sideRamp?'wedge':'lip';
+        const power=endReady?Math.max(.48,endSection):sideReady||sideRamp?Math.max(impulse,collision*.77):Math.max(.18,lip.b*.46);
+        r.cue=ready?'RAMP CONTACT — RELEASE!':r.lip>0?'LIP ARMED — CARVE UP':wantCrest?'DRIVE UP TO LIP':endRamp?'CLOSEOUT RAMP AHEAD':off<5.5?'AIM FOR OUTER RAMP →':'WEDGE RAMP AHEAD';
+        // LIP only buffers the release. It cannot fire on a flat highline
+        // or nearby section. The initial height is the sampled board
+        // contact and the vertical velocity comes from the rising face.
+        if(r.lip>0&&ready){
+          const rise=Math.max(0,r.groundRise,forwardRise,lipReady||sideReady?faceRise:0);
+          r.launchOff=off;r.fromLip=lipReady;
+          r.launchDiagnostics={x:r.x,z:r.z,height:water.y,priorY:r.y,rise,groundRise:r.groundRise,
+            forwardRise,faceRise,side:shape.side,end:shape.end,energy:shape.energy,contact:lipReady,off};
+          r.y=water.y+.025;
+          // Contact redirects a loaded rail toward the beach. Only
+          // measured upward trajectory and physical reflected pressure
+          // add vertical impulse; there is no speed-proportional jump.
+          const pressure=endReady?1.15+1.15*power:sideReady?(1.45+.55*shape.side)*power:.95*power;
+          r.launch=r.vy=clamp(rise*1.02+.42+pressure+.36*r.bottomDrive,2.65,9.0);
           r.air=.001;
-          r.vz=Math.max(5.8,r.vz);
-          r.vx=clamp(1.05+power*1.5+r.bottomDrive*.65+Math.max(0,r.vx)*.16,1.05,2.95);
+          // The outer shoulder is already closer to shore, so its exit
+          // redirects less lateral speed than a full lip release.
+          r.vx=sideReady&&!lipReady?clamp(.88+power*.52+Math.abs(r.vx)*.075,1.05,1.95):
+            clamp(.85+power*1.25+Math.abs(r.vx)*.20+r.bottomDrive*.36,1.05,3.30);
           r.launchVx=r.vx;
           r.airTrick='';r.invertStage='';r.invertReleased=true;r.trickStart=r.trickProgress=0;r.trickDone=false;
           r.airYaw=r.airPitch=r.airStyle=r.airPop=0;
-          if(sideRamp){r.sideArmed=false;r.clearSide=0;}
-          if(endRamp)r.closeoutArmed=false;
-          r.airType=endRamp?'closeout':sideRamp?'wedge':'lip';
+          if(sideReady||sideRamp){r.sideArmed=false;r.clearSide=0;}
+          if(endReady)r.closeoutArmed=false;
+          r.airType=endReady?'closeout':sideReady||sideRamp?'wedge':'lip';
           r.contactHold=0;r.lip=0;r.flash=0;r.cue='';r.roll=0;r.ramp=-1;
         }
-      } else if (r.lip > 0 && r.lip < 0.08 && !r.cool && r.duck < 0.4) {
-        r.bank = 0.5;
-        r.cool = 0.84;
-        r.lip = 0;
-        r.lineTarget = clamp(r.lineTarget + (off > 5 ? -0.65 : 0.65), 0.65, 10.3);
-        if (Math.abs(r.lean) > 0.38) award('SLASH', 120);
+      }else if(r.lip>0&&r.lip<.08&&!r.cool&&r.duck<.4){
+        // An expired request is simply a missed ramp, not an automatic
+        // slash or line-target teleport.
+        r.lip=0;r.cue='NO RAMP — CARVE UP';
       }
       const lost = ((!r.backflipRecovery&&!r.closeoutLanded&&r.closeout<(r.fullRide?.63:.8))&&(off < lipLine-.18 || off > (r.fullRide?8.85:10))) || r.speed < 4.6 || r.x > WALL - 1;
       r.danger = clamp(r.danger + dt * (lost ? 1.65 : -2.3));
@@ -386,7 +405,7 @@
       }
     } else {
       r.railLoad *= Math.exp(-dt * 3);
-      r.bottomDrive*=Math.exp(-dt*2);r.cutback*=Math.exp(-dt*4);
+      r.bottomDrive*=Math.exp(-dt*2);r.cutback*=Math.exp(-dt*4);r.groundRise=0;
       r.washDrive*=Math.exp(-dt*2);
       r.vz += (r.speed-r.vz)*dt*1.8;
       // Shoreward release is not overwritten with an up-face correction.
@@ -557,8 +576,12 @@
           return;
         }
         const foamLanding=r.airType==='closeout'&&sea.lip(r.z).endFoam>.45&&r.x<WALL-.8;
+        const outerLanding=landingOff>10.2&&r.x<WALL-1.0&&!!r.launchDiagnostics;
+        // A legitimate big outer-section air can land beyond the
+        // shoulder in the flats. A correctly aligned board lands cleanly
+        // and rides out; an incomplete rotation/hard impact still wipes out.
         const backwardLanding=r.airTrick==='backflip'&&r.trickDone&&Math.cos(r.airYaw)<-.80;
-        if ((r.fullRide&&r.airTrick&&!r.trickDone&&r.trickProgress<.88) || impact > 14.0 || (Math.cos(r.angle) < .25 || (!backwardLanding&&Math.cos(r.airYaw)<.30) || Math.cos(r.airPitch)<.30) || (!foamLanding&&(landingOff < sea.lip(r.z).contact-.18 || landingOff > 11))) {
+        if ((r.fullRide&&r.airTrick&&!r.trickDone&&r.trickProgress<.88) || impact > 14.0 || (Math.cos(r.angle) < .25 || (!backwardLanding&&Math.cos(r.airYaw)<.30) || Math.cos(r.airPitch)<.30) || (!foamLanding&&!outerLanding&&(landingOff < sea.lip(r.z).contact-.18 || landingOff > 11))) {
           beginWipeout(r,'BAD LANDING');
           return;
         }
@@ -572,6 +595,7 @@
         r.height = r.air = r.roll = r.angle = r.vy = r.airPitch = r.airYaw = r.airStyle = r.airPop = 0;
           r.airTrick='';r.invertStage='';r.trickDone=false;
         if(r.fullRide&&r.airType==='closeout')r.closeoutLanded=true;
+        if(outerLanding&&r.fullRide){r.outerLanded=true;r.inTube=false;}
         if(backwardLanding){
           r.surfaceAngle=Math.PI;r.surfaceSpinning=true;r.surfaceOmega=0;
           r.backflipRecovery=.48;r.legTap=.48;

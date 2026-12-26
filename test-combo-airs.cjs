@@ -1,10 +1,11 @@
 const assert=require('node:assert/strict'),Line=require('./ride');
+const {rampPilot}=require('./test-ramp-pilot.cjs');
 function run(mode,section,seed=0){
- const r=Line.startRide('wedge',0,seed);let launched=false,press=false,combo=false,rollStart=0,back=false,recovered=false,landing='',peak=0,maxYaw=0,maxRoll=0,maxPitch=0,sequence=[],recoverySteps=0,prevYaw=null,arsOrientation=0;
+ const r=Line.startRide('wedge',0,seed),pilot=rampPilot(section==='closeout'?'closeout':'wedge');let launched=false,press=false,combo=false,rollStart=0,back=false,recovered=false,landing='',peak=0,maxYaw=0,maxRoll=0,maxPitch=0,sequence=[],recoverySteps=0,prevYaw=null,arsOrientation=0;
  for(let i=0;i<1600;i++){
   let c={};
   if(r.phase==='ride'){
-   if(!r.air&&!launched&&r.ramp>=0&&(section!=='closeout'||r.rampType==='closeout')){c.lip=true;launched=true;}
+   if(!r.air&&!launched)pilot(r,c);
    if(r.air>.15&&!press){
     if(mode==='backflip'){c.lip=true;c.back=true;}
     else c.legsTap=true;
@@ -12,7 +13,7 @@ function run(mode,section,seed=0){
    }
    if(mode.startsWith('ars')&&r.airTrick==='roll'&&!combo&&r.air>rollStart+.22){if(mode==='arsDouble')c.legsTap=true;else c.lip=true;c.steer=mode==='arsReverse'?.8:0;combo=true;}
   }
-  const was=r.air;Line.step(r,c,1/90);
+  const was=r.air;Line.step(r,c,1/90);if(!was&&r.air)launched=true;
   if(r.air){peak=Math.max(peak,r.height);maxYaw=Math.max(maxYaw,Math.abs(r.airYaw));maxRoll=Math.max(maxRoll,Math.abs(r.angle));maxPitch=Math.max(maxPitch,Math.abs(r.airPitch));
     if(r.airTrick&&sequence.at(-1)!==r.airTrick)sequence.push(r.airTrick);
     if(r.airTrick==='ars'&&r.arsSpinPhase>0&&arsOrientation===0)arsOrientation=Math.abs(r.angle);

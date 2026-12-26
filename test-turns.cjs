@@ -1,24 +1,29 @@
 const assert=require('node:assert/strict');
 const {create,step}=require('./ride');
 const {Ocean}=require('./ocean');
+const {rampPilot}=require('./test-ramp-pilot.cjs');
 function firstAir(carve){
- const r=create('wedge');let peak=0,launch=0,speed=0,done=false;
+ const r=create('wedge'),pilot=rampPilot();let peak=0,launch=0,speed=0,done=false,launchTime=0;
  while(r.t<6){
    const t=r.t,steer=carve?(t>.33&&t<.69?.68:t>=.69&&t<1.85&&!r.air?-1:0):0;
    const tap=(!r.air&&r.ramp>=0&&(!carve||t>1.15))||(r.air>.15&&!r.roll);
-   const was=r.air;step(r,{steer,lip:tap},1/90);
-   if(!was&&r.air){launch=r.launch;speed=r.speed;}
+   const was=r.air;step(r,(!carve&&!r.air&&!launch)?pilot(r,{}):{steer,lip:tap},1/90);
+   if(!was&&r.air){launch=r.launch;speed=r.speed;launchTime=r.t;}
    peak=Math.max(peak,r.height);
    assert.ok(!r.crash);
    if(was&&!r.air){assert.match(r.event,/INVERT/);done=true;break;}
  }
- assert.ok(done);return {peak,launch,speed};
+ assert.ok(done);return {peak,launch,speed,launchTime};
 }
 const trim=firstAir(false),bottom=firstAir(true);
-assert.ok(bottom.speed>trim.speed+.6);
-assert.ok(bottom.launch>trim.launch+1.1);
+// Comparing different ramp lines at different times is misleading:
+// compare the loaded bottom turn to an actual neutral ride at the same
+// time, and require deeper physical contact to produce a higher launch.
+const noCarve=create('wedge');while(noCarve.t<bottom.launchTime)step(noCarve,{},1/90);
+assert.ok(bottom.speed>noCarve.speed+.6);
+assert.ok(bottom.launch>trim.launch+.6);
 assert.ok(bottom.peak>trim.peak+.65);
-console.log('First wedge air, straight trim vs bottom turn',trim,bottom);
+console.log('Outer kicker vs more committed main-lip turn',trim,bottom);
 const r=create('wedge');let minVz=99,maxAngle=0,maxSpeed=0,cutback=false;
 for(let i=0;i<320;i++){
  const steer=i>=22&&i<65?.58:i>=65&&i<135?-.90:i>=135&&i<210?1:0;

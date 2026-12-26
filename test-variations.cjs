@@ -7,7 +7,7 @@ for(const seed of seeds){
  const r=create('wedge',0,seed);let start=-1,peak=0,rampTicks=0,barrel=0,maxH=0;
  for(let i=0;i<12*90;i++){
   step(r,{},1/90);if(r.crash)break;
-  if(r.ramp>=0){if(start<0)start=r.t;rampTicks++;}
+  const z=r.z,s=r.sea.launchRamp(r.sea.ridge(z)+6.35,z);if(s.side>.55){if(start<0)start=r.t;rampTicks++;}
   if(r.inTube)barrel++;
   peak=Math.max(peak,r.sea.sample(r.x,r.z).rebound);
   if(i%90===0)for(let j=0;j<r.sea.h.length;j+=11)maxH=Math.max(maxH,Math.abs(r.sea.h[j]));

@@ -7,22 +7,27 @@ function plungeControls(sea,z,time){
   const clamp=Surf.clamp,ss=(a,b,x)=>{const t=clamp((x-a)/(b-a));return t*t*(3-2*t);};
   const l=sea.lip(z),cx=l.x,h=l.h;
   const wedge=l.wedge,reach=l.reach;
-  const strength=ss(.17,.67,l.b)*ss(.65,1.35,h);
-  const bank=Math.max(ss(-16.8,-7.5,cx),wedge*.84,l.closeout*.88);
+  const strength=ss(.17,.64,l.b)*ss(.65,1.35,h);
+  const bank=Math.max(ss(-17.0,-9.7,cx),wedge*.84,l.closeout*.88);
   // Collapse the projecting lip as its own aerated roller grows.
   const broken=sea.terminalFoam(cx+2.4,z);
   const end=(1-ss(8.3,13.2,cx))*(1-l.endFoam*.82)*(1-broken*.96);
   const alpha0=strength*bank*end*ss(1.30,2.45,reach);
-  const plunge=ss(-11,0,cx)*(1-ss(8.8,13,cx));
-  const targetR=clamp(Math.max(reach*1.12+.43*plunge,3.40+.55*strength+.24*wedge),2.85,5.42);
+  const plunge=ss(-8.5,-.6,cx)*(1-ss(8.8,13,cx));
+  const collapse=Math.max(ss(-6.3,-.8,cx),l.closeout*.95);
+  const targetR=clamp(Math.max(reach*1.12+.43*plunge,3.98+.40*strength+.26*wedge),2.85,5.42);
   const crown=1.59+.47*wedge+.18*l.closeout+.10*Math.sin(z*.43-time*.78);
-  const available=h+crown*.56-sea.height(cx+targetR,z);
-  const drop=clamp(Math.min(.22+.66*strength*bank+1.75*plunge*plunge+.40*wedge,available*.76),.22,2.45);
+  const available=h+crown*.56-(sea.height(cx+targetR,z)-sea.launchRamp(cx+targetR,z,cx).side);
+  // The hollow stage holds its crown overhead. Do not spend the
+  // collapse drop budget while the reflected peak is opening; a
+  // plunging lip drops steeply only behind the running mouth and on
+  // the terminal bank. The actual solved face stays unchanged.
+  const drop=clamp(Math.min(.24+.35*strength*bank+.22*wedge+1.65*collapse*collapse+.22*l.closeout,available*.76),.22,2.45);
   // Clearance is measured under the middle of the projecting roof,
   // not the dropping tip alone; the tip may descend without extinguishing the barrel.
   const room=available-drop*.82;
   const alpha=alpha0*ss(.02,.52,room);
-  return {l,cx,h,wedge,reach,plunge,targetR,crown,drop,alpha,w:ss(.075,.73,alpha)};
+  return {l,cx,h,wedge,reach,plunge,targetR,crown,drop,alpha,w:ss(.055,.81,alpha)};
 }
 // A compact spatial low-pass along the crest approximates the connected
 // sheet of water. It suppresses tiny isolated curl spikes without changing
@@ -46,14 +51,14 @@ function makePlungingSection(sea,z,time){
   const profile=peelProfile(sea,time),u=z/profile.step,i=Math.floor(u),f=u-i;
   // Sample a smoothly tapered, crest-following kernel at world-fixed rows.
   // A detached or different crest receives negligible weight.
-  const weights=[1,3,5,8,10,12,10,8,5,3,1];
+  const weights=[1,2,3,5,8,10,12,14,12,10,8,5,3,2,1];
   function filtered(k){
     if(profile.filteredCache.has(k))return profile.filteredCache.get(k);
     const centre=profile.sample(k);let sum=0,a=0,w=0,r=0,crown=0,wedge=0;
-    for(let j=-5;j<=5;j++){
+    for(let j=-7;j<=7;j++){
       const p=profile.sample(k+j);
       const coherent=1-ss(.72,2.9,Math.abs(p.cx-centre.cx)-Math.abs(j)*profile.step*.85);
-      const weight=weights[j+5]*coherent;
+      const weight=weights[j+7]*coherent;
       sum+=weight;a+=weight*p.alpha;w+=weight*p.w;r+=weight*p.targetR;crown+=weight*p.crown;wedge+=weight*p.wedge;
     }
     const result=[a/sum,w/sum,r/sum,crown/sum,wedge/sum];
@@ -63,6 +68,7 @@ function makePlungingSection(sea,z,time){
   const alpha=blend(0),w=blend(1),targetR=blend(2),crown=blend(3),wedge=blend(4),reach=c.reach;
   const join=1.05,leftQ=-2.65,crestQ=-.60,tipQ=.63,endQ=join;
   const base=x=>sea.height(cx+x,z);
+  const rampCrown=sea.launchRamp(cx+5.25,z,cx).side;
   const R=tipQ+(targetR-tipQ)*w;
   const crestX=crestQ*(1-w);
   const curling=R>join+.08;
@@ -74,7 +80,7 @@ function makePlungingSection(sea,z,time){
     // A softly rounded lip cap joins the upper and lower skins with a
     // vertical tangent instead of a thin folded knife edge.
     const tipCap=.42*Math.sqrt(Math.max(0,1-t))*ss(.65,.94,t);
-    const crownY=h+crown*(.68+.72*Math.sin(Math.PI*t))-drop*(.60+.40*w)*ss(.60,1,t)+tipCap;
+    const crownY=h+crown*(.68+.72*Math.sin(Math.PI*t))+.64*rampCrown*ss(3.1,5.15,x)-drop*(.60+.40*w)*ss(.60,1,t)+tipCap;
     const desired=x<0?y0+crown*.5*ss(-1.6,0,x):Math.max(crownY,y0+.24);
     return y0+(desired-y0)*w;
   };
@@ -85,7 +91,7 @@ function makePlungingSection(sea,z,time){
     const roundTip=1-.38*Math.sqrt(Math.max(0,1-f));
     const blend=ss(.50,.88,f),hollow=ellipse+(roundTip-ellipse)*blend;
     const separation=f+(hollow-f)*w;
-    return lo+(hi-lo)*separation;
+    return Math.max(lo,lo+(hi-lo)*separation-.45*w*Math.sqrt(Math.max(0,f*(1-f))));
   }
   // A hollow wave is a true C-shaped profile, not two monotone
   // branches that meet at a knife-edge V. The inside skin turns briefly
@@ -114,14 +120,14 @@ function makePlungingSection(sea,z,time){
       x=cubic(join,join-.38,minX,minX,k);
       y=cubic(floorJ,floorJ-Math.min(.1,slope)*.38,wallY-.34,wallY,k);
     }else{
-      const k=(u-.28)/.72;
+      const k=1-Math.pow(1-(u-.28)/.72,1.32);
       // The apex wraps overhead and comes down at the thick lip tip.
       x=cubic(minX,minX,shoulderX,R,k);
-      y=cubic(wallY,wallY+1.6*w,tipY+1.08*w,tipY,k);
+      y=cubic(wallY,wallY+1.84*w,tipY+1.21*w,tipY,k);
     }
     // The submerged face is unchanged. Keep the new inside branch under
     // the top skin, with enough thickness to survive polygon sampling.
-    const clearance=.20*Math.sqrt(Math.max(0,1-u))*ss(0,.22,u);
+    const clearance=.25*Math.sqrt(Math.max(0,1-u))*ss(0,.22,u);
     y=Math.min(upper(x)-clearance,Math.max(base(x),y));
     const bx=x0+(x-x0)*roundness,by=y0+(y-y0)*roundness;
     // Clamp blended heights at the blended location as well.
@@ -145,7 +151,7 @@ function makePlungingSection(sea,z,time){
   let front=cx+join,top=h;
   front=Math.max(front,cx+R);
   for(let k=0;k<=22;k++)top=Math.max(top,upper(crestX+(R-crestX)*k/22));
-  return {l,cx,h,alpha,front,top,wedge,reach,point,join,R,curling,plunge,drop,pocketX:cx+pocketX,pocketFloor,pocketRoof,pocketWidth:Math.max(0,R-join)};
+  return {l,cx,h,alpha,front,top,wedge,reach,point,join,R,curling,plunge,drop,collapse:Math.max(ss(-6.3,-.8,cx),l.closeout*.95),pocketX:cx+pocketX,pocketFloor,pocketRoof,pocketWidth:Math.max(0,R-join)};
 }
 function buildWater(scene, mobile) {
   const stride=2,flowW=Math.ceil(Surf.N/stride),flowH=Math.ceil(Surf.M/stride);
@@ -175,6 +181,7 @@ function buildWater(scene, mobile) {
       time: { value: 0 },
       rider: { value: new THREE.Vector3() },
       travel: { value: 0 },
+      wakeSlope:{value:0},
       wake: { value: 1 },
       flowMap: {value:currentMap},
       flowBounds:{value:new THREE.Vector4(Surf.X0,Surf.Z0,1/(Surf.DX*stride*flowW),1/(Surf.DX*stride*flowH))},
@@ -182,19 +189,19 @@ function buildWater(scene, mobile) {
 
     },
     vertexShader: `
- attribute vec2 surf, flowUV;
- varying vec2 vSurf, vFlow;
+ attribute vec2 surf, flowUV; attribute float inner,ground;
+ varying vec2 vSurf, vFlow; varying float vInner,vGround;
  varying vec3 p,n;
  void main(){
- p=position; n=normal; vSurf=surf; vFlow=flowUV;
+ p=position; n=normal; vSurf=surf; vFlow=flowUV;vInner=inner;vGround=ground;
  gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
  }`,
     fragmentShader: `
- uniform float time,travel,wake;
+ uniform float time,travel,wake,wakeSlope;
  uniform sampler2D flowMap;uniform vec4 flowBounds;uniform vec2 flowTexel;
  uniform vec3 rider;
  varying vec3 p,n;
- varying vec2 vSurf, vFlow;
+ varying vec2 vSurf, vFlow; varying float vInner,vGround;
  float hash(vec2 p){
  vec3 p3=fract(vec3(p.xyx)*.1031);
  p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
@@ -277,7 +284,13 @@ function buildWater(scene, mobile) {
    brush(p.xy*13.8+vec2(-time*.71,time*.83))*orient.z;
  water*=1.+nearFade*(.30*(mottling-.48)+.16*(micro-.48))*translucency;
  water+=vec3(.013,.067,.059)*smoothstep(.49,.86,mottling)*nearFade*translucency;
- vec3 color=mix(water,skyReflection(reflected),.027+.59*fres);
+ float enclosure=clamp(vInner,0.,1.);
+ // Inside a hollow, the glancing reflection sees the opposite green
+ // wall rather than a reflected white sky. Reduce this glare inside
+ // while retaining bright lip tips and outside water.
+ vec3 interiorReflection=mix(vec3(.025,.22,.29),vec3(.040,.43,.39),.38+.45*mottling);
+ vec3 reflectedLight=mix(skyReflection(reflected),interiorReflection,enclosure*.92);
+ vec3 color=mix(water,reflectedLight,.027+.59*fres);
  // Rough microfacets give broken reflected sunlight and narrow flecks;
  // a small broad lobe still survives on the distant shoulder.
  float ndl=max(0.,dot(N,sun));
@@ -289,7 +302,7 @@ function buildWater(scene, mobile) {
  float spec=a2/max(.00004,3.14159*denom*denom);
  float sunF=.0204+.9796*pow(1.-max(0.,dot(eye,halfDir)),5.);
  float glitter=clamp(spec*sunF*ndl*.86,0.,1.6);
- color+=vec3(1.,.81,.52)*(glitter+.16*pow(glint,18.)*(.58+.42*small.x));
+ color+=vec3(1.,.81,.52)*(glitter+.16*pow(glint,18.)*(.58+.42*small.x))*(1.-.90*enclosure);
  color+=vec3(.03,.095,.12)*smoothstep(.61,.94,mid.x)*nearFade*translucency;
  // Turbulent mixed-in air, with unmelted foam granules and dark pores.
  // Sparse foam leaves fractured streaks. Dense foam is almost solid milk,
@@ -297,7 +310,12 @@ function buildWater(scene, mobile) {
  vec3 rel=p-rider;
  float back=rel.z;
  float rail=abs(abs(rel.x+back*travel)-.265-max(back,0.)*.34);
- float wakeFoam=wake*smoothstep(-.28,.14,back)*(1.-smoothstep(1.7,5.8,back))*exp(-rail*5.);
+ // Board wake belongs on the contacted riding face, not the
+ // folded roof or the distant opposite wall. Track the actual local
+ // board slope and taper the short rail wake in three dimensions.
+ float wakeHeight=abs(rel.y+back*wakeSlope);
+ float wakeFoam=wake*vGround*smoothstep(-.28,.14,back)*(1.-smoothstep(1.5,3.4,back))*
+   exp(-rail*6.)*(1.-smoothstep(.25,.65,wakeHeight));
  float froth=clamp(vSurf.x+wakeFoam*1.05+.92*clamp((p.x-13.35)*.85,0.,1.),0.,1.9);
  if(froth>.055){
  vec2 fuv=uv*.96+vec2(.13,.29);vec2 fuv2=uv2*.96+vec2(.13,.29);
@@ -327,25 +345,26 @@ function buildWater(scene, mobile) {
       idx = [];
     const pos = new THREE.BufferAttribute(new Float32Array(nx * nz * 3), 3),
       s = new THREE.BufferAttribute(new Float32Array(nx * nz * 2), 2),
-      flowUV = new THREE.BufferAttribute(new Float32Array(nx*nz*2),2);
+      flowUV = new THREE.BufferAttribute(new Float32Array(nx*nz*2),2),
+      inner = new THREE.BufferAttribute(new Float32Array(nx*nz),1),ground=new THREE.BufferAttribute(new Float32Array(nx*nz),1);
     for (let i = 0; i < nz - 1; i++)
       for (let j = 0; j < nx - 1; j++) {
         const k = i * nx + j;
         idx.push(k, k + 1, k + nx, k + nx, k + 1, k + nx + 1);
       }
     g.setAttribute('position', pos);
-    g.setAttribute('surf', s);g.setAttribute('flowUV',flowUV);
+    g.setAttribute('surf', s);g.setAttribute('flowUV',flowUV);g.setAttribute('inner',inner);g.setAttribute('ground',ground);
     g.setIndex(idx);
     const mesh = new THREE.Mesh(g, shader);
     mesh.frustumCulled = false;
     scene.add(mesh);
     return {
       pos, mesh,
-      s, flowUV,
+      s, flowUV,inner,ground,
       nx,
       nz,
       refresh() {
-        pos.needsUpdate = s.needsUpdate = flowUV.needsUpdate = true;
+        pos.needsUpdate = s.needsUpdate = flowUV.needsUpdate = inner.needsUpdate = ground.needsUpdate = true;
         g.computeVertexNormals();
       },
     };
@@ -429,11 +448,15 @@ function buildWater(scene, mobile) {
         vec2 p=vPuffUV;float n=noise(p*5.+seed*11.),f=noise(p*17.+seed*23.);
         float grit=noise(p*47.+seed*31.);
         float dist=length(p)+.23*(n-.5)+.12*(f-.5)+.035*(grit-.5);
-        float body=1.-smoothstep(.25,.96,dist);
-        float a=alpha*body*(.58+.28*f+.14*grit);
+        float body=1.-smoothstep(.43,.98,dist);
+        float a=alpha*body*(.76+.19*f+.12*grit);
         if(a<.025)discard;
-        float light=smoothstep(-.9,.8,p.y+.4*n);
-        vec3 water=mix(vec3(.58,.76,.85),vec3(.995,1.,1.),.42+.58*light);
+        // Approximate the curved, light-scattering surface of a dense
+        // billow rather than coloring a flat white card.
+        vec3 normal=normalize(vec3(p.x,p.y,sqrt(max(.03,1.-dot(p,p)))));
+        float light=clamp(.52+.35*normal.y+.19*normal.x+.23*n,0.,1.);
+        float cavity=smoothstep(.16,.65,n*.65+f*.35);
+        vec3 water=mix(vec3(.53,.69,.78),vec3(1.0,1.02,1.02),.20+.59*light+.21*cavity);
         water+=.15*(f-.5)+.12*(grit-.5);
         gl_FragColor=vec4(pow(max(water,vec3(0.)),vec3(2.2)),a);
       }`
@@ -449,8 +472,9 @@ function buildWater(scene, mobile) {
     for(const m of [jetMat,cloudMat]){m.uniforms.rider.value.set(r.x,r.y+.30,-r.z);m.uniforms.visibility.value=visibility;}
     shader.uniforms.rider.value.set(r.x,r.y,-r.z);
     shader.uniforms.travel.value=r.vx/Math.max(4,r.speed);
+    const local=sea.sample(r.x,r.z);shader.uniforms.wakeSlope.value=Surf.clamp((local.sx*r.vx+local.sz*r.vz)/Math.max(4,Math.abs(r.vz)),-1.6,1.6);
     shader.uniforms.wake.value=r.air||r.crash?0:r.phase==='paddle'?.16:1;
-    const {pos,s,flowUV,nx,nz}=face;
+    const {pos,s,flowUV,inner,ground,nx,nz}=face;
     const start=r.z-(r.wide?27:12);
     spray.length=0;sections.length=0;
     for(let j=0;j<nz;j++){
@@ -503,6 +527,10 @@ function buildWater(scene, mobile) {
         const drawY=p.y+(chop+heave)*contact;
         pos.setXYZ(k,p.x,drawY,-z);
         s.setXY(k,foam,alpha*Math.exp(-(((q-.3)/1.5)**2)));
+        // Mask both sides of the return and its tangent-matched join;
+        // leave the top of the pitching nose sunlit.
+        inner.setX(k,alpha*smooth(.66,.92,q)*(1-smooth(section.join+1.3,section.join+4.5,q)));
+        ground.setX(k,1-alpha*(1-smooth(section.join+.015,section.join+.16,q)));
         if(i)arc+=Math.hypot(p.x-previousX,drawY-previousY);
         previousX=p.x;previousY=drawY;
         flowUV.setXY(k,arc,z);
@@ -547,12 +575,18 @@ function buildWater(scene, mobile) {
       const z=Math.floor((r.z-12)/rowStep)*rowStep+j*rowStep,section=makePlungingSection(sea,z,time);
       const {cx,R,alpha,wedge,l}=section,tip=section.point(.63,sea.height(cx+.63,z));
       const hitX=cx+R+.85,hitY=sea.height(hitX,z)+.12;
-      const strength=alpha*smooth(.43,.88,alpha)*(.69+.31*smooth(.08,.65,section.plunge+.35*wedge))*smooth(.34,1.35,tip.y-hitY);
+      const openEnergy=alpha*smooth(.43,.88,alpha);
+      const gap=Math.max(0,tip.y-hitY);
+      const fallStage=Math.max(section.collapse,smooth(.58,.98,section.plunge));
+      const strength=openEnergy*(.20+.80*smooth(.10,.80,fallStage))*Math.max(smooth(.34,1.35,gap),.75*smooth(.4,.9,section.drop)*fallStage);
+      // Aeration persists after the lip reaches the water; the
+      // already-fallen section does not disappear merely because its
+      // airborne gap is small.
+      const mass=smooth(.09,.67,strength);
       const flicker=.74+.26*Math.sin(z*2.3-time*4.2);
       // Dense confluence of aerated water in the pressure zone where the
       // jet reaches the flat. Phase each lobe independently, so it swells,
       // rises, expands and falls away; the leading mouth stays transparent.
-      const mass=smooth(.10,.63,strength);
       for(let i=0;i<cloudPerRow;i++){
         const k=j*cloudPerRow+i,seed=Math.sin((Math.floor(z*3.2)+31)*17.31+i*19.17)*.5+.5;
         const phase=((time*(.65+seed*.40)+i*.618+z*.177)%1+1)%1;
@@ -600,8 +634,8 @@ function buildWater(scene, mobile) {
         const dx=.10+seed*.38+phase*(.48+tier*.47+seed*.50);
         const x=hitX+dx+(i%4-1.5)*.14;
         const y=sea.height(x,z)+.06+power*(.10+tier*.31+(.16+tier*.58)*lift*(.60+.40*seed));
-        const radius=(.22+.18*seed+.16*phase)*(.68+.70*power)*(tier===2?.72:1);
-        const opacity=power*(tier===0?1.00:tier===1?.77:.33)*(.81+.19*lift)*smooth(.022,.11,phase)*(1-smooth(.85,1,phase));
+        const radius=(.26+.20*seed+.16*phase)*(.69+.76*power)*(tier===2?.62:1);
+        const opacity=power*(tier===0?1.08:tier===1?.90:.28)*(.81+.19*lift)*smooth(.022,.11,phase)*(1-smooth(.85,1,phase));
         cloudCenter.setXYZ(k,x,y,-z+(seed-.5)*.35+phase*(.11+tier*.13));
         cloudStyle.setXYZW(k,radius*(tier===0?1.25:1),radius*(tier===0?.60:1.04+.35*seed),opacity,seed);
       }

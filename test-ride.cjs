@@ -8,7 +8,7 @@ function ride(key, boost, doTrick) {
     rolled = false,
     lands = 0, wedgeLands=0, endLands=0, foam=0;
   while (r.t < r.spot.length || (r.air && r.t < r.spot.length + 2)) {
-    const tap = doTrick && ((!r.air && r.ramp >= 0) || (r.air > 0.15 && !r.roll));
+    const tap = doTrick && ((!r.air && r.ramp >= 0 && r.rampType==='closeout') || (r.air > 0.15 && !r.roll));
     const wasAir = r.air;
     step(r, { steer: 0, up: boost, boost, lip: tap }, 1 / 90);
     if (r.ramp >= 0) first = Math.min(first, r.t);
@@ -26,9 +26,9 @@ function ride(key, boost, doTrick) {
   }
   assert.ok(Number.isFinite(first));
   if (doTrick) {
-    // A change of speed can skip a real reflected pulse; neutral must
-    // still hit every designed section, and boost must allow a clean invert.
-    assert.ok(wedgeLands>=1, 'a real reflected section can be launched');
+    // A straight trim no longer launches from nearby reflected energy.
+    // The separate ramp-contact test carves to the physical wedge ridge.
+    assert.equal(wedgeLands,0,'neutral line waits for the terminal ramp');
     assert.equal(endLands,1,'one final closeout air');
     assert.ok(rolled && height > 2.6,'big final air');
     assert.ok(foam>.85, 'ride ends in foam');

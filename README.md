@@ -308,3 +308,6 @@ The actual WebGL ramp approach, airborne departure, and later sustained barrel w
 ## Experimental volumetric wave
 
 Try [the opt-in volume test](https://dcbz.github.io/lipline/?volume=1). The default game remains unchanged. This prototype uses an offline simulated 3D free-surface liquid shell and the existing solved board-contact surface. See [VOLUME-WAVE.md](VOLUME-WAVE.md) for the two bake generators, asset format, limitations and tests.
+
+### Air release controls
+Hold LIP (touch) or E (keyboard) before and while driving up the face. Pull the touch stick down or steer left / hold S to climb. A tap also buffers release through the drop. Holding LIP arms the next physical contact, but does not lift the board off flat water. Release the button after takeoff; press again for an air trick. The terminal bank also supports a physical release if the board reaches its rising section. `test-human-air.cjs` drives the real pointer and keyboard handlers using time-based human inputs, not solver-aware ramp selection.

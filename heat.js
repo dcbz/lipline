@@ -1,7 +1,9 @@
 const el = (id) => document.getElementById(id);
+if(typeof navigator!=='undefined'&&navigator.maxTouchPoints>0)document.documentElement.classList.add('has-touch');
 const keys = new Set(),
   tg = { active: false, x: 0, y: 0, id: -1 },
   input = {};
+let goPointer=-1;
 let mouse = 0,
   mouseAt = -1000,
   lip = false, lipPointer = -1,
@@ -58,7 +60,7 @@ function nextWave() {
   state = Line.startRide('wedge', state.wave + 1,1+((state.seed??state.wave)%65534));
   state.wide = wide;
   waveEnd = 0;
-  lip = legsTap = false;lipPointer=-1;
+  lip = legsTap = false;lipPointer=-1;el('btnLip').classList.remove('dn');
 }
 function finish() {
   playing = false;
@@ -81,7 +83,7 @@ function resetControls() {
   simAccumulator = 0;
   keys.clear();
   tg.active = go = lip = legs = legsTap = false;
-  legsPointer = lipPointer = -1;
+  legsPointer = lipPointer = goPointer = -1;
   tg.id = -1;
   tg.x = tg.y = mouse = 0;
   el('joy').hidden = true;
@@ -108,7 +110,7 @@ addEventListener('pointerdown', (e) => {
   if (button) {
     button.setPointerCapture(e.pointerId);
     button.classList.add('dn');
-    if (button.id === 'btnGo') go = true;
+    if(button.id==='btnGo'){go=true;goPointer=e.pointerId;}
     if (button.id === 'btnLip') {lip = true;lipPointer=e.pointerId;}
     if (button.id === 'btnLegs') {legs = legsTap = true; legsPointer=e.pointerId;}
     if (button.id === 'btnR') nextWave();
@@ -142,8 +144,8 @@ function release(e) {
     tg.x = tg.y = 0;
     el('joy').hidden = true;
   }
-  if (e.target.id === 'btnGo') go = false;
-  if(lipPointer===e.pointerId)lipPointer=-1;
+  if(e.pointerId===goPointer){go=false;goPointer=-1;el('btnGo').classList.remove('dn');}
+  if(lipPointer===e.pointerId){lipPointer=-1;el('btnLip').classList.remove('dn');}
   if (legsPointer === e.pointerId) {legs=false; legsPointer=-1; el('btnLegs').classList.remove('dn');}
   e.target.classList?.remove('dn');
 }
@@ -179,11 +181,16 @@ function hud(r) {
   const lipButton=el('btnLip');
   lipButton.classList.toggle('ready',r.ramp>=0||(r.air>0&&(!r.airTrick||r.airTrick==='roll'&&!r.trickDone)));
   lipButton.classList.toggle('air',r.air>0);
+  lipButton.classList.toggle('armed',!r.air&&r.lip>0);
+  lipButton.setAttribute('aria-label',r.air?'Air trick':'Hold LIP to arm ramp release');
   lipButton.setAttribute('aria-pressed',String(input.lipHeld));
   lipButton.textContent=r.air&&r.airTrick==='invert'&&!r.invertReleased?'RELEASE':
     r.air&&r.airTrick==='roll'&&!r.trickDone?'ARS':
     r.air?(input.downFace?'ROLL':input.back?'BACKFLIP':input.steer<-.32?'FWD 360':input.steer>.32?'REV 360':'INVERT'):r.lip>0?'ARMED':'LIP';
   el('btnGo').textContent=r.phase==='paddle'?'PADDLE':'GO';
+  // Give the player a stable, actionable instruction after dropping in.
+  if(!waveEnd&&!r.crash&&!r.air&&!r.flash&&r.phase==='ride'&&!r.cue)
+    msg.textContent='CARVE UP + HOLD LIP FOR AIR';
   const available=!r.crash&&(!r.phase||r.phase==='ride');
   const legButton=el('btnLegs');
   legButton.textContent=r.air?(r.airTrick==='roll'&&!r.trickDone?'ARS':'ROLL'):'FINS';

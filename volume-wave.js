@@ -62,8 +62,13 @@ const VolumeWave=(()=>{
       let live=0;
       for(let i=0;i<pos.count;i++){
         const q=p[3*i]/1000,dy=p[3*i+1]/1000,local=p[3*i+2]/1000,z=origin+local*zScale;
-        const {l,a}=value(z),cz=sea.ridge(z),strength=a*(1-sea.terminalFoam(cz+q,z)*.92);
-        const mouth=s(.5,6.4,local),width=(1.09+(sea.spot.width-3.26)*.09)*(1-.58*mouth),x=Math.min(14.6,cz+q*width);
+        const {l,a}=value(z),cz=sea.ridge(z);
+        // The captured bounded simulation is not an infinite tube. Ease
+        // the cropped ends into the live liquid instead of leaving a
+        // square-cut sheet when a new seed exposes its outer boundary.
+        const edgeWindow=s(-6.12,-4.15,local)*(1-s(6.05,8.80,local));
+        const strength=a*edgeWindow*(1-sea.terminalFoam(cz+q,z)*.92);
+        const mouth=s(.5,6.4,local),width=(1.09+(sea.spot.width-3.26)*.09)*(1-.58*mouth)*(.52+.48*edgeWindow),x=Math.min(14.6,cz+q*width);
         const y0=sea.height(x,z),lift=(.92+.22*s(.8,2.8,l.h))*s(.05,.70,strength);
         // All contact points still evaluate the actual shallow-water
         // surface. Only the OFFLINE volume extends above it.
@@ -76,7 +81,7 @@ const VolumeWave=(()=>{
         const roof=trimFloor+(bakedY-authoredFloor(3.15,local))*.96+.54*mouth;
         const blend=s(.03,.72,dy);
         const clearance=Math.max(.02,roof-y0)*blend+dy*(1-blend);
-        const y=y0+clearance*lift-.16*(1-strength);
+        const y=y0+clearance*lift-.16*(1-strength)-.10*(1-edgeWindow);
         live+=lift>.1&&dy>.1;
         pos.setXYZ(i,x,y,-z);
         const aeration=s(2.60,3.70,q)*s(.12,.45,dy)*(.68+.44*age)*strength;

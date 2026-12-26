@@ -110,7 +110,7 @@
     const sea=r.sea,l=sea.lip(r.z),water=sea.sample(r.x,r.z);
     r.phaseTime+=dt;
     if(r.phase==='paddle'){
-      const drive=c.up?1:0,brake=c.back||c.dive;
+      const drive=c.up?1:0,brake=c.dive;
       r.cue='PADDLE INTO THE WAVE';
       // Fins supply a little forward thrust. GO helps, but neutral still
       // catches a wave, so a new player isn't stranded in a tutorial.
@@ -160,6 +160,12 @@
     r.cue = '';
     r.ramp = -1; r.rampType = '';r.rampApproach=false;
     if(r.crash){tumble(r,dt);return;}
+    if(c.lip)r.lip=r.air?.55:1.85;
+    // A release request is armed while held, with grace after letting go.
+    // LIP cannot itself supply lift or steer the board: launch still
+    // requires physical movement up a measured wave/ramp.
+    if(!r.air&&c.lipHeld&&!r.surfaceSpinning&&!r.backflipRecovery)r.lip=Math.max(r.lip,.80);
+
     if(r.fullRide){
       if(r.ended)return;
       if(r.phase==='paddle'||r.phase==='drop'){paddle(r,c,dt);return;}
@@ -185,7 +191,6 @@
     r.tube += r.inTube ? dt : 0;
     r.lean += (clamp(c.steer || 0, -1, 1) - r.lean) * dt * 7;
     r.duck += ((c.dive && !r.air ? 1 : 0) - r.duck) * dt * 6;
-    if (c.lip) r.lip = r.air ? .55 : 1.20;
     // A tap gives a brief tuck; holding keeps the fins clear. The spin
     // itself comes from stored carve momentum, not from a trick shortcut.
     const pressed = !!c.legs;
@@ -204,7 +209,7 @@
       // Let go and the board holds that line relative to the peeling crest.
       const g = 9.81 / (1 + water.sx ** 2 + water.sz ** 2);
       const steer = r.lean;
-      const requested = Math.abs(steer) > 0.12 ? steer : (c.back ? -0.62 : c.downFace ? 0.45 : 0);
+      const requested = Math.abs(steer) > 0.12 ? steer : (c.back ? -0.90 : c.downFace ? 0.50 : 0);
       // Grounded fins and loaded rails build angular momentum. Lifting
       // the legs reduces the resisting moment from the fins.
       if (!r.surfaceSpinning && r.legs < .55)
@@ -344,14 +349,14 @@
       const faceRise=Math.max(0,-water.sx*actualClimb);
       const shape=sea.launchRamp(r.x,r.z,lip.x);
       const noseShape=sea.launchRamp(r.x+r.vx*.12,r.z+r.vz*.12);
-      const lipReady=touchingLip&&r.closeout<.8&&lip.b>.36&&actualClimb>1.0&&
-        Math.max(r.groundRise,faceRise)>2.8;
+      const lipReady=touchingLip&&r.closeout<.8&&lip.b>.30&&actualClimb>.95&&
+        Math.max(r.groundRise,faceRise)>2.55&&Math.max(r.groundRise,forwardRise)>.75;
       // The wedge shoulder must physically rise into the path; the
       // reflected-energy flag alone is not a valid launch.
-      const sideReady=sideRamp&&shape.side>.78&&shape.energy>.38&&off<6.92&&off>5.78&&
-        Math.max(forwardRise,r.groundRise,faceRise)>3.45&&r.groundRise>1.5&&
-        (forwardRise>1.35||actualClimb>1.6);
-      const endReady=endRamp&&shape.end>1.48&&Math.max(forwardRise,r.groundRise)>3.3&&r.groundRise>2.4;
+      const sideReady=sideRamp&&shape.side>.68&&shape.energy>.32&&off<7.18&&off>5.60&&
+        Math.max(forwardRise,r.groundRise,faceRise)>3.05&&r.groundRise>1.15&&
+        (forwardRise>1.2||actualClimb>1.35);
+      const endReady=endRamp&&shape.end>1.28&&Math.max(forwardRise,r.groundRise)>2.9&&r.groundRise>1.85;
       const ready=endReady||sideReady||lipReady;
       const approach=!r.surfaceSpinning&&(sideRamp||endRamp||wantCrest&&lip.b>.15)&&r.speed>6&&r.duck<.4&&!r.cool&&off>=lipLine-.15&&off<9;
       if(approach){
@@ -359,7 +364,9 @@
         r.ramp=ready?1:-1;
         r.rampType=endReady||endRamp&&!sideReady&&!lipReady?'closeout':sideReady||sideRamp?'wedge':'lip';
         const power=endReady?Math.max(.48,endSection):sideReady||sideRamp?Math.max(impulse,collision*.77):Math.max(.18,lip.b*.46);
-        r.cue=ready?'RAMP CONTACT — RELEASE!':r.lip>0?'LIP ARMED — CARVE UP':wantCrest?'DRIVE UP TO LIP':endRamp?'CLOSEOUT RAMP AHEAD':off<5.5?'AIM FOR OUTER RAMP →':'WEDGE RAMP AHEAD';
+        r.cue=ready?'RAMP CONTACT — HIT LIP':
+          r.lip>0?(off<lipLine+.5&&actualClimb<.7?'DROP THEN CLIMB':'LIP ARMED — CARVE UP'):
+          wantCrest?'HOLD LIP + CARVE UP':endRamp?'CLOSEOUT RAMP — HOLD LIP':off<5.5?'DROP DOWN THE FACE →':'CARVE UP TO RAMP ←';
         // LIP only buffers the release. It cannot fire on a flat highline
         // or nearby section. The initial height is the sampled board
         // contact and the vertical velocity comes from the rising face.
@@ -384,13 +391,16 @@
           r.airYaw=r.airPitch=r.airStyle=r.airPop=0;
           if(sideReady||sideRamp){r.sideArmed=false;r.clearSide=0;}
           if(endReady)r.closeoutArmed=false;
-          r.airType=endReady?'closeout':sideReady||sideRamp?'wedge':'lip';
+          r.airType=endReady?'closeout':lipReady?'lip':'wedge';
           r.contactHold=0;r.lip=0;r.flash=0;r.cue='';r.roll=0;r.ramp=-1;
         }
       }else if(r.lip>0&&r.lip<.08&&!r.cool&&r.duck<.4){
         // An expired request is simply a missed ramp, not an automatic
         // slash or line-target teleport.
-        r.lip=0;r.cue='NO RAMP — CARVE UP';
+        r.lip=0;r.cue='MISSED RAMP — TRY HOLDING LIP';
+      }
+      if(!approach&&r.lip>0&&!r.surfaceSpinning&&!r.cool&&!r.air){
+        r.cue=off<lipLine+.55?'DROP THEN CARVE UP':'LIP ARMED — CARVE LEFT / DOWN';
       }
       const lost = ((!r.backflipRecovery&&!r.closeoutLanded&&r.closeout<(r.fullRide?.63:.8))&&(off < lipLine-.18 || off > (r.fullRide?8.85:10))) || r.speed < 4.6 || r.x > WALL - 1;
       r.danger = clamp(r.danger + dt * (lost ? 1.65 : -2.3));

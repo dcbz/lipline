@@ -1,4 +1,39 @@
-# LIPLINE — a physics-based bodyboarding game
+# LIPLINE
+
+[Ride the breakwall](https://dcbz.github.io/lipline/) in a 40-second heat.
+Wedge Reef has two rebounds per 12-second wave. The Right gives you a 13-second
+line to set up a single hit. Slab Point closes out after 10 seconds.
+
+Steer toward the pocket on the left for barrel points. Watch the pulse bounce
+off the wall on your right. Line up with the crossing peak and hit **LIP**
+when it lights up. Hit it again on the way up to invert. Land inside the face
+to bank the trick. New waves arrive automatically.
+
+- Phone — drag on the left to steer, push up to drive or pull down to climb and
+  dive. Hold GO to boost. Use ↻ to skip a wave.
+- PC — A/D, arrows or mouse to carve, W to drive, S to climb, Shift to boost,
+  Space to dive and E or click for LIP. R skips a wave, M mutes, Esc ends a heat.
+
+Serve the directory with `python3 -m http.server 8765` and open
+<http://127.0.0.1:8765/>. WebGL is required.
+
+The default mode uses a fixed chase view with illustrated textures. `ride.js`
+models the incident and reflected pulse, peak, rider, ballistic flight and
+scoring. `break.js` samples the same wave field on a perspective grid and
+animates the rider, wakes and spindrift. The surface is an arcade model.
+`keyframe.webp` provides the original rider and foam art. `point.webp` was
+made with the built-in imagegen tool using the following edit prompt.
+
+> Precise object edit. Image 1 is the target. Make a clean 16:9 widescreen background painting for the playable surf game. Remove ONLY the bodyboarder, board, fins, their wake, and all four corner HUD graphics and text including their dark panels. Fill their places with matching continuous open ocean water, blue sky and wave. Keep the exact camera, positions, turquoise curling barrel at left, foaming lip, golden sunlight on the right, coastal sandstone breakwall, pines and illustrated ink-brush texture unchanged. Preserve the original scale and composition, no crop, no lettering, no humans. The lower center should be unbroken flowing teal water with long elegant ink strokes running towards the viewer, no trail.
+
+Run `node test-ride.cjs` to check the arcade physics. See the browser tests
+below to check touch and desktop gameplay. Set `TEST_AIR=1` to play through
+an invert and the transition to the next wave.
+
+## Open ocean simulator
+
+The [original simulator](https://dcbz.github.io/lipline/simulator.html) is
+still available from the menu. The following notes apply to that mode.
 
 Waves are not animations. Every wave on screen is computed by a shallow-water
 equations (SWE) solver running live on a 304×304 staggered grid over a 2.4 km
@@ -7,10 +42,7 @@ mode** those waves are 30-50 m walls: 18-second groundswells shoaling over a
 bar crest in 12-20 m of water. The waves you ride are what the solver, the
 sand and the swell happen to conspire to build.
 
-Run it: open `index.html` (local `three.min.js` included; CDN fallback), or play
-hosted at <https://dcbz.github.io/lipline/>.
-
-## Comic edition
+### Comic edition
 
 The playable renderer uses a close chase camera, animated graphic ocean and foam
 shaders, a higher-density local sea mesh, twin rail spray, and a shaped,

@@ -1,250 +1,55 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<title>LIPLINE — Ride the wedge</title>
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<style>
-  html, body { margin: 0; padding: 0; overflow: hidden; background: #06131c; font-family: 'Segoe UI', system-ui, sans-serif; color: #eaf4f8;
-    touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; }
-  #c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-  /* ---------- start overlay ---------- */
-  #startOverlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    background: radial-gradient(ellipse at 50% 120%, #0a3348 0%, #06131c 65%); z-index: 30; text-align: center; }
-  #startOverlay h1 { font-size: 64px; letter-spacing: 14px; margin: 0 0 4px; font-weight: 900;
-    background: linear-gradient(180deg, #ffe9a8, #35c1d6); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
-  #startOverlay .tag { opacity: .75; margin-bottom: 34px; font-size: 14px; letter-spacing: 2px; }
-  .spots { display: flex; gap: 18px; flex-wrap: wrap; justify-content: center; }
-  .spot { width: 240px; padding: 20px 16px; border: 1px solid rgba(120, 200, 220, .35); border-radius: 12px; cursor: pointer;
-    background: rgba(10, 40, 55, .55); transition: all .15s; }
-  .spot:hover { background: rgba(20, 70, 95, .8); transform: translateY(-3px); border-color: #7fd4e8; }
-  .spot h3 { margin: 0 0 8px; letter-spacing: 3px; color: #ffd76e; }
-  .spot p { margin: 0; font-size: 12.5px; line-height: 1.45; opacity: .8; }
-  #controlsHint { margin-top: 36px; font-size: 13px; opacity: .65; line-height: 2; }
-  @media (pointer: coarse) {
-    #startOverlay h1 { font-size: 44px; letter-spacing: 9px; }
-    #startOverlay .tag { font-size: 11px; margin-bottom: 22px; padding: 0 18px; }
-    .spots { gap: 10px; }
-    .spot { width: min(42vw, 240px); padding: 14px 12px; }
-    .spot h3 { font-size: 14px; }
-    .spot p { font-size: 11px; }
-    #controlsHint { font-size: 11px; margin-top: 22px; padding: 0 20px; line-height: 1.9; }
-  }
-  kbd { background: #12333f; border: 1px solid #2d5d6e; border-radius: 4px; padding: 1px 7px; font-family: inherit; }
-  #touchLine { display: none; margin-top: 14px; font-size: 11.5px; opacity: .8; line-height: 1.8; padding: 0 24px; color: #9fdcec; }
-  @media (pointer: coarse) { #touchLine { display: block; } }
-  /* ---------- HUD ---------- */
-  #hud { display: none; }
-  .panel { position: fixed; z-index: 10; pointer-events: none; }
-  .caps { position: fixed; z-index: 10; pointer-events: none; font-style: italic; font-weight: 900;
-    background: linear-gradient(180deg, rgba(13,45,70,.88), rgba(5,20,34,.9));
-    border: 2px solid rgba(96,190,228,.66); border-radius: 11px; box-shadow: 0 4px 16px rgba(0,10,20,.35); }
-  #tlCap { top: 14px; left: 16px; padding: 7px 16px 8px; display: flex; align-items: baseline; gap: 9px; }
-  #tlCap #score { font-size: 30px; color: #fff; text-shadow: 0 2px 8px rgba(0,0,0,.5); font-style: normal; }
-  #tlCap .lbl { font-size: 10px; letter-spacing: 2px; color: #8fd7ef; font-style: normal; font-weight: 700; }
-  #tlCap .div { width: 2px; height: 22px; background: rgba(140,210,240,.4); align-self: center; margin: 0 4px; }
-  #tlCap .heat { font-size: 15px; color: #ffd76e; letter-spacing: 1px; }
-  #tlCap .heat b { color: #fff; }
-  #timerCap { top: 14px; right: 16px; padding: 8px 18px; font-size: 24px; color: #eafaff; }
-  #timerCap em { font-style: normal; color: #7fe0ff; margin-right: 8px; }
-  #speedBig { position: fixed; top: 62px; left: 20px; z-index: 10; font-style: italic; font-weight: 900; color: #fff; text-shadow: 0 2px 10px rgba(0,0,0,.55); pointer-events: none; }
-  #speedBig #speed { font-size: 44px; font-style: normal; letter-spacing: -1px; }
-  #speedBig span { font-size: 15px; opacity: .8; margin-left: 6px; }
-  #speedBig .cmb { color: #7fe8a4; font-size: 18px; margin-left: 10px; }
-  #waveTag { position: fixed; top: 118px; left: 22px; z-index: 10; font-size: 13px; letter-spacing: 2px; color: #9fdcec; font-weight: 700; pointer-events: none; text-shadow: 0 1px 6px rgba(0,0,0,.5); }
-  #waveTag b { color: #ffe9a8; font-size: 15px; }
-  #boostCap { bottom: 18px; right: 16px; padding: 8px 14px; display: flex; align-items: center; gap: 10px; }
-  #boostCap .bl { font-size: 13px; color: #bfe8f6; letter-spacing: 2px; }
-  #boostSegs { display: flex; gap: 4px; }
-  #boostSegs i { width: 16px; height: 13px; transform: skewX(-14deg); background: rgba(255,255,255,.14);
-    border: 1px solid rgba(160,220,240,.4); border-radius: 2px; }
-  #boostSegs i.on { background: linear-gradient(180deg, #b6ff5e, #57d23a); border-color: #d8ffa8; box-shadow: 0 0 8px rgba(140,255,90,.5); }
-  #centerMsg { top: 10%; left: 0; right: 0; text-align: center; font-size: 28px; font-weight: 900; font-style: italic; letter-spacing: 4px;
-    color: rgba(255,255,255,.95); text-shadow: 0 2px 12px rgba(0,0,0,.55); }
-  #feed { top: 16%; left: 0; right: 0; text-align: center; }
-  #feed .ev { font-size: 21px; font-weight: 900; font-style: italic; letter-spacing: 2px; margin: 4px 0; color: #fff;
-    text-shadow: 0 2px 8px rgba(0,0,0,.6); animation: evfade 3s forwards; }
-  #feed .ev s { color: #ffe14d; text-decoration: none; font-style: normal; margin-left: 6px; }
-  #feed .ev.bad { color: #ff9b8a; }
-  #feed .ev.good { color: #b9f0ff; }
-  @keyframes evfade { 0% { opacity: 0; transform: translateY(8px) scale(.9); } 8% { opacity: 1; transform: none; } 75% { opacity: 1; } 100% { opacity: 0; transform: translateY(-14px); } }
-  #breath { bottom: 26px; left: 50%; transform: translateX(-50%); width: 220px; height: 7px; background: rgba(0,0,0,.45); border-radius: 4px; border: 1px solid rgba(255,255,255,.25); }
-  #breathBar { height: 100%; width: 100%; background: linear-gradient(90deg, #57d9ff, #bdefff); border-radius: 4px; }
-  #mmWrap { bottom: 66px; right: 16px; }
-  #minimap { width: 152px; height: 152px; border: 1px solid rgba(160,220,240,.4); border-radius: 6px; opacity: .92; image-rendering: pixelated; }
-  #mmLabel { font-size: 10px; letter-spacing: 2px; opacity: .6; text-align: right; margin-top: 3px; }
-  #summary { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; z-index: 20; background: rgba(4,16,24,.55); backdrop-filter: blur(3px); }
-  #summaryTxt { background: #0c2c3a; border: 1px solid #2f6d82; border-radius: 14px; padding: 30px 46px; font-size: 17px; line-height: 1.9; text-align: center; }
-  #summaryTxt .num { color: #ffd76e; font-weight: 800; font-size: 22px; }
-  /* ---------- loading card ---------- */
-  #loadOverlay { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center;
-    background: radial-gradient(ellipse at 50% 120%, #0a3348 0%, #06131c 65%); z-index: 40; text-align: center; }
-  #loadOverlay .lt { font-size: 15px; letter-spacing: 6px; margin-bottom: 24px; color: #bfe8f2; }
-  #loadBarWrap { width: 300px; height: 4px; background: rgba(255,255,255,.12); border-radius: 2px; overflow: hidden; }
-  #loadBar { height: 100%; width: 0; border-radius: 2px; background: linear-gradient(90deg, #57d9ff, #ffe9a8); }
-  #loadOverlay .ls { margin-top: 18px; font-size: 11.5px; opacity: .5; letter-spacing: 2px; }
-  /* ---------- touch controls ---------- */
-  #touchUI { display: none; }
-  #joy { position: fixed; z-index: 15; width: 116px; height: 116px; border-radius: 50%; display: none; pointer-events: none;
-    background: radial-gradient(circle at 50% 50%, rgba(20,60,90,.30), rgba(10,30,48,.45)); border: 2px solid rgba(150,220,245,.55); }
-  #knob { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%;
-    background: radial-gradient(circle at 35% 30%, #bfe8f6, #3793b8); border: 2px solid rgba(255,255,255,.65); box-shadow: 0 4px 14px rgba(0,10,20,.5); }
-  .tbtn { position: fixed; z-index: 15; border-radius: 50%; border: 2px solid rgba(140,215,240,.75);
-    background: linear-gradient(180deg, rgba(20,65,95,.88), rgba(8,30,48,.88)); color: #eafaff; font-weight: 900; font-style: italic;
-    letter-spacing: 1px; pointer-events: auto; touch-action: none; -webkit-tap-highlight-color: transparent; display: flex; align-items: center; justify-content: center; }
-  .tbtn.dn { background: linear-gradient(180deg, #2f93b8, #175a78); transform: scale(.93); }
-  #btnGo { right: calc(18px + env(safe-area-inset-right)); bottom: calc(26px + env(safe-area-inset-bottom)); width: 94px; height: 94px; font-size: 19px; }
-  #btnLip { right: calc(128px + env(safe-area-inset-right)); bottom: calc(40px + env(safe-area-inset-bottom)); width: 70px; height: 70px; font-size: 15px; }
-  #btnR { width: 42px; height: 42px; font-size: 17px; top: calc(12px + env(safe-area-inset-top)); right: calc(158px + env(safe-area-inset-right)); }
-  #goSub { position: fixed; z-index: 15; pointer-events: none; right: calc(18px + env(safe-area-inset-right)); bottom: calc(124px + env(safe-area-inset-bottom)); width: 94px; text-align: center; font-size: 10px; letter-spacing: 1px; opacity: .75; color: #bfe8f6; display: none; }
-  #rotHint { display: none; position: fixed; z-index: 45; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 10px); transform: translateX(-50%);
-    background: rgba(10,35,52,.92); border: 1px solid #2f7fa8; border-radius: 20px; padding: 6px 16px; font-size: 12px; letter-spacing: 1px; pointer-events: none; white-space: nowrap; }
-  @media (pointer: coarse) {
-    #touchUI { display: block; }
-    #goSub { display: block; }
-    #breath { bottom: calc(150px + env(safe-area-inset-bottom)); }
-    #boostCap { bottom: calc(142px + env(safe-area-inset-bottom)); right: calc(18px + env(safe-area-inset-right)); padding: 5px 10px; }
-    #mmWrap { bottom: auto; top: 62px; right: calc(14px + env(safe-area-inset-right)); transform: scale(.72); transform-origin: top right; }
-    #tlCap { left: calc(12px + env(safe-area-inset-left)); top: calc(10px + env(safe-area-inset-top)); }
-    #timerCap { top: calc(10px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right)); }
-    #speedBig { top: 58px; left: calc(14px + env(safe-area-inset-left)); }
-    #waveTag { top: 112px; left: calc(16px + env(safe-area-inset-left)); }
-    #centerMsg { font-size: 21px; top: 82px; letter-spacing: 2px; }
-    #feed { top: 116px; }
-  }
-
-  /* Art direction: coastal comic-book sports identity, warm paper and ocean ink. */
-  #startOverlay {align-items:flex-start;text-align:left;justify-content:center;padding:clamp(22px,5vw,80px);box-sizing:border-box;
-    background:linear-gradient(90deg,rgba(4,22,32,.97) 0%,rgba(4,22,32,.92) 22%,rgba(4,22,32,.64) 44%,rgba(4,22,32,0) 80%),url("cover.webp") center right/cover no-repeat,#082c39;}
-  #startOverlay h1 {font-family:Impact,"Arial Black",system-ui,sans-serif;font-style:italic;font-size:clamp(52px,9vw,120px);letter-spacing:-.04em;color:#f9f7ef;-webkit-text-fill-color:initial;background:none;line-height:.94;font-weight:1000;
-    text-shadow:4px 5px 0 #123242;position:relative;margin:0 0 10px;}
-  #startOverlay h1:after {content:"";height:5px;width:48%;background:#2bc4c8;position:absolute;left:6%;bottom:-3px;transform:skewX(-26deg);}
-  #startOverlay .tag {font-size:clamp(16px,2vw,24px);font-weight:750;letter-spacing:0;margin:8px 0 24px;color:#f5ead3;opacity:1;}
-  .spots {display:grid;gap:8px;justify-content:stretch;max-width:380px;width:min(100%,380px);}
-  .spot {width:100%;box-sizing:border-box;text-align:left;border:1px solid #638d98;border-left:4px solid #45cfcc;border-radius:2px;
-    padding:13px 16px;background:#092b37dc;color:#e9f3ef;box-shadow:3px 4px 0 #03161b;min-height:72px;font-family:inherit;}
-  .spot:hover,.spot:focus-visible {background:#164a56;transform:translateX(4px);border-color:#88eee0;outline:2px solid #54cbd0;outline-offset:1px;}
-  .spot h3 {font-style:italic;letter-spacing:.05em;font-size:19px;color:#fff;margin-bottom:4px;}
-  .spot p{color:#bfdbdc;font-size:12px;opacity:1;}
-  #controlsHint,#touchLine {font-size:11px;text-align:left;line-height:1.8;margin:20px 0 0;max-width:560px;color:#e4ebea;opacity:.9;padding:0;}
-  #controlsHint kbd {font-weight:700;border-radius:2px;background:#16353f;}
-  .caps {background:rgba(8,24,32,.68);border:0;border-radius:2px;box-shadow:2px 2px 0 rgba(6,24,31,.55);}
-  #tlCap {top:max(12px,env(safe-area-inset-top));left:max(16px,env(safe-area-inset-left));padding:6px 14px;gap:11px;}
-  #tlCap .hudLogo{font-weight:1000;letter-spacing:-.045em;font-size:25px;position:relative;color:#fff;}
-  #tlCap .hudLogo:after{content:"";position:absolute;height:2px;background:#39c9ce;bottom:0;left:2px;right:4px;transform:skewX(-25deg);}
-  #tlCap #score {font-style:italic;font-size:27px;color:#fff;}
-  #tlCap .heat {font-size:10px;letter-spacing:.075em;color:#fff;align-self:center;}
-  #tlCap .div{height:26px;width:1px;background:#d9faff;}
-  #timerCap{padding:5px 13px;font-size:25px;}
-  #speedBig {left:max(17px,env(safe-area-inset-left));top:auto;bottom:max(19px,env(safe-area-inset-bottom));background:#102d3bb8;padding:5px 13px;border-radius:2px;}
-  #speedBig #speed{font-size:32px;font-style:italic;letter-spacing:-1px;}
-  #speedBig span{font-size:13px;letter-spacing:.06em;}
-  #waveTag {top:63px;font-size:10px;letter-spacing:.1em;}
-  #boostCap {padding:7px 10px;border:1px solid rgba(216,248,252,.66);transform:skewX(-10deg);background:#0a2633bd;}
-  #boostCap .bl {font-size:10px;color:#f2f9f9;letter-spacing:.07em;}
-  #boostSegs i {width:13px;height:11px;border-radius:0;border:0;}
-  #boostSegs i.on {background:#42d2d8;box-shadow:none;border:0;}
-  #breath {width:120px;height:4px;opacity:.56;}
-  #mmWrap {opacity:.69;bottom:64px;transform:scale(.72);transform-origin:bottom right;}
-  #minimap{border-radius:2px;} #mmLabel{display:none}
-  #centerMsg{font-size:clamp(14px,2.2vw,23px);top:10%;letter-spacing:.08em;}
-  #feed .ev{font-size:17px;}
-  @media (max-height:550px) and (orientation:landscape){
-    #startOverlay{padding:16px 5vw;}
-    #startOverlay h1{font-size:54px;}#startOverlay .tag{font-size:16px;margin:3px 0 12px;}
-    .spots{max-width:370px;gap:5px;}.spot{min-height:0;padding:7px 12px;}.spot h3{font-size:15px;margin:0;}.spot p{font-size:10px;}
-    #controlsHint,#touchLine{margin-top:8px;font-size:10px;}
-  }
-  @media (pointer:coarse) {
-    #controlsHint{display:none;}
-    #tlCap .heat{display:none;}
-    #speedBig{bottom:max(15px,env(safe-area-inset-bottom));}
-    #waveTag{top:55px;}
-    #mmWrap{top:62px;bottom:auto;transform:scale(.55);transform-origin:top right;}
-    #boostCap {bottom:calc(142px + env(safe-area-inset-bottom));}
-    #centerMsg{top:65px;} #feed{top:96px;}
-  }
-  @media (orientation:portrait) {
-    #startOverlay{justify-content:flex-end;padding:28px 6vw;background-image:linear-gradient(0deg,rgba(4,22,32,.98),rgba(4,22,32,.85) 42%,rgba(4,22,32,.14) 80%),url("cover.webp");background-position:65% center;}
-    .spots{width:100%;max-width:420px;}
-  }
-  @media (pointer:coarse) and (orientation:portrait) {
-    #rotHint {display:block; font-size:11px; letter-spacing:0; padding:5px 10px;}
-    #tlCap {padding:5px 8px;gap:5px;}
-    #tlCap #score,#tlCap .hudLogo,#timerCap {font-size:18px;}
-    #btnR {right:calc(100px + env(safe-area-inset-right));top:calc(8px + env(safe-area-inset-top));}
-    #btnGo {width:78px;height:78px;right:calc(12px + env(safe-area-inset-right));}
-    #btnLip {width:60px;height:60px;right:calc(100px + env(safe-area-inset-right));bottom:calc(35px + env(safe-area-inset-bottom));}
-    #goSub {right:calc(4px + env(safe-area-inset-right));bottom:calc(110px + env(safe-area-inset-bottom));}
-    #speedBig {bottom:calc(142px + env(safe-area-inset-bottom));padding:3px 6px;}
-    #speedBig #speed {font-size:20px;}
-    #speedBig .cmb {display:none;}
-    #boostCap .bl {display:none;}
-    #breath {bottom:calc(180px + env(safe-area-inset-bottom));}
-    #waveTag {top:calc(56px + env(safe-area-inset-top));}
-    #centerMsg {top:calc(84px + env(safe-area-inset-top));}
-    #feed {top:calc(110px + env(safe-area-inset-top));}
-    #mmWrap {display:none;}
-  }
-  @media (max-height:360px) and (orientation:landscape) {
-    #startOverlay {padding:8px max(5vw,env(safe-area-inset-left));}
-    #startOverlay h1 {font-size:36px;}
-    #startOverlay .tag,.spot p {display:none;}
-    .spot {min-height:44px;}
-    #mmWrap {display:none;}
-  }
-</style>
-</head>
-<body>
-<canvas id="c"></canvas>
-
-<div id="startOverlay">
-  <h1>LIPLINE</h1>
-  <div class="tag">Ride the wedge.</div>
-  <div class="spots">
-    <button class="spot" data-spot="right"><h3>THE RIGHT</h3><p>Punchy right-hand peak over a zig-zag bar. Wedges when the second swell lands.</p></button>
-    <button class="spot" data-spot="slab"><h3>SLAB POINT</h3><p>Heavy, steep slabs firing over a shallow reef shelf. Big barrels, less room.</p></button>
-    <button class="spot" data-spot="wedge"><h3>WEDGE REEF</h3><p>Two crossing swells. Vertical walls, double-overhead wedges, rocket sections.</p></button>
-  </div>
-  <div id="controlsHint">
-    <kbd>W</kbd>/<kbd>↑</kbd> paddle · drive down the face &nbsp; <kbd>A</kbd><kbd>D</kbd>/arrows <b>or mouse</b> carve &nbsp; <kbd>S</kbd> run back up to the lip &nbsp; <kbd>Shift</kbd> sprint (spends BOOST) &nbsp; <kbd>E</kbd> slash / hit the lip &nbsp; <kbd>Space</kbd> duck-dive &nbsp; <kbd>R</kbd> respawn &nbsp; <kbd>M</kbd> mute<br>
-    Catch the shoulder of a set to drop in — trim down the fall line, use the ramp sections, and find the barrel where the lip pitches over the bar.
-  </div>
-  <div id="touchLine">📱 <b>Drag the left half of the screen</b> to steer &amp; lean — stick up paddles / drives down the face, stick down duck-dives / runs back to the lip · <b>GO</b> = paddle + sprint · <b>LIP</b> = slash / hit the lip</div>
-  <div id="rotHint">↻ LIPLINE plays best in landscape</div>
-</div>
-
-<div id="loadOverlay">
-  <div class="lt">BUILDING THE OCEAN…</div>
-  <div id="loadBarWrap"><div id="loadBar"></div></div>
-  <div class="ls">RUNNING THE SHALLOW-WATER SOLVER · SEEDING A FRESH SWELL TRAIN</div>
-</div>
-
-<div id="hud">
-  <div id="touchUI">
-    <div id="joy"><div id="knob"></div></div>
-    <button id="btnGo" class="tbtn">GO</button>
-    <button id="btnLip" class="tbtn">LIP</button>
-    <button id="btnR" class="tbtn" title="respawn">⟲</button>
-    <div id="goSub">paddle · sprint</div>
-  </div>
-  <div class="caps" id="tlCap"><span class="hudLogo">LIPLINE</span><span class="div"></span><span id="score">0</span><span class="heat"><b id="spotName">THE RIGHT</b></span></div>
-  <div id="speedBig"><span id="speed">0</span> <span>KM/H</span><span class="cmb" id="combo"></span></div>
-  <div id="waveTag">WAVE <b id="waveH">—</b></div>
-  <div class="caps" id="timerCap"><span id="timer">0:00</span></div>
-  <div class="caps" id="boostCap"><span class="bl">BOOST</span><span id="boostSegs"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
-  <div class="panel" id="centerMsg"></div>
-  <div class="panel" id="feed"></div>
-  <div class="panel" id="breath"><div id="breathBar"></div></div>
-  <div class="panel" id="mmWrap"><canvas id="minimap" width="152" height="152"></canvas><div id="mmLabel">N ▲ · RIP CHANNELS LIVE</div></div>
-  <div id="summary"><div id="summaryTxt"></div></div>
-</div>
-
-<script src="three.min.js"></script>
-<script>if (typeof THREE === 'undefined') document.write('<script src="https://cdn.jsdelivr.net/npm/three@0.150.1/build/three.min.js"><\/script>');</script>
-<script src="game.js?v=touch-start-1"></script>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no" />
+    <meta name="theme-color" content="#072837" />
+    <title>LIPLINE — Breakwall</title>
+    <link rel="preload" as="image" href="point.webp" />
+    <link rel="preload" as="image" href="keyframe.webp" />
+    <link rel="stylesheet" href="break.css" />
+  </head>
+  <body>
+    <canvas id="c" aria-label="Bodyboard along the breakwall"></canvas>
+    <div id="wash"></div>
+    <main id="startOverlay">
+      <div class="menu">
+        <h1>LIPLINE</h1>
+        <p id="tag">40 seconds. Catch the rebound.</p>
+        <nav>
+          <button data-spot="wedge"><strong>Wedge Reef</strong><span>Two wall rebounds · 12s</span></button>
+          <button data-spot="right"><strong>The Right</strong><span>Long pocket · 13s</span></button>
+          <button data-spot="slab"><strong>Slab Point</strong><span>Heavy barrel · 10s</span></button>
+        </nav>
+        <p class="pc">
+          A / D or mouse to carve · W to drive · Shift to boost<br />S to climb · Space to dive · R for next
+          wave · M to mute<br />Press <b>E</b> at the wedge, then again in the air to invert.
+        </p>
+        <p class="phone">
+          Drag left side to carve. Hold <b>GO</b> to boost.<br />Tap <b>LIP</b> at the wedge, then again in
+          the air to invert.
+        </p>
+        <a href="simulator.html">Open ocean simulator ↗</a>
+      </div>
+    </main>
+    <div id="hud" hidden>
+      <div id="scoreboard"><span class="logo">LIPLINE</span><i></i><span id="score">0</span></div>
+      <div id="timer" class="plate">00:40</div>
+      <div id="velocity" class="plate"><span id="speed">32</span> KM/H</div>
+      <div id="gauge" aria-label="Boost">
+        <svg viewBox="0 0 60 76" aria-hidden="true"><path d="M39 4 L5 44 H26 L16 72 L56 30 H35 Z" /></svg>
+        <div id="power"></div>
+      </div>
+      <div id="centerMsg"></div>
+      <div class="phone">
+        <div id="joy" hidden><div id="knob"></div></div>
+        <button id="btnGo">GO</button><button id="btnLip">LIP</button>
+        <button id="btnR" aria-label="Next wave">↻</button>
+      </div>
+    </div>
+    <script src="three.min.js"></script>
+    <script src="ride.js"></script>
+    <script src="break.js"></script>
+    <script src="heat.js"></script>
+  </body>
 </html>

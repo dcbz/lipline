@@ -1,0 +1,212 @@
+const el = (id) => document.getElementById(id);
+const keys = new Set(),
+  tg = { active: false, x: 0, y: 0, id: -1 },
+  input = {};
+let mouse = 0,
+  mouseAt = -1000,
+  lip = false,
+  go = false,
+  playing = false;
+let state = Line.create('wedge'),
+  clock = 40,
+  total = 0,
+  waveEnd = 0,
+  render,
+  pending;
+let sound,
+  volume,
+  muted = false;
+function audioStart() {
+  if (sound) return;
+  try {
+    const ctx = new AudioContext();
+    const buf = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    const source = ctx.createBufferSource();
+    source.loop = true;
+    source.buffer = buf;
+    const filter = ctx.createBiquadFilter();
+    filter.frequency.value = 850;
+    volume = ctx.createGain();
+    volume.gain.value = 0;
+    source.connect(filter).connect(volume).connect(ctx.destination);
+    source.start();
+    sound = { ctx, filter };
+  } catch {}
+}
+function start(key) {
+  audioStart();
+  if (!render) {
+    pending = key;
+    el('tag').textContent = 'Loading the break…';
+    return;
+  }
+  playing = true;
+  clock = 40;
+  total = waveEnd = 0;
+  state = Line.create(key);
+  el('startOverlay').hidden = true;
+  el('hud').hidden = false;
+  resetControls();
+}
+function nextWave() {
+  total += state.points;
+  state = Line.create(state.key, state.wave + 1);
+  waveEnd = 0;
+  lip = false;
+}
+function finish() {
+  playing = false;
+  const points = Math.floor(total + state.points);
+  let best = points;
+  try {
+    const name = 'lipline-heat-' + state.key;
+    best = Math.max(points, Number(localStorage.getItem(name)) || 0);
+    localStorage.setItem(name, best);
+  } catch {}
+  el('tag').textContent = points.toLocaleString('en-US') + ' pts · Best ' + best.toLocaleString('en-US');
+  el('hud').hidden = true;
+  el('startOverlay').hidden = false;
+  state = Line.create('wedge');
+  resetControls();
+}
+for (const b of document.querySelectorAll('[data-spot]')) b.onclick = () => start(b.dataset.spot);
+function resetControls() {
+  keys.clear();
+  tg.active = go = lip = false;
+  tg.id = -1;
+  tg.x = tg.y = mouse = 0;
+  el('joy').hidden = true;
+  for (const b of document.querySelectorAll('.dn')) b.classList.remove('dn');
+}
+addEventListener('blur', resetControls);
+addEventListener('orientationchange', resetControls);
+addEventListener('keydown', (e) => {
+  if (!playing) return;
+  if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
+  keys.add(e.code);
+  if (e.repeat) return;
+  if (e.code === 'KeyE') lip = true;
+  if (e.code === 'KeyR') nextWave();
+  if (e.code === 'KeyM') muted = !muted;
+  if (e.code === 'Escape') finish();
+});
+addEventListener('keyup', (e) => keys.delete(e.code));
+addEventListener('pointerdown', (e) => {
+  if (!playing) return;
+  const button = e.target.closest('button');
+  if (button) {
+    button.setPointerCapture(e.pointerId);
+    button.classList.add('dn');
+    if (button.id === 'btnGo') go = true;
+    if (button.id === 'btnLip') lip = true;
+    if (button.id === 'btnR') nextWave();
+  } else if (e.pointerType === 'mouse') lip = true;
+  else if (e.clientX < innerWidth * 0.55 && !tg.active) {
+    Object.assign(tg, { id: e.pointerId, active: true, ox: e.clientX, oy: e.clientY, x: 0, y: 0 });
+    const j = el('joy');
+    j.hidden = false;
+    j.style.left = tg.ox + 'px';
+    j.style.top = tg.oy + 'px';
+    el('knob').style.transform = 'none';
+    e.target.setPointerCapture(e.pointerId);
+  }
+});
+addEventListener('pointermove', (e) => {
+  if (!playing) return;
+  if (e.pointerType === 'mouse') {
+    mouse = Line.clamp((e.clientX / innerWidth - 0.5) * 2.6, -1, 1);
+    mouseAt = performance.now();
+  } else if (tg.id === e.pointerId) {
+    tg.x = Line.clamp((e.clientX - tg.ox) / 50, -1, 1);
+    tg.y = Line.clamp((e.clientY - tg.oy) / 50, -1, 1);
+    el('knob').style.transform = 'translate(' + tg.x * 42 + 'px,' + tg.y * 42 + 'px)';
+  }
+});
+function release(e) {
+  if (e.pointerId === tg.id) {
+    tg.id = -1;
+    tg.active = false;
+    tg.x = tg.y = 0;
+    el('joy').hidden = true;
+  }
+  if (e.target.id === 'btnGo') go = false;
+  e.target.classList?.remove('dn');
+}
+addEventListener('pointercancel', release);
+addEventListener('pointerup', release);
+addEventListener('lostpointercapture', release);
+function controls() {
+  const down = (a, b) => keys.has(a) || keys.has(b);
+  input.lf = down('KeyA', 'ArrowLeft');
+  input.rt = down('KeyD', 'ArrowRight');
+  input.steer = input.rt - input.lf || (tg.active ? tg.x : performance.now() - mouseAt < 500 ? mouse : 0);
+  input.up = down('KeyW', 'ArrowUp') || tg.y < -0.33 || go;
+  input.back = down('KeyS', 'ArrowDown') || tg.y > 0.36;
+  input.boost = down('ShiftLeft', 'ShiftRight') || go;
+  input.dive = keys.has('Space') || tg.y > 0.85;
+  input.lip = lip;
+}
+function hud(r) {
+  el('speed').textContent = Math.round(r.speed * 3.6);
+  el('score').textContent = Math.floor(total + r.points).toLocaleString('en-US');
+  el('timer').textContent = '00:' + String(Math.ceil(clock)).padStart(2, '0');
+  el('power').style.clipPath = 'inset(0 ' + (100 - 100 * r.boost) + '% 0 0)';
+  const msg = el('centerMsg');
+  msg.textContent = r.crash ? 'WIPEOUT' : waveEnd ? 'NEXT WAVE' : r.flash ? r.event : r.cue;
+  msg.classList.toggle('ready', r.ramp >= 0 && !r.air);
+  el('btnLip').classList.toggle('ready', r.ramp >= 0 || r.air > 0);
+}
+let last = 0;
+function loop(now) {
+  const dt = Math.min(0.1, (now - last) * 0.001);
+  last = now;
+  if (playing) {
+    controls();
+    clock -= dt;
+    let remain = dt;
+    while (remain > 0) {
+      const h = Math.min(1 / 90, remain);
+      Line.step(state, input, h);
+      input.lip = lip = false;
+      remain -= h;
+    }
+    if (state.t >= state.spot.length || state.crash > 0.18) waveEnd += dt;
+    if (waveEnd > 0.66) nextWave();
+    hud(state);
+    if (clock <= 0) finish();
+  }
+  const wash = playing
+    ? Math.max(Line.clamp(waveEnd * 1.65), Line.clamp(1 - state.t * 3) * (state.wave ? 1 : 0))
+    : 0;
+  el('wash').style.opacity = wash;
+  if (sound) {
+    const time = sound.ctx.currentTime;
+    const level = playing && !muted && !document.hidden ? 0.22 + state.land * 0.32 + wash * 0.35 : 0;
+    volume.gain.setTargetAtTime(level, time, 0.09);
+    sound.filter.frequency.setTargetAtTime(
+      400 + state.speed * 75 + state.land * 1500 - state.duck * 1050,
+      time,
+      0.12,
+    );
+  }
+  render(state, dt, !playing);
+  requestAnimationFrame(loop);
+}
+document.addEventListener('visibilitychange', () => {
+  resetControls();
+  last = performance.now();
+  if (sound && document.hidden) volume.gain.setTargetAtTime(0, sound.ctx.currentTime, 0.02);
+});
+BreakView.create(el('c'))
+  .then((draw) => {
+    render = draw;
+    if (pending) start(pending);
+    requestAnimationFrame(loop);
+  })
+  .catch((e) => {
+    console.error(e);
+    el('tag').textContent = 'Could not load the break. Check WebGL and refresh.';
+    document.querySelector('nav').hidden = true;
+  });

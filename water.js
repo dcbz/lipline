@@ -95,91 +95,97 @@ function buildWater(scene, mobile) {
  vec2 a=floor(p),f=fract(p);f=f*f*(3.-2.*f);
  return mix(mix(hash(a),hash(a+vec2(1,0)),f.x),mix(hash(a+vec2(0,1)),hash(a+1.),f.x),f.y);
  }
- // Irregular cellular edges give whitewater bubbles and lace, not smooth
- // noise blobs; evaluate only in frothy regions of the wave.
- float cellEdge(vec2 p){
-   vec2 g=floor(p), f=fract(p);
-   float first=20.,second=20.;
-   for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){
-     vec2 c=vec2(float(i),float(j)),k=g+c;
-     vec2 jitter=vec2(hash(k),hash(k+vec2(31.7,18.3)));
-     vec2 v=c+jitter-f;float d=dot(v,v);
-     if(d<first){second=first;first=d;}else if(d<second)second=d;
-   }
-   return sqrt(second)-sqrt(first);
+ // Analytic gradient of a tile-free value noise; the gradients are
+ // used as actual tangential micro-normal slopes rather than painted stripes.
+ vec3 noiseGrad(vec2 p){
+   vec2 i=floor(p),f=fract(p),u=f*f*(3.-2.*f),du=6.*f*(1.-f);
+   float a=hash(i),b=hash(i+vec2(1,0)),c=hash(i+vec2(0,1)),d=hash(i+1.);
+   return vec3(mix(mix(a,b,u.x),mix(c,d,u.x),u.y),
+     du.x*mix(b-a,d-c,u.y),du.y*mix(c-a,d-b,u.x));
+ }
+ vec3 skyReflection(vec3 ray){
+   float h=max(0.,ray.y);
+   vec3 c=mix(vec3(.70,.80,.87),vec3(.145,.38,.70),sqrt(h));
+   vec2 q=ray.xz/max(.12,h+.10)*vec2(1.5,2.1);
+   float clouds=brush(q)*.67+brush(q*3.2)*.23+brush(q*8.1)*.10;
+   return mix(c,vec3(.94,.96,.98),smoothstep(.55,.74,clouds)*smoothstep(.04,.24,h)*.83);
  }
  void main(){
- vec3 eye=normalize(cameraPosition-p), raw=normalize(n), norm=raw;
+ vec3 eye=normalize(cameraPosition-p),raw=normalize(n),norm=raw;
  if(dot(norm,eye)<0.)norm=-norm;
- float d=length(cameraPosition-p),nearFade=1.-smoothstep(8.,43.,d);
- // Advected patterns and multiscale normal detail flow around the lip.
- vec2 uv=vec2(vFlow.x+p.y*.62,vFlow.y+p.y*.23)+vec2(-time*1.28,-time*.37);
- vec2 warp=vec2(brush(uv*.53),brush(uv*.52+19.))-0.5;
- vec2 flow=uv+warp*1.18;
- float wide=brush(flow*vec2(.46,2.3));
- float ribbon=brush(flow*vec2(1.15,9.1)+wide*1.7);
- float fine=brush(flow*vec2(3.4,22.)+ribbon);
- // Correlated noise gradients, not periodic sine bands; far-field
- // detail fades out instead of aliasing into a repeated checkerboard.
- vec2 g=flow*vec2(1.8,5.2);
- float nx=brush(g+vec2(.12,0.))-brush(g-vec2(.12,0.));
- float nz=brush(g+vec2(0.,.10))-brush(g-vec2(0.,.10));
- vec3 N=normalize(norm+nearFade*vec3(nx*.39+(ribbon-.5)*.08,(fine-.5)*.05,nz*.36));
+ float d=length(cameraPosition-p);
+ float nearFade=1.-smoothstep(12.,48.,d),fineFade=1.-smoothstep(4.,23.,d);
+ // vFlow.x is real accumulated distance around the curling cross section.
+ // This keeps fine ripples equally sized on the flats, face and lip.
+ vec2 uv=vFlow+vec2(-time*1.36,-time*.32);
+ vec2 warp=vec2(brush(uv*vec2(.44,.31)),brush(uv*vec2(.37,.47)+19.))-0.5;
+ vec2 flow=uv+warp*.76;
+ vec3 wide=noiseGrad(flow*vec2(.62,1.34));
+ vec3 mid=noiseGrad(flow*vec2(2.1,5.2)+warp*1.7);
+ vec3 small=noiseGrad(flow*vec2(6.3,11.2)+warp*2.3);
+ vec3 cap=noiseGrad(flow*vec2(16.,21.)+small.x*.56);
+ // Slope perturbations use a basis attached to the actual curved surface;
+ // the old world-X/Z perturbation was ineffective on the vertical face.
+ vec3 tangent=normalize(cross(vec3(0.,0.,1.),norm)+vec3(.0001,0.,0.));
+ vec3 across=normalize(cross(norm,tangent));
+ vec2 slope=.12*wide.yz+.12*mid.yz*nearFade+.075*small.yz*nearFade+.04*cap.yz*fineFade;
+ vec3 N=normalize(norm+tangent*slope.x+across*slope.y);
  vec3 sun=normalize(vec3(.62,.34,-.76));
  vec3 reflected=reflect(-eye,N);
  float ndv=max(.0,dot(N,eye));
- float fres=.035+.965*pow(1.-ndv,5.8);
- float skyHeight=sqrt(clamp(reflected.y,0.,1.));
- vec3 sky=mix(vec3(.57,.75,.90),vec3(.14,.39,.74),skyHeight);
- float glint=max(0.,dot(reflected,sun));
- float crest=smoothstep(.2,3.2,p.y);
- float translucency=clamp(crest*.58+(1.-abs(norm.y))*.32+vSurf.y*.27,0.,1.);
- vec3 deep=vec3(.008,.085,.19),blue=vec3(.014,.25,.39),teal=vec3(.016,.53,.57);
- vec3 water=mix(deep,blue,.36+.44*wide);
- water=mix(water,teal,translucency*(.76+.24*ribbon));
- water*=mix(.73,1.10,smoothstep(-.45,.7,raw.y));
- water*=.70+.43*ribbon*nearFade;
- water+=vec3(.025,.12,.16)*smoothstep(.68,.86,ribbon)*nearFade;
- vec3 color=mix(water,sky,.06+.45*fres);
- float shimmer=mix(.63,.32+.68*smoothstep(.25,.80,fine),nearFade);
- color+=vec3(.47,.32,.14)*pow(glint,7.)*shimmer;
- color+=vec3(.88,.72,.38)*pow(glint,36.)*(.55+.45*nearFade);
- color=mix(color,vec3(1.,.96,.82),smoothstep(.958,.998,glint+.045*ribbon)*shimmer);
- // Dense cap and roller with porous holes, white cells and foamy edges.
+ float fres=.0204+.9796*pow(1.-ndv,5.);
+ // Absorbing blue water, with sunlit turquoise transmission through the
+ // thinning crest and a little back-lit subsurface scattering.
+ float crest=smoothstep(.25,3.7,p.y),wall=1.-abs(norm.y);
+ float translucency=clamp(crest*.48+wall*.26+vSurf.y*.42,0.,1.);
+ float lightThrough=smoothstep(-.55,.6,dot(-N,sun));
+ vec3 deep=vec3(.006,.085,.18),blue=vec3(.010,.225,.37),teal=vec3(.017,.54,.55);
+ vec3 water=mix(deep,blue,.48+.22*wide.x+.15*mid.x);
+ water=mix(water,teal,translucency*(.50+.32*lightThrough+.12*mid.x));
+ water*=.76+.27*wide.x+.20*mid.x+.13*small.x*nearFade;
+ water*=mix(.66,1.08,smoothstep(-.65,.80,raw.y));
+ vec3 color=mix(water,skyReflection(reflected),.027+.67*fres);
+ // Rough microfacets give broken reflected sunlight and narrow flecks;
+ // a small broad lobe still survives on the distant shoulder.
+ float ndl=max(0.,dot(N,sun));
+ vec3 halfDir=normalize(eye+sun);
+ float ndh=max(0.,dot(N,halfDir)),glint=max(0.,dot(reflected,sun));
+ float rough=.11+.09*small.x;
+ float a2=rough*rough*rough*rough;
+ float denom=ndh*ndh*(a2-1.)+1.;
+ float spec=a2/max(.00004,3.14159*denom*denom);
+ float sunF=.0204+.9796*pow(1.-max(0.,dot(eye,halfDir)),5.);
+ float glitter=clamp(spec*sunF*ndl*.86,0.,1.6);
+ color+=vec3(1.,.81,.52)*(glitter+.16*pow(glint,18.)*(.58+.42*small.x));
+ color+=vec3(.03,.095,.12)*smoothstep(.61,.94,mid.x)*nearFade*translucency;
+ // Turbulent mixed-in air, with unmelted foam granules and dark pores.
+ // Sparse foam leaves fractured streaks. Dense foam is almost solid milk,
+ // not a glowing Voronoi / caustic pattern stretched across the whole face.
  vec3 rel=p-rider;
  float back=rel.z;
  float rail=abs(abs(rel.x+back*travel)-.265-max(back,0.)*.34);
- float wakeFoam=wake*smoothstep(-.28,.14,back)*(1.-smoothstep(1.7,5.8,back))*exp(-rail*5.0);
- vec2 foamUV=vec2(p.x*.88+p.y*.72,p.z*.91+p.y*.17)+vec2(-time*.55,time*.42)+warp*.22;
- float b=brush(foamUV*2.9);
- float m=brush(foamUV*10.7+b*2.1);
- float micro=brush(foamUV*38.+m*2.8);
- float cells=1.-abs(2.*m-1.);
- float lace=smoothstep(.68,.94,cells)*smoothstep(.24,.60,micro);
- float froth=clamp(vSurf.x+wakeFoam*.83+.92*clamp((p.x-13.35)*.85,0.,1.),0.,1.9);
- float edgeF=froth+.47*(b-.5)+.27*(m-.5);
- float core=smoothstep(.26,.68,edgeF);
- float foam=0.,edge=0.,porous=0.;
- if(edgeF>.10){
-   vec2 perturb=vec2(brush(foamUV*9.2+7.),brush(foamUV*8.6-11.))-.5;
-   vec2 warpedFoam=foamUV+perturb*.20+warp*.09;
-   float cellular=cellEdge(warpedFoam*18.5);
-   edge=(1.-smoothstep(.015,.06,cellular))*(.24+.45*micro);
-   float tiny=smoothstep(.77,.94,1.-abs(2.*brush(warpedFoam*34.)-1.));
-   porous=smoothstep(.09,.29,cellular)*smoothstep(.24,.69,m);
-   float holes=1.-.35*porous*(1.-smoothstep(.72,1.22,froth));
-   foam=max(core*holes,smoothstep(.13,.58,edgeF)*max(edge*.08,tiny*.08));
-   edge=max(edge,tiny*.48);
- }
- vec3 shadow=vec3(.36,.58,.71),milk=vec3(.98,1.,1.);
- float luminance=smoothstep(.12,.71,.28*b+.22*m+.20*micro+.22*edge+.26*froth);
- vec3 whitewater=mix(shadow,milk,luminance);
- whitewater=mix(whitewater,vec3(1.,.995,.96),edge*.09+smoothstep(.66,.88,micro)*.23);
- whitewater*=.80+.20*smoothstep(-.45,.75,norm.y);
+ float wakeFoam=wake*smoothstep(-.28,.14,back)*(1.-smoothstep(1.7,5.8,back))*exp(-rail*5.);
+ float froth=clamp(vSurf.x+wakeFoam*1.05+.92*clamp((p.x-13.35)*.85,0.,1.),0.,1.9);
+ if(froth>.055){
+ vec2 fuv=vFlow+vec2(-time*.55,time*.42);
+ vec2 fwarp=vec2(brush(fuv*2.4),brush(fuv*2.1+13.))-.5;
+ fuv+=fwarp*.23;
+ float patch=brush(fuv*3.9),clump=brush(fuv*12.6+patch*.6);
+ float bubbles=brush(fuv*31.+clump*.5),grain=brush(fuv*78.);
+ float aeration=clamp(froth+.46*(patch-.5)+.34*(clump-.5)+.16*(bubbles-.5),0.,2.);
+ float foam=smoothstep(.19,.74,aeration);
+ float pores=smoothstep(.55,.82,clump*.62+bubbles*.38);
+ foam*=1.-pores*.55*(1.-smoothstep(.66,1.21,froth));
+ float light=smoothstep(.17,.84,.42*patch+.27*clump+.20*bubbles+.11*grain+.16*froth);
+ vec3 whitewater=mix(vec3(.21,.40,.52),vec3(.99,.995,1.),light);
+ whitewater=mix(whitewater,vec3(.99,1.,1.),smoothstep(.72,1.8,froth)*.29);
+ // Bright fine bubbles and shadowed pockets break up large opaque foam.
+ whitewater+=vec3(.13,.14,.14)*(grain-.45)*fineFade;
+ whitewater*=.84+.16*smoothstep(-.55,.85,norm.y);
  color=mix(color,whitewater,foam);
- color=mix(color,vec3(.18,.37,.52),core*porous*.19);
- color*=1.-.25*wake*exp(-rel.x*rel.x*5.-rel.z*rel.z*1.9);
- color=mix(color,vec3(.69,.82,.90),1.-exp(-.000055*d*d));
+ }
+ color*=1.-.18*wake*exp(-rel.x*rel.x*5.-rel.z*rel.z*1.9);
+ color=mix(color,vec3(.69,.82,.90),1.-exp(-.000041*d*d));
  gl_FragColor=vec4(clamp(color,0.,1.),1.);
  }`,
   });
@@ -266,13 +272,14 @@ function buildWater(scene, mobile) {
       void main(){
         if(alpha<.025)discard;
         vec2 p=vPuffUV;float n=noise(p*5.+seed*11.),f=noise(p*17.+seed*23.);
-        float dist=length(p)+.19*(n-.5)+.08*(f-.5);
+        float grit=noise(p*47.+seed*31.);
+        float dist=length(p)+.23*(n-.5)+.12*(f-.5)+.035*(grit-.5);
         float body=1.-smoothstep(.48,1.0,dist);
-        float a=alpha*body*(.73+.27*f);
+        float a=alpha*body*(.68+.22*f+.10*grit);
         if(a<.025)discard;
         float light=smoothstep(-.9,.8,p.y+.4*n);
         vec3 water=mix(vec3(.58,.76,.85),vec3(.995,1.,1.),.42+.58*light);
-        water+=.06*(f-.5);
+        water+=.11*(f-.5)+.075*(grit-.5);
         gl_FragColor=vec4(water,a);
       }`
   });
@@ -293,9 +300,11 @@ function buildWater(scene, mobile) {
       const v=j/(nz-1),z=start+v*(r.wide?68:41)+v**6*150;
       const section=makePlungingSection(sea,z,time),{l,cx,h,alpha,front,top,wedge}=section;
       sections.push({z,front,top,alpha,cx});
+      const tip=section.point(.63,sea.height(cx+.63,z));
       const centralLo=Math.max(-112,Math.min(5,cx-6.5));
       const centralHi=Math.min(14.7,Math.max(centralLo+2,cx+10.0));
       const rear=smooth(5,18,sea.time*9.36-z+2);
+      let arc=-140,previousX=-140,previousY=0;
       for(let i=0;i<nx;i++){
         const u=i/(nx-1),k=j*nx+i;
         let x;
@@ -311,7 +320,7 @@ function buildWater(scene, mobile) {
         else x=centralHi+(15-centralHi)*(u-.86)/.14;
         const q=x-cx,base=sea.height(x,z),p=section.point(q,base);
         const spilling=Math.max(alpha,smooth(-11,-4,cx)*l.b*.62)*(1-smooth(10,14,cx));
-        const lipBand=Math.exp(-(((q-.63)/.25)**2))*spilling;
+        const lipBand=Math.exp(-((p.x-tip.x)**2+(p.y-tip.y)**2)/.15)*spilling;
         const roller=spilling*(rear+.37*wedge+.77*l.closeout)*Math.exp(-(((q-section.R-1.4)/2.15)**2))*smooth(section.R-.55,section.R+.25,q);
         const impactX=section.R+.45;
         const jet=alpha*smooth(.25,.88,section.plunge+.24*wedge);
@@ -327,9 +336,12 @@ function buildWater(scene, mobile) {
         // Lip impact displaces aerated water into a low, lumpy shoreward roller.
         const lump=.52+.19*Math.sin(z*1.8+q*2.2-time*5.1)+.12*Math.sin(z*4.1-q*3.2+time*7.4)+.07*Math.cos(z*7+q*4-time*9);
         const heave=roller*.10*Math.sin(z*5.4+q*7-time*8)+jet*(impactShape*(.15+.50*lump)+spread*.09*lump);
-        pos.setXYZ(k,p.x,p.y+chop+heave,-z);
+        const drawY=p.y+chop+heave;
+        pos.setXYZ(k,p.x,drawY,-z);
         s.setXY(k,foam,alpha*Math.exp(-(((q-.3)/1.5)**2)));
-        flowUV.setXY(k,x,z);
+        if(i)arc+=Math.hypot(p.x-previousX,drawY-previousY);
+        previousX=p.x;previousY=drawY;
+        flowUV.setXY(k,arc,z);
       }
       if(z<r.z+38&&z>r.z-13&&alpha>.34){
         for(const q of [.43,.63,.83]){

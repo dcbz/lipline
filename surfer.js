@@ -42,6 +42,24 @@ function buildHumanSkin(parent){
       rigid(n,p,q);
     }
   }
+  // Orient the anatomical palm, not merely the tiny wrist bone. Align
+  // palm and knuckle axes to the board surface before curling fingers.
+  // This avoids the previous sideways claw and twisted trailing wrist.
+  function handPose(side,origin,direction,palmDown){
+    const name='hand_'+side,w=rest[name],forward=rest['middle_01_'+side].head.clone().sub(w.head).normalize();
+    const width=rest['index_01_'+side].head.clone().sub(rest['pinky_01_'+side].head).normalize();
+    const restPalm=forward.clone().cross(width).normalize().multiplyScalar(side==='l'?1:-1);
+    const aim=direction.clone().normalize();
+    const q=new THREE.Quaternion().setFromUnitVectors(forward,aim);
+    const normal=restPalm.applyQuaternion(q);
+    normal.addScaledVector(aim,-normal.dot(aim)).normalize();
+    const target=palmDown.clone().addScaledVector(aim,-palmDown.dot(aim)).normalize();
+    if(target.lengthSq()>.01&&normal.lengthSq()>.01){
+      const twist=Math.atan2(aim.dot(normal.clone().cross(target)),normal.dot(target));
+      q.premultiply(new THREE.Quaternion().setFromAxisAngle(aim,twist));
+    }
+    rigid(name,origin,q);
+  }
   function fingers(side,curl){
     const wrist=rest['hand_'+side],scale=wrist.bone.scale.x;
     for(const digit of ['thumb','index','middle','ring','pinky']){
@@ -59,7 +77,7 @@ function buildHumanSkin(parent){
       }
     }
   }
-  return {mesh,rest,rigid,segment,torsoMap,body,fingers};
+  return {mesh,rest,rigid,segment,torsoMap,body,handPose,fingers};
 }
 // Metric rig adapted from the original open-ocean character.
 function buildSurfer(scene) {
@@ -524,7 +542,7 @@ function buildSurfer(scene) {
     riderGrp.userData.human=human;
   }
   const v = (...a) => new THREE.Vector3(...a);
-  let previous, poseState={load:0,reach:0,arch:0,twist:0,legs:0,sway:0,compression:0,fore:0,fin:0}, lastT=0;
+  let previous, poseState={load:0,reach:0,arch:0,twist:0,legs:0,sway:0,compression:0,fore:0,fin:0,look:0,heave:0}, lastT=0;
   const smooth=(a,b,x)=>{const u=Surf.clamp((x-a)/(b-a));return u*u*(3-2*u);};
   const mix=(a,b,t)=>a+(b-a)*t;
   const draw=(r,pitch,bank,yaw) => {
@@ -542,7 +560,12 @@ function buildSurfer(scene) {
     // Independent upper-body mass shifts: compress into a loaded rail,
     // extend from the bottom turn, and absorb the moving water beneath.
     const drive=air?0:(r.bottomDrive||0),cut=air?0:(r.cutback||0),wash=air?0:(r.washDrive||0);
-    const compress=(r.inTube?.27:0)+Math.abs(load)*.38+(r.land||0)*.65+cut*.25;
+    const flow=r.sea.sample(r.x,r.z);
+    const pulse=air?0:Surf.clamp(Math.abs(flow.st)*.11+Math.abs(flow.rebound)*.10,0,.32);
+    poseState.heave=mix(poseState.heave,pulse,f);
+    const compress=(r.inTube?.26:0)+Math.abs(load)*.38+(r.land||0)*.65+cut*.25+poseState.heave;
+    const nextLip=r.sea.lip(r.z+4.3);
+    poseState.look=mix(poseState.look,air?0:Surf.clamp((r.x-nextLip.x-3.5)*.055,-.21,.25),f);
     poseState.compression=mix(poseState.compression,Surf.clamp(compress),f);
     poseState.sway=mix(poseState.sway,air?0:-load*.108, f);
     poseState.fore=mix(poseState.fore,air?-.018:.083*drive+.038*wash-.055*cut,f);
@@ -568,25 +591,25 @@ function buildSurfer(scene) {
       // elbow and shoulder load the rail. Trailing hand slides along its
       // rail, then reaches free to counterbalance a carve or an invert.
       const noseGrip=v(s*(.171+.034*pressure-.025*L),.066+.026*pressure+.045*cut,.52-.067*pressure+.04*invert);
-      const railGrip=v(s*(.259-.018*Math.abs(L)),.048-.012*cut,.075-.21*L-.065*pressure+.13*cut);
+      const railGrip=v(s*(.248-.016*Math.abs(L)),.056-.012*cut,.17-.18*L-.045*pressure+.09*cut);
       const free=v(s*(.38+.19*reach),.12+.18*invert+.12*Math.max(0,-L),-.07+.29*invert+.10*cut);
       let target=leading?noseGrip:railGrip.lerp(free,reach);
       if(leading && air)target.lerp(v(s*.15,.08,.60),invert*.70);
       if(r.duck)target.y+=.015*r.duck;
       if(!p.grip||snap)p.grip=target.clone();else p.grip.lerp(target,1-Math.exp(-dt*(leading?15:10)));
       const hint=leading?v(s*(.19+.065*crouch),.065+.04*drive,.13-.045*L):
-        v(s*(.285+.05*crouch),.06+.09*L,-.02-.09*cut);
+        v(s*(.25+.045*crouch),.055+.07*L,-.055-.08*cut);
       const [elbow,handEnd]=riderGrp.userData.ik(shoulder,p.grip,hint,human?human.rest['upperarm_'+side].dir.length():.285,human?human.rest['lowerarm_'+side].dir.length():.268);
       riderGrp.userData.pose(p.arm,shoulder,elbow,handEnd);
       p.hand.position.z=handEnd.distanceTo(elbow);
       // Wrists orient fingers towards the rail while fingers curl around it,
       // then open and fan out during a release. Palm is no longer a fist.
-      const wanted=leading? v(s*.30,-.22,.95):v(s*.9,-.24,.26);
+      const wanted=leading? v(s*.34,-.12,.94):v(s*.82,-.12,.39);
       wanted.lerp(v(s*.6,-.05,.8),leading?0:reach).normalize();
       if(human){
         human.segment('upperarm_'+side,shoulder,elbow);
         human.segment('lowerarm_'+side,elbow,handEnd);
-        human.segment('hand_'+side,handEnd,handEnd.clone().addScaledVector(wanted,human.rest['hand_'+side].dir.length()));
+        human.handPose(side,handEnd,wanted,v(-s*.12,-1,.03).lerp(v(-s*.45,-.3,.65),leading?0:reach));
       }
       const armQ=p.arm.group.quaternion.clone().multiply(p.arm.lower.quaternion).invert();
       p.hand.quaternion.setFromUnitVectors(v(0,0,1),wanted.applyQuaternion(armQ));
@@ -602,10 +625,10 @@ function buildSurfer(scene) {
       if(p.hipMesh)p.hipMesh.position.set(s*.068+shift*.72,.14-.021*crouch,-.25+fore*.65);
       // Photo-reference invert: a pronounced asymmetric scissor of the fins;
       // yaw spins and barrel rolls tuck both knees instead.
-      const foot=v(s*(.123+invert*(s>0?.30:.22)+.03*lift-.035*aerialTuck)+shift*.33+s*.084*poseState.fin,
-        .105+kick+.46*lift+(!air?.14*poseState.fin*(s*L>0?.18:1)+.10*drive*(s===1?1:0)+.075*cut*(s===-1?1:0):0)+(.19*(1-recover)+invert*(s>0?.34:-.15)+.25*aerialTuck)*(air?1:0),
-        (human?-1.02:-.951)+.29*lift+.053*poseState.fin+.17*invert*(s>0?1:-.45)+.20*aerialTuck);
-      const legHint=v(s*(.14+invert*.10)+shift,.155-.09*lift+.05*crouch+(air?.12:0)+kick*.5,-.59+fore*.4);
+      const foot=v(s*(.123+invert*(s>0?.30:.22)+.03*lift-.035*aerialTuck)+shift*.33+s*.035*poseState.fin,
+        .095+kick+.46*lift+(!air?.11*poseState.fin*(s*L>0?.10:1)+.10*drive*(s===1?1:0)+.075*cut*(s===-1?1:0):0)+(.19*(1-recover)+invert*(s>0?.34:-.15)+.25*aerialTuck)*(air?1:0),
+        (human?-1.08:-.951)+.29*lift+.035*poseState.fin+.17*invert*(s>0?1:-.45)+.20*aerialTuck);
+      const legHint=v(s*(.105+invert*.10)+shift*.7,.125-.09*lift+.05*crouch+(air?.12:0)+kick*.5,-.59+fore*.4);
       const [knee,ankle]=riderGrp.userData.ik(hip,foot,legHint,human?human.rest['thigh_'+side].dir.length()*.94:.355,human?human.rest['calf_'+side].dir.length()*.94:.373);
       riderGrp.userData.pose(p.leg,hip,knee,ankle);
       p.finGroup.position.z=ankle.distanceTo(knee);
@@ -628,7 +651,7 @@ function buildSurfer(scene) {
       const qNeck=torso.quaternion.clone().multiply(new THREE.Quaternion().setFromAxisAngle(v(1,0,0),(-.42-.10*drive+.10*crouch)));
       const origin=human.torsoMap('neck_01',torso),end=origin.clone().add(human.rest.neck_01.dir.clone().applyQuaternion(qNeck));
       human.rigid('neck_01',origin,qNeck);
-      const qHead=torso.quaternion.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-.91+poseState.arch*.27+pitch*.18,-L*.61-.38*cut,-bank*.31,'YXZ')));
+      const qHead=torso.quaternion.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-.91+poseState.arch*.27+pitch*.18,-L*.61-.38*cut+poseState.look,-bank*.31,'YXZ')));
       human.rigid('head',end,qHead);
       human.mesh.updateMatrixWorld(true);
     }

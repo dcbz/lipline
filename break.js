@@ -32,17 +32,27 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
   const choices=[[baseBack,0,0],[baseBack-.40,.10,0],[baseBack+.22,.22,.10],[baseBack-.65,.40,.12],
     [baseBack,.27,.32],[baseBack+.35,.42,.50],[baseBack,.66,.62],[baseBack+.58,.36,.72],
     [baseBack,.85,.02],[baseBack,1.24,.04],[baseBack,1.65,.06],[baseBack,1.05,.45],[baseBack+.7,1.25,.85],[baseBack,1.7,1.35],[3.0,2.2,2.2]];
-  let desired=null,best=Infinity;
+  let desired=null,best=Infinity,bestOcclusion=1,bestAhead=true;
   // GTA-like framing takes precedence over a far side-on solution.
   // Dry camera volume is non-negotiable; partial rider occlusion is covered
   // by the existing visibility assist. Prefer a readable next section.
-  for(const [back,side,lift] of choices){
-    const p=make(back,side,lift);if(!legal(p))continue;
+  function assess([back,side,lift]){
+    const p=make(back,side,lift);if(!legal(p))return;
     const n=blocks(p),height=p.y-r.y,offset=p.x-r.x;
     const hidden=viewWindow.reduce((n,t)=>n+(surface.rayBlocked(p,t)?1:0),0);
+    const blockedAhead=surface.rayBlocked(p,ahead);
     const score=Math.abs(back-baseBack)*.82+Math.abs(offset-baseSide)*1.05+
-      Math.max(0,height-baseHeight)*.62+n/points.length*2.9+(surface.rayBlocked(p,ahead)?1.35:0)+hidden/viewWindow.length*4.25;
-    if(score<best){best=score;desired=p;}
+      Math.max(0,height-baseHeight)*.62+n/points.length*3.45+(blockedAhead?2.0:0)+hidden/viewWindow.length*4.25;
+    if(score<best){best=score;desired=p;bestOcclusion=n/points.length;bestAhead=blockedAhead;}
+  }
+  for(const choice of choices)assess(choice);
+  // Search a few alternate shoulders only when the normal close chase
+  // is genuinely obstructed. In a pitching section this can keep the
+  // player readable without lifting the view metres above the barrel.
+  if(bestOcclusion>.37||bestAhead){
+    for(const choice of [[baseBack-.5,-baseSide-.10,.68],[baseBack-.65,-baseSide+.06,.36],
+      [baseBack+.02,-.47,.32],[baseBack-.5,.38,.62],[baseBack-.85,.40,.55],
+      [baseBack-.58,-baseSide+.20,.12]])assess(choice);
   }
   if(!desired)desired=make(2.8,1.65,3.1);
   const anchor=V(r.x,r.y,-r.z),offset=desired.clone().sub(anchor);

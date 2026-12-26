@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>LIPLINE — bodyboarding, physics first</title>
+<title>LIPLINE — Ride the wedge</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -120,6 +120,62 @@
   @media (pointer: coarse) and (orientation: portrait) {
     #rotHint { display: block; }
   }
+
+  /* Art direction: coastal comic-book sports identity, warm paper and ocean ink. */
+  #startOverlay {align-items:flex-start;text-align:left;justify-content:center;padding:clamp(22px,5vw,80px);box-sizing:border-box;
+    background:linear-gradient(90deg,rgba(4,22,32,.97) 0%,rgba(4,22,32,.92) 22%,rgba(4,22,32,.64) 44%,rgba(4,22,32,0) 80%),url("cover.webp") center right/cover no-repeat,#082c39;}
+  #startOverlay h1 {font-family:Impact,"Arial Black",system-ui,sans-serif;font-style:italic;font-size:clamp(52px,9vw,120px);letter-spacing:-.04em;color:#f9f7ef;-webkit-text-fill-color:initial;background:none;line-height:.94;font-weight:1000;
+    text-shadow:4px 5px 0 #123242;position:relative;margin:0 0 10px;}
+  #startOverlay h1:after {content:"";height:5px;width:48%;background:#2bc4c8;position:absolute;left:6%;bottom:-3px;transform:skewX(-26deg);}
+  #startOverlay .tag {font-size:clamp(16px,2vw,24px);font-weight:750;letter-spacing:0;margin:8px 0 24px;color:#f5ead3;opacity:1;}
+  .spots {display:grid;gap:8px;justify-content:stretch;max-width:380px;width:min(100%,380px);}
+  .spot {width:100%;box-sizing:border-box;text-align:left;border:1px solid #638d98;border-left:4px solid #45cfcc;border-radius:2px;
+    padding:13px 16px;background:#092b37dc;color:#e9f3ef;box-shadow:3px 4px 0 #03161b;min-height:72px;font-family:inherit;}
+  .spot:hover,.spot:focus-visible {background:#164a56;transform:translateX(4px);border-color:#88eee0;outline:2px solid #54cbd0;outline-offset:1px;}
+  .spot h3 {font-style:italic;letter-spacing:.05em;font-size:19px;color:#fff;margin-bottom:4px;}
+  .spot p{color:#bfdbdc;font-size:12px;opacity:1;}
+  #controlsHint,#touchLine {font-size:11px;text-align:left;line-height:1.8;margin:20px 0 0;max-width:560px;color:#e4ebea;opacity:.9;padding:0;}
+  #controlsHint kbd {font-weight:700;border-radius:2px;background:#16353f;}
+  .caps {background:rgba(8,24,32,.68);border:0;border-radius:2px;box-shadow:2px 2px 0 rgba(6,24,31,.55);}
+  #tlCap {top:max(12px,env(safe-area-inset-top));left:max(16px,env(safe-area-inset-left));padding:6px 14px;gap:11px;}
+  #tlCap .hudLogo{font-weight:1000;letter-spacing:-.045em;font-size:25px;position:relative;color:#fff;}
+  #tlCap .hudLogo:after{content:"";position:absolute;height:2px;background:#39c9ce;bottom:0;left:2px;right:4px;transform:skewX(-25deg);}
+  #tlCap #score {font-style:italic;font-size:27px;color:#fff;}
+  #tlCap .heat {font-size:10px;letter-spacing:.075em;color:#fff;align-self:center;}
+  #tlCap .div{height:26px;width:1px;background:#d9faff;}
+  #timerCap{padding:5px 13px;font-size:25px;}
+  #speedBig {left:max(17px,env(safe-area-inset-left));top:auto;bottom:max(19px,env(safe-area-inset-bottom));background:#102d3bb8;padding:5px 13px;border-radius:2px;}
+  #speedBig #speed{font-size:32px;font-style:italic;letter-spacing:-1px;}
+  #speedBig span{font-size:13px;letter-spacing:.06em;}
+  #waveTag {top:63px;font-size:10px;letter-spacing:.1em;}
+  #boostCap {padding:7px 10px;border:1px solid rgba(216,248,252,.66);transform:skewX(-10deg);background:#0a2633bd;}
+  #boostCap .bl {font-size:10px;color:#f2f9f9;letter-spacing:.07em;}
+  #boostSegs i {width:13px;height:11px;border-radius:0;border:0;}
+  #boostSegs i.on {background:#42d2d8;box-shadow:none;border:0;}
+  #breath {width:120px;height:4px;opacity:.56;}
+  #mmWrap {opacity:.69;bottom:64px;transform:scale(.72);transform-origin:bottom right;}
+  #minimap{border-radius:2px;} #mmLabel{display:none}
+  #centerMsg{font-size:clamp(14px,2.2vw,23px);top:10%;letter-spacing:.08em;}
+  #feed .ev{font-size:17px;}
+  @media (max-height:550px) and (orientation:landscape){
+    #startOverlay{padding:16px 5vw;}
+    #startOverlay h1{font-size:54px;}#startOverlay .tag{font-size:16px;margin:3px 0 12px;}
+    .spots{max-width:370px;gap:5px;}.spot{min-height:0;padding:7px 12px;}.spot h3{font-size:15px;margin:0;}.spot p{font-size:10px;}
+    #controlsHint,#touchLine{margin-top:8px;font-size:10px;}
+  }
+  @media (pointer:coarse) {
+    #controlsHint{display:none;}
+    #tlCap .heat{display:none;}
+    #speedBig{bottom:max(15px,env(safe-area-inset-bottom));}
+    #waveTag{top:55px;}
+    #mmWrap{top:62px;bottom:auto;transform:scale(.55);transform-origin:top right;}
+    #boostCap {bottom:calc(142px + env(safe-area-inset-bottom));}
+    #centerMsg{top:65px;} #feed{top:96px;}
+  }
+  @media (orientation:portrait) {
+    #startOverlay{justify-content:flex-end;padding:28px 6vw;background-image:linear-gradient(0deg,rgba(4,22,32,.98),rgba(4,22,32,.85) 42%,rgba(4,22,32,.14) 80%),url("cover.webp");background-position:65% center;}
+    .spots{width:100%;max-width:420px;}
+  }
 </style>
 </head>
 <body>
@@ -127,11 +183,11 @@
 
 <div id="startOverlay">
   <h1>LIPLINE</h1>
-  <div class="tag">BODYBOARDING · SHALLOW-WATER PHYSICS · EVERY WAVE BUILT FRESH</div>
+  <div class="tag">Ride the wedge.</div>
   <div class="spots">
-    <div class="spot" data-spot="right"><h3>THE RIGHT</h3><p>Punchy right-hand peak over a zig-zag bar. Wedges when the second swell lands.</p></div>
-    <div class="spot" data-spot="slab"><h3>SLAB POINT</h3><p>Heavy, steep slabs firing over a shallow reef shelf. Big barrels, less room.</p></div>
-    <div class="spot" data-spot="wedge"><h3>WEDGE REEF</h3><p>Two crossing swells. Vertical walls, double-overhead wedges, rocket sections.</p></div>
+    <button class="spot" data-spot="right"><h3>THE RIGHT</h3><p>Punchy right-hand peak over a zig-zag bar. Wedges when the second swell lands.</p></button>
+    <button class="spot" data-spot="slab"><h3>SLAB POINT</h3><p>Heavy, steep slabs firing over a shallow reef shelf. Big barrels, less room.</p></button>
+    <button class="spot" data-spot="wedge"><h3>WEDGE REEF</h3><p>Two crossing swells. Vertical walls, double-overhead wedges, rocket sections.</p></button>
   </div>
   <div id="controlsHint">
     <kbd>W</kbd>/<kbd>↑</kbd> paddle · drive down the face &nbsp; <kbd>A</kbd><kbd>D</kbd>/arrows <b>or mouse</b> carve &nbsp; <kbd>S</kbd> run back up to the lip &nbsp; <kbd>Shift</kbd> sprint (spends BOOST) &nbsp; <kbd>E</kbd> slash / hit the lip &nbsp; <kbd>Space</kbd> duck-dive &nbsp; <kbd>R</kbd> respawn &nbsp; <kbd>M</kbd> mute<br>
@@ -154,10 +210,10 @@
     <button id="btnR" class="tbtn" title="respawn">⟲</button>
     <div id="goSub">paddle · sprint</div>
   </div>
-  <div class="caps" id="tlCap"><span id="score">0</span><span class="lbl">SCORE</span><span class="div"></span><span class="heat">HEAT <b id="spotName">THE RIGHT</b></span></div>
+  <div class="caps" id="tlCap"><span class="hudLogo">LIPLINE</span><span class="div"></span><span id="score">0</span><span class="heat"><b id="spotName">THE RIGHT</b></span></div>
   <div id="speedBig"><span id="speed">0</span> <span>KM/H</span><span class="cmb" id="combo"></span></div>
   <div id="waveTag">WAVE <b id="waveH">—</b></div>
-  <div class="caps" id="timerCap"><em>⏱</em><span id="timer">0:00</span></div>
+  <div class="caps" id="timerCap"><span id="timer">0:00</span></div>
   <div class="caps" id="boostCap"><span class="bl">BOOST</span><span id="boostSegs"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
   <div class="panel" id="centerMsg"></div>
   <div class="panel" id="feed"></div>

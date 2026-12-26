@@ -862,8 +862,8 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
 float fbm2(vec2 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * vnoise(p); p = p * 2.03 + vec2(3.1, -1.7); a *= 0.5; } return s; }
 vec3 skyCol(vec3 d){
   float h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
-  vec3 zen = vec3(0.07, 0.36, 0.78);
-  vec3 hor = vec3(0.72, 0.87, 0.98);
+  vec3 zen = vec3(0.12, 0.37, 0.62);
+  vec3 hor = vec3(0.68, 0.81, 0.88);
   vec3 c = mix(hor, zen, pow(h, 0.72));
   float sd = max(dot(d, uSun), 0.0);
   c += vec3(1.0, 0.96, 0.84) * pow(sd, 9000.0) * 5.0;                  // crisp sun disc
@@ -886,69 +886,65 @@ const SEA_FS = `
 precision highp float;
 varying vec3 vW; varying vec3 vN; varying float vEta; varying float vBrk; varying float vFoam; varying float vD; varying float vCurl;
 uniform vec3 uSun; uniform vec3 uCamPos; uniform float uFogD; uniform vec3 uFogCol; uniform float uT;
+uniform vec2 uNearCenter; uniform float uNearSpan; uniform float uIsFar;
 ${SKY_GLSL}
+float band(float x, float at, float softness) { return smoothstep(at-softness,at+softness,x); }
 void main(){
-  vec3 n = normalize(vN);
-  float dist = length(uCamPos - vW);
-  // wind-ripple micro detail: two crossed advected wavelets, faded with distance
-  vec2 wp = vW.xz * 0.85 + vec2(uT * 0.45, uT * 0.28);
-  float r1 = sin(wp.x * 2.3 + sin(wp.y * 0.8 + uT * 1.1) * 1.5);
-  float r2 = sin(wp.y * 2.9 + sin(wp.x * 1.05 - uT * 0.9) * 1.7);
-  float det = 0.016 * exp(-dist * 0.0028);
-  n = normalize(n + vec3(r1, 0.0, r2) * det);
-  vec3 Vd = normalize(uCamPos - vW);
-  vec3 R = reflect(-Vd, n);
-  vec3 sky = skyCol(R);
-  float fres = pow(1.0 - max(dot(Vd, n), 0.0), 6.0);
-  // vivid arcade palette: deep ocean blue → turquoise shelf → emerald wall
-  vec3 deep = vec3(0.04, 0.27, 0.52);
-  vec3 shelf = vec3(0.06, 0.46, 0.53);
-  vec3 emerald = vec3(0.07, 0.63, 0.54);
-  vec3 sandTint = vec3(0.72, 0.62, 0.40);
-  vec3 body = mix(mix(sandTint, shelf, smoothstep(0.8, 6.0, vD)), deep, smoothstep(8.0, 34.0, vD));
-  body = mix(body, emerald, smoothstep(4.0, 22.0, vEta) * 0.55);                       // the wall greens up
-  body = mix(body, vec3(0.22, 0.78, 0.60), smoothstep(10.0, 30.0, vEta) * 0.42);      // sun-bleached crest tops
-  vec3 col = mix(body, sky, clamp(0.06 + fres * 0.34, 0.0, 0.34));                     // restrained mirror: color rules
-  // sun glitter: blocky dashes that wink on the shoulder (pixel-art sparkle)
-  vec2 gp = floor(vW.xz * 0.5);
-  float gh = h21(gp + floor(vec2(uT * 1.6, uT * 0.9)) * 0.31);
-  // jitter the reflection per cell so a sparkle field appears on the mid-distance shoulders,
-  // never as a tile carpet in the near field
-  vec2 jt = (vec2(h21(gp), h21(gp + 7.7)) - 0.5) * (0.05 + 0.22 * smoothstep(60.0, 420.0, dist));
-  vec3 Rb = normalize(R + vec3(jt.x, 0.0, jt.y) * 0.55);
-  float glint = pow(max(dot(Rb, uSun), 0.0), 80.0) * step(0.84, gh) * smoothstep(45.0, 160.0, dist);
-  col += vec3(0.85, 0.93, 1.0) * glint * 0.5 * (1.0 - clamp(vFoam + max(0.0, vBrk - 0.8) * 0.8, 0.0, 1.0)) * smoothstep(-2.0, 4.0, vEta);
-  col += vec3(1.0, 0.97, 0.85) * pow(max(dot(R, uSun), 0.0), 900.0) * mix(0.2, 1.0, step(0.72, gh)) * 2.6 * smoothstep(1.0, 6.0, dist);
-  col += vec3(1.0, 0.86, 0.62) * pow(max(dot(R, uSun), 0.0), 6.0) * 0.10;              // broad sheen
-  // translucent lip: glowing green throat + golden thin spots, backlit
-  float thin = clamp(vCurl * 1.4 + max(0.0, vBrk - 0.6) * 0.9, 0.0, 1.0);
-  float sss = pow(max(0.0, dot(-Vd, uSun)), 2.5) * thin * smoothstep(3.0, 14.0, vEta);
-  col += vec3(0.22, 0.95, 0.62) * sss * 0.50;
-  col += vec3(1.0, 0.9, 0.58) * sss * vCurl * 0.35;
-  // white water: chunky boiling cells, hard edges, blue-shadowed bellies
-  float boil = floor(uT * 2.0);
-  float nb = h21(floor(vW.xz * 0.28) + vec2(boil * 0.37, -boil * 0.53));
-  float edge = smoothstep(3.5, 0.8, vD) * (1.0 - smoothstep(0.15, 0.0, vD));
-  float charge = vFoam + max(0.0, vBrk - 0.72) * 0.7 * smoothstep(1.5, 9.0, vEta) + edge * 0.75;
-  float fm = step(0.62, charge + (nb - 0.5) * 0.9);                      // cell mask — flips as it boils
-  float foam = clamp(mix(smoothstep(0.30, 0.80, charge), fm, 0.6), 0.0, 1.0) * step(0.45, charge);
-  vec3 foamCol = mix(vec3(0.78, 0.88, 0.98), vec3(0.985, 0.995, 1.0), nb);   // white caps, blue-shadow bellies
-  col = mix(col, foamCol, foam * 0.94);
-  col += vec3(0.25, 0.85, 0.7) * smoothstep(0.5, 0.95, charge) * 0.10;  // faint green haze under the froth
-  // steep faces: aeration + shadowed underside glow
-  float steep = 1.0 - n.y;
-  col = mix(col, vec3(0.9, 0.94, 0.97), smoothstep(0.22, 0.5, steep) * 0.35 * smoothstep(0.9, 1.3, vBrk));
-  if (n.y < 0.02) col = mix(col, vec3(0.02, 0.09, 0.11), 0.7); // underside of the lip
-  // shoreline
-  col = mix(col, vec3(0.86, 0.80, 0.66), smoothstep(2.2, 0.0, vD - max(vEta, 0.0)) * 0.4);
-  // far swell ridges must read DEEP BLUE against the sky, not a pale mirror
-  col = mix(col, vec3(0.045, 0.24, 0.47), smoothstep(400.0, 1800.0, dist) * 0.72);
-  // fog
-  float f = 1.0 - exp(-dist * dist * uFogD * uFogD);
-  col = mix(col, uFogCol, f);
-  gl_FragColor = vec4(col, 1.0);
+  if(uIsFar>0.5 && max(abs(vW.x-uNearCenter.x),abs(vW.z-uNearCenter.y))<uNearSpan*0.5-10.0) discard;
+  float dist=length(uCamPos-vW);
+  vec3 N=normalize(vN), V=normalize(uCamPos-vW);
+  // Flow-aligned ink strokes, elongated along each swell contour. World-space so they don't swim on screen.
+  vec2 slope=N.xz;
+  float sl=length(slope);
+  vec2 dn=normalize(slope+vec2(0.0001,0.0002));
+  vec2 tangent=vec2(-dn.y,dn.x);
+  float blend=smoothstep(0.035,0.23,sl);
+  dn=normalize(mix(vec2(0.15,0.989),dn,blend)+vec2(0.00001));
+  tangent=vec2(-dn.y,dn.x);
+  vec2 q=vec2(dot(vW.xz,tangent)*0.21,dot(vW.xz,dn)*1.25);
+  float sw= vnoise(vW.xz*0.09+vec2(uT*0.07,-uT*0.04));
+  float streak= vnoise(q+vec2(sw*2.4,uT*0.85));
+  float hair= vnoise(q*vec2(2.5,2.7)+vec2(-uT*0.24,sw*1.3));
+  float nearF=1.0-smoothstep(55.0,260.0,dist);
+  vec3 n=normalize(N+vec3(sin(q.y*2.1+sw*6.0),0.0,cos(q.x*2.8+sw*5.0))*0.035*nearF);
+  vec3 R=reflect(-V,n);
+  float fres=pow(1.0-max(dot(n,V),0.0),3.5);
+  float lit=dot(n,uSun)*0.5+0.5;
+  float tone=0.27+0.22*band(lit,0.52,0.04)+0.24*band(lit,0.70,0.045)+0.20*band(lit,0.84,0.04);
+  float green=clamp(smoothstep(1.0,20.0,vEta)*0.64+smoothstep(0.12,0.6,sl)*0.35+(1.0-smoothstep(5.0,34.0,vD))*0.24,0.0,1.0);
+  vec3 body=mix(vec3(0.025,0.20,0.32),vec3(0.035,0.52,0.52),green);
+  vec3 col=body*(0.45+tone*0.9);
+  col=mix(col,vec3(0.13,0.40,0.54),fres*0.42);
+  float ink=band(streak,0.63,0.055)*nearF;
+  float hi=band(streak,0.30,0.035)*(1.0-band(streak,0.45,0.04))*nearF;
+  col=mix(col,col*vec3(0.42,0.58,0.71),ink*(0.32+0.32*blend));
+  col+=vec3(0.065,0.16,0.18)*hi*(0.45+0.55*blend);
+  col+=vec3(0.022,0.048,0.052)*(hair-0.5)*nearF;
+  float sunDot=max(dot(R,uSun),0.0);
+  float gleam=band(sunDot,0.89,0.06)*band(streak,0.53,0.07);
+  col+=vec3(0.95,0.80,0.53)*gleam*0.58;
+  col+=vec3(1.0,0.96,0.78)*band(sunDot,0.988,0.008)*0.55;
+  // Backlit translucent lip and deep shadow at the base of a steep wall.
+  float thin=clamp(vCurl*1.25+max(0.0,vBrk-0.55)*0.65,0.0,1.0);
+  float trans=thin*smoothstep(1.5,12.0,vEta)*(0.35+0.65*pow(max(dot(-V,uSun),0.0),2.0));
+  col=mix(col,vec3(0.16,0.73,0.68),trans*0.59);
+  col*=1.0-smoothstep(0.35,0.8,sl)*(1.0-smoothstep(0.0,6.0,vEta))*0.32;
+  // Foam has moving irregular filaments, soft blue shadows and white scalloped tips.
+  vec2 fq=vW.xz*0.31+vec2(uT*0.4,-uT*0.21);
+  float lobe=vnoise(fq+vec2(vnoise(fq*0.71)*2.1,sw*1.4));
+  float fine=vnoise(fq*3.2+vec2(uT*0.3,-uT*0.2));
+  float shore=(1.0-smoothstep(0.65,3.2,vD))*smoothstep(0.0,0.2,vD);
+  float charge=vFoam+max(0.0,vBrk-0.67)*0.48*smoothstep(0.5,8.0,vEta)+shore*0.66;
+  float mask=smoothstep(0.44,0.68,charge+(lobe-0.46)*0.51);
+  float lace=smoothstep(0.60,0.71,lobe+fine*0.12)*smoothstep(0.13,0.50,charge);
+  vec3 froth=mix(vec3(0.33,0.61,0.72),vec3(0.95,0.97,0.91),band(lobe+fine*0.2,0.51,0.07));
+  col=mix(col,froth,max(mask,lace*0.56));
+  col=mix(col,vec3(0.94,0.97,0.95),thin*band(charge,0.84,0.13)*0.57);
+  col=mix(col,vec3(0.045,0.22,0.36),smoothstep(320.0,1800.0,dist)*0.52);
+  float f=1.0-exp(-dist*dist*uFogD*uFogD);
+  col=mix(col,uFogCol,f);
+  gl_FragColor=vec4(col,1.0);
 }`;
-
 const SKY_VS = `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 const SKY_FS = `precision highp float; varying vec3 vDir; uniform vec3 uSun; uniform float uT;
 ${SKY_GLSL}
@@ -956,7 +952,7 @@ void main(){ gl_FragColor = vec4(skyCol(normalize(vDir)), 1.0); }`;
 
 let P; // particle system
 function buildParticles() {
-  const M = 1400;
+  const M = MOBILE ? 1400 : 2600;
   P = { M, i: 0,
     px: new Float32Array(M), py: new Float32Array(M), pz: new Float32Array(M),
     vx: new Float32Array(M), vy: new Float32Array(M), vz: new Float32Array(M),
@@ -972,11 +968,11 @@ function buildParticles() {
     vertexShader: `attribute float aSize; attribute vec3 aColor; varying vec3 vC; varying float vFade;
       void main(){ vC = aColor; vec4 mv = modelViewMatrix * vec4(position,1.0);
       float d = -mv.z;
-      gl_PointSize = min(26.0, aSize * 620.0 / max(1.0, d));
-      vFade = smoothstep(14.0, 55.0, d) * smoothstep(1050.0, 780.0, d);
+      gl_PointSize = clamp(aSize * 460.0 / max(1.0, d), 0.0, 18.0);
+      vFade = smoothstep(0.7, 4.0, d) * (1.0-smoothstep(780.0,1050.0,d));
       gl_Position = projectionMatrix * mv; }`,
     fragmentShader: `varying vec3 vC; varying float vFade;
-      void main(){ vec2 uv = gl_PointCoord - 0.5; float d = dot(uv,uv);
+      void main(){ vec2 uv = gl_PointCoord - 0.5; uv.x *= 1.3; float d = dot(uv,uv);
       float a = smoothstep(0.25, 0.02, d) * vFade; if (a < 0.01) discard; gl_FragColor = vec4(vC, a); }`,
   });
   const pts = new THREE.Points(geom, mat);
@@ -1017,12 +1013,21 @@ function particleSpawnFromWaves(dt) {
       }
     }
   }
-  // rider wake spray
+  // Twin rail sprays and fine trailing droplets, attached to board velocity.
   const spd = Math.hypot(rider.vx, rider.vz);
-  if (spd > 18 && Math.random() < dt * 30) {
-    const a = Math.atan2(rider.vz, rider.vx);
-    spawnParticle(rider.x - Math.cos(a) * 3, rider.y + 0.4, rider.z - Math.sin(a) * 3,
-      (Math.random() - 0.5) * 5, 3.5 + Math.random() * 5, (Math.random() - 0.5) * 5, 0.4, 0, 0.7);
+  if (spd > 3 && rider.mode !== 'air' && rider.mode !== 'wipeout') {
+    const a = rider.engaged ? rider.vdir : rider.heading, fx=Math.cos(a), fz=Math.sin(a);
+    const count = Math.min(22, Math.ceil(dt*(24+spd*3)));
+    for(let j=0;j<count;j++){
+      const side=j%2===0?-1:1, d=0.48+Math.random()*0.31;
+      const x=rx-fx*(0.5+Math.random()*1.7)-fz*side*d;
+      const z=rz-fz*(0.5+Math.random()*1.7)+fx*side*d;
+      spawnParticle(x,smp(eta,x,z)+0.44,z,
+        rider.vx*0.24-fz*side*(1.0+Math.random()*2.8),
+        0.7+Math.random()*Math.min(5.3,spd*0.3),
+        rider.vz*0.24+fx*side*(1.0+Math.random()*2.8),
+        0.035+Math.random()*0.12,0,0.35+Math.random()*0.55);
+    }
   }
 }
 function particleUpdate(dt) {
@@ -1064,24 +1069,23 @@ function addOutlines(root) {   // inverted-hull ink outline on every solid part
   root.traverse(o => { if (o.isMesh && !o.userData.nool) list.push(o); });
   for (const m of list) {
     const o = new THREE.Mesh(m.geometry, mat);
-    o.position.copy(m.position); o.rotation.copy(m.rotation);
-    o.scale.copy(m.scale).multiplyScalar(1.05);
-    m.parent.add(o);
+    o.scale.setScalar(1.018);
+    m.add(o);
   }
 }
 function buildRiderMesh() {
   riderGrp = new THREE.Group();
   riderGrp.rotation.order = 'YXZ';
-  const skin = toonMat(0xd8a06b);
-  const suit = toonMat(0xff5a36);          // coral rash guard
-  const suit2 = toonMat(0x223052);         // ink boardshorts
+  const skin = toonMat(0xd99768);
+  const suit = toonMat(0x182831);          // charcoal neoprene
+  const suit2 = toonMat(0x202a35);         // ink boardshorts
   const dark = toonMat(0x171d29);
   const white = toonMat(0xf2efe4);
   const hair = toonMat(0x4a3320);
   const deck = toonMat(0xffcf3f);          // sunflower deck
-  const railc = toonMat(0x1b2436);         // dark rails
+  const railc = toonMat(0xca392f);         // dark rails
   const slick = toonMat(0xe8ece6);         // white PE slick
-  const fin = toonMat(0x2e6fd6);           // blue swim fins
+  const fin = toonMat(0x139f9d);           // blue swim fins
 
   // ---------- the board: bodyboard plan-form — wide rounded nose, rail taper, swallow tail ----------
   const mkBoardShape = () => {
@@ -1124,120 +1128,112 @@ function buildRiderMesh() {
   const boardLine = new THREE.Mesh(mkBoard(0.004, 0.002, 1.03), new THREE.MeshBasicMaterial({ color: 0x121a26 }));
   boardLine.position.y = -0.004; boardLine.userData.nool = true;   // ink under the rails: silhouette from above
   const boardGrp = new THREE.Group();
-  boardGrp.add(boardLine, boardMesh, boardSlick, noseBump, logo);
-  boardGrp.scale.set(0.85, 0.9, 0.92);                              // chest-length board, nose at the chin
-  boardGrp.position.z = 0.04;
+  boardGrp.add(boardLine, boardMesh, boardSlick);
+  boardGrp.scale.set(0.96, 1.0, 0.60);                              // chest-length board, nose at the chin
+  boardGrp.position.z = 0.22;
   riderGrp.add(boardGrp);
 
-  // ---------- torso: pelvis → one long chest sweep → pecs → deltoids (no balloon chain) ----------
-  const ellip = (mat, sx, sy, sz, x, y, z, seg = 14) => {
-    const m = new THREE.Mesh(new THREE.SphereGeometry(0.5, seg, Math.max(8, seg - 2)), mat);
-    m.scale.set(sx, sy, sz); m.position.set(x, y, z); riderGrp.add(m); return m;
-  };
-  ellip(suit2, 0.235, 0.145, 0.27, 0, 0.13, -0.22);               // hips (boardshorts)
-  ellip(suit, 0.24, 0.155, 0.56, 0, 0.15, 0.14);                  // back + chest in one sweep
-  ellip(suit, 0.24, 0.12, 0.18, 0, 0.185, 0.36);                  // pecs
-  ellip(suit, 0.105, 0.088, 0.1, -0.175, 0.19, 0.42);             // deltoids
-  ellip(suit, 0.105, 0.088, 0.1, 0.175, 0.19, 0.42);
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.046, 0.13, 10), skin);
-  neck.rotation.x = -0.5; neck.position.set(0, 0.235, 0.49);     // arched neck, chin up
-  riderGrp.add(neck);
-
-  // ---------- head: proportional (1:7.5), small features, sun-bleached brown hair ----------
-  headGrp = new THREE.Group();
-  const HX = 0, HY = 0.26, HZ = 0.55;
-  headGrp.position.set(HX, HY, HZ);
-  const headPart = (mesh, x, y, z) => { mesh.position.set(x - HX, y - HY, z - HZ); headGrp.add(mesh); return mesh; };
-  headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.07, 16, 14), skin);
-  headMesh.scale.set(0.96, 1.0, 1.1);
-  headPart(headMesh, 0, 0.30, 0.585);
-  const hairTop = new THREE.Mesh(new THREE.SphereGeometry(0.0715, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.46), hair);
-  hairTop.rotation.x = -0.18;                                     // high hairline, wet-look
-  headPart(hairTop, 0, 0.302, 0.582);
-  const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 8), hair);
-  hairBack.scale.set(0.95, 0.75, 0.66);
-  headPart(hairBack, 0, 0.283, 0.535);
-  const mkEye = (side) => {
-    const g = new THREE.Group();
-    g.position.set(0.028 * side, 0.303 - HY, 0.645 - HZ);
-    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.012, 10, 8), white);
-    ball.scale.set(0.85, 1.0, 0.5);
-    const pup = new THREE.Mesh(new THREE.SphereGeometry(0.0065, 8, 6), dark);
-    pup.position.set(0.005 * side, 0.001, 0.0105); pup.userData.nool = true;
-    g.add(ball, pup);
-    g.userData.pup = pup;
-    return g;
-  };
-  eyeLg = mkEye(-1); eyeRg = mkEye(1);
-  headGrp.add(eyeLg, eyeRg);
-  const brow = (side) => {
-    const b = new THREE.Mesh(new THREE.BoxGeometry(0.033, 0.006, 0.009), hair);
-    b.position.set(0.029 * side, 0.326 - HY, 0.633 - HZ); b.rotation.z = -0.09 * side;
-    b.userData.nool = true; headGrp.add(b);
-  };
-  brow(-1); brow(1);
-  const noseTip = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 6), skin);
-  noseTip.scale.set(0.85, 0.9, 1.2);
-  headPart(noseTip, 0, 0.289, 0.655);
-  const mouth = new THREE.Mesh(new THREE.TorusGeometry(0.014, 0.0032, 5, 12, Math.PI * 0.85), toonMat(0x8a5a45));
-  mouth.position.set(0, 0.265 - HY, 0.638 - HZ); mouth.rotation.z = Math.PI + 0.1;
-  mouth.userData.nool = true; headGrp.add(mouth);
-  const ear = (side) => {
-    const e = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), skin);
-    e.position.set(0.066 * side, 0.293 - HY, 0.565 - HZ); e.userData.nool = true; headGrp.add(e);
-  };
-  ear(-1); ear(1);
-  riderGrp.add(headGrp);
-  pupL = eyeLg.userData.pup; pupR = eyeRg.userData.pup;
-
-  // ---------- arms: deltoid → upper arm → elbow → forearm → hand ----------
-  const mkArm = (side) => {
-    const g = new THREE.Group();
-    g.position.set(0.185 * side, 0.185, 0.44);
-    const up = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.043, 0.28, 10), suit);
-    up.rotation.x = Math.PI / 2; up.position.z = 0.14;
-    const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), suit);
-    elbow.position.z = 0.28;
-    const fg = new THREE.Group(); fg.position.z = 0.28;
-    const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.029, 0.26, 10), skin);
-    fore.rotation.x = Math.PI / 2; fore.position.z = 0.13;
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 6), skin);
-    hand.scale.set(0.75, 0.45, 1.5); hand.position.z = 0.3;
-    fg.add(fore, hand); g.add(up, elbow, fg);
-    g.userData.fg = fg;
-    return g;
-  };
-  armLG = mkArm(-1); armRG = mkArm(1);
-  riderGrp.add(armLG, armRG);
-
-  // ---------- legs: hip → thigh (quads) → knee → calf → ankle → foot → swim FIN ----------
-  const mkLeg = (side) => {
-    const g = new THREE.Group();
-    g.position.set(0.085 * side, 0.105, -0.36);
-    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.062, 0.24, 10), suit2);
-    thigh.rotation.x = Math.PI / 2; thigh.position.z = -0.12;
-    const quad = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.18, 10), skin);   // bare lower thigh
-    quad.rotation.x = Math.PI / 2; quad.position.z = -0.31;
-    const kg = new THREE.Group(); kg.position.z = -0.4;
-    const calf = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.044, 0.34, 10), skin);
-    calf.rotation.x = Math.PI / 2; calf.position.z = -0.17;
-    const ankle = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), skin);
-    ankle.position.z = -0.34;
-    const finPocket = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.055, 0.16), dark);
-    finPocket.position.set(0, -0.008, -0.42);
-    const finP = new THREE.Mesh(new THREE.BoxGeometry(0.175, 0.016, 0.33), fin);
-    finP.position.set(0, -0.028, -0.58); finP.rotation.x = -0.3;
-    const finTip = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.012, 0.05), white);
-    finTip.position.set(0, -0.075, -0.72); finTip.rotation.x = -0.3; finTip.userData.nool = true;
-    kg.add(calf, ankle, finPocket, finP, finTip); g.add(thigh, quad, kg);
-    g.userData.kg = kg;
-    return g;
-  };
-  legLG = mkLeg(-1); legRG = mkLeg(1);
-  riderGrp.add(legLG, legRG);
-
+  // Anatomical lofts: connected elliptical cross-sections for each muscle group.
+  // Geometry is authored in metres; the board and body have independent profiles.
+  const teal=toonMat(0x087e89), seam=toonMat(0x52616b), hairMat=toonMat(0x30261f);
+  const v=(x,y,z)=>new THREE.Vector3(x,y,z);
+  function loft(rings, mat, parent=riderGrp, panel=false) {
+    const points=[], inds=[], colors=[], seg=24;
+    for(let j=0;j<rings.length;j++){
+      const [z,y,rx,ry]=rings[j];
+      for(let i=0;i<seg;i++){
+        const a=i/seg*Math.PI*2, xx=Math.cos(a), yy=Math.sin(a);
+        points.push(xx*rx,y+yy*ry,z);
+        if(panel){
+          const stripe=Math.abs(xx)>0.78 && yy> -0.24;
+          const c=new THREE.Color(stripe?0x087e89:0x22303a);
+          colors.push(c.r,c.g,c.b);
+        }
+      }
+    }
+    for(let j=0;j<rings.length-1;j++)for(let i=0;i<seg;i++){
+      const a=j*seg+i,b=j*seg+(i+1)%seg,c=a+seg,d=b+seg;
+      inds.push(a,b,c,b,d,c);
+    }
+    for(let i=1;i<seg-1;i++){inds.push(0,i+1,i);const o=(rings.length-1)*seg;inds.push(o,o+i,o+i+1);}
+    const g=new THREE.BufferGeometry();
+    g.setAttribute('position',new THREE.Float32BufferAttribute(points,3));g.setIndex(inds);g.computeVertexNormals();
+    if(panel){g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));mat=new THREE.MeshToonMaterial({color:0xffffff,vertexColors:true,gradientMap:toonGrad});}
+    const m=new THREE.Mesh(g,mat); parent.add(m);return m;
+  }
+  function ball(mat,scale,pos,parent=riderGrp) {
+    const m=new THREE.Mesh(new THREE.SphereGeometry(1,24,18),mat);
+    m.scale.set(...scale);m.position.set(...pos);parent.add(m);return m;
+  }
+  function tubeLine(points, radius, mat, parent=riderGrp){
+    const curve=new THREE.CatmullRomCurve3(points.map(a=>v(...a)));
+    const m=new THREE.Mesh(new THREE.TubeGeometry(curve,24,radius,6,false),mat);
+    m.userData.nool=true;parent.add(m);return m;
+  }
+  // Smooth, tapered waist and broad upper back with contrast wetsuit panels.
+  loft([[-.34,.115,.02,.025],[-.29,.130,.122,.074],[-.19,.145,.145,.083],[-.07,.155,.128,.087],
+    [.07,.174,.135,.096],[.22,.194,.178,.105],[.34,.203,.196,.101],[.43,.205,.13,.082],[.48,.218,.043,.041]],suit,riderGrp,true);
+  tubeLine([[0,.21,-.29],[0,.235,-.06],[0,.27,.12],[0,.302,.34],[0,.275,.43]],.004,seam);
+  for(const side of [-1,1]){
+    tubeLine([[side*.09,.207,-.24],[side*.1,.232,-.04],[side*.115,.263,.15],[side*.145,.274,.34]],.0035,dark);
+  }
+  ball(skin,[.054,.065,.082],[0,.252,.465]);
+  headGrp=new THREE.Group();headGrp.position.set(0,.285,.51);riderGrp.add(headGrp);
+  ball(skin,[.073,.086,.083],[0,.033,.035],headGrp);
+  ball(skin,[.054,.046,.066],[0,.003,.052],headGrp);
+  // Overlapping swept locks rather than a smooth helmet.
+  ball(hairMat,[.076,.068,.077],[0,.063,.018],headGrp);
+  for(let i=0;i<9;i++){
+    const x=(i-4)*.014;
+    const g=ball(hairMat,[.017,.027,.058],[x,.078-Math.abs(x)*.20,.019],headGrp);
+    g.rotation.y=-.34+i*.035;g.rotation.x=-.24;
+  }
+  for(let side of [-1,1]) ball(skin,[.014,.025,.015],[side*.071,.022,.031],headGrp);
+  ball(skin,[.014,.018,.019],[0,.02,.118],headGrp);
+  // Each limb is a joined pair of organic tapered segments. Local +Z points to its end.
+  function segment(parent,mat,profile){
+    return loft(profile.map(([z,rx,ry])=>[z,0,rx,ry]),mat,parent);
+  }
+  function limb(matA,matB,profA,profB){
+    const group=new THREE.Group(), lower=new THREE.Group();
+    const upperMesh=segment(group,matA,profA), lowerMesh=segment(lower,matB,profB);
+    group.add(lower);riderGrp.add(group);
+    return {group,lower,upperMesh,lowerMesh};
+  }
+  function pose(pair,origin,joint,end){
+    const d=joint.clone().sub(origin), e=end.clone().sub(joint);
+    pair.group.position.copy(origin);pair.group.quaternion.setFromUnitVectors(v(0,0,1),d.clone().normalize());
+    pair.upperMesh.scale.z=d.length();
+    pair.lower.position.copy(joint.clone().sub(origin).applyQuaternion(pair.group.quaternion.clone().invert()));
+    const local=e.clone().normalize().applyQuaternion(pair.group.quaternion.clone().invert());
+    pair.lower.quaternion.setFromUnitVectors(v(0,0,1),local);
+    pair.lowerMesh.scale.z=e.length();
+  }
+  const pairs=[];
+  const armProfile=[[0,.043,.043],[.15,.054,.052],[.53,.049,.044],[.85,.036,.037],[1,.037,.034]];
+  const foreProfile=[[0,.035,.035],[.25,.041,.036],[.62,.028,.027],[1,.022,.020]];
+  const thighProfile=[[0,.071,.065],[.25,.077,.065],[.55,.066,.052],[.82,.047,.047],[1,.043,.042]];
+  const calfProfile=[[0,.043,.04],[.27,.051,.042],[.59,.035,.031],[1,.025,.025]];
+  for(let side of [-1,1]){
+    const arm=limb(suit,skin,armProfile,foreProfile);
+    const hand=ball(skin,[.028,.019,.047],[0,0,0],arm.lower);
+    for(let i=0;i<3;i++)tubeLine([[-.015+i*.012,.014,-.013],[-.015+i*.012,.016,.023]],.0016,dark,hand);
+    const leg=limb(suit2,skin,thighProfile,calfProfile);
+    // Short bodyboarding fin, not a dive fin: asymmetrical rounded trapezoid, rubber ribs.
+    const finGroup=new THREE.Group();leg.lower.add(finGroup);
+    ball(dark,[.045,.035,.085],[0,0,.038],finGroup);
+    const fs=new THREE.Shape();fs.moveTo(-.037,0);fs.quadraticCurveTo(-.044,.06,-.083,.124);
+    fs.quadraticCurveTo(-.09,.17,-.077,.225);fs.quadraticCurveTo(0,.25,.083,.208);
+    fs.quadraticCurveTo(.086,.14,.038,.02);fs.closePath();
+    const fg=new THREE.ExtrudeGeometry(fs,{depth:.009,bevelEnabled:true,bevelThickness:.004,bevelSize:.004,bevelSegments:2,steps:1,curveSegments:10});
+    fg.rotateX(Math.PI/2);
+    const flipper=new THREE.Mesh(fg,fin);flipper.position.z=.045;finGroup.add(flipper);
+    for(let i=-1;i<=1;i++)tubeLine([[i*.018,-.012,.075],[i*.035,-.010,.15],[i*.045,-.012,.224]],.003,dark,finGroup);
+    pairs.push({side,arm,hand,leg,finGroup});
+  }
+  riderGrp.userData.pairs=pairs;riderGrp.userData.pose=pose;
   addOutlines(riderGrp);
-  riderGrp.scale.setScalar(2.6);   // scaled world: keep the rider readable against 40 m walls
+  riderGrp.scale.setScalar(2.35); // existing world uses exaggerated wave/rider scale
   scene.add(riderGrp);
 }
 
@@ -1255,46 +1251,25 @@ function updateRiderMesh(dt) {
     riderGrp.rotation.set(bp, -a + Math.PI / 2, r.mode === 'air' ? r.spin : clamp(-r.rail, -0.9, 0.9));
     if (headGrp) headGrp.userData.bpitch = bp;   // neck arches to hold the horizon
   }
-  // limbs
-  const paddling = r.mode === 'paddle';
-  const ph = r.paddleT;
-  const sw = paddling ? 1 : 0;
-  let aL, aR;
-  if (paddling) {
-    aL = Math.sin(ph) * 0.95 - 0.15;                 // windmill: reach over, spear in, pull under
-    aR = Math.sin(ph + Math.PI) * 0.95 - 0.15;
-  } else {
-    // rail-hug: arms forward along the deck, fists on the nose rails
-    aL = 0.25 + Math.sin(simT * 1.6) * 0.04; aR = 0.25 + Math.sin(simT * 1.6 + 2) * 0.04;
-    armLG.rotation.z = 0.3; armRG.rotation.z = -0.3;
+  const v=(x,y,z)=>new THREE.Vector3(x,y,z);
+  const paddle=r.mode==='paddle', air=r.mode==='air';
+  for(const pair of riderGrp.userData.pairs){
+    const q=pair.side, phase=r.paddleT+(q>0?Math.PI:0);
+    const reach=paddle && input.up ? Math.sin(phase) : 0;
+    const shoulder=v(q*.167,.208,.35);
+    const elbow=v(q*(.277+Math.abs(reach)*.025),.125+Math.max(0,reach)*.08,.23+reach*.16);
+    const grip=v(q*.272,.082+Math.max(0,reach)*.12,.58+reach*.10);
+    riderGrp.userData.pose(pair.arm,shoulder,elbow,grip);
+    pair.hand.position.z=grip.distanceTo(elbow);
+    const kick=paddle?Math.sin(simT*6.5+(q>0?Math.PI:0))*.09:Math.sin(simT*2.4+q)*.025;
+    const hip=v(q*.074,.13,-.24);
+    const knee=v(q*.101,.09+(air?.13:.025)+kick,-.60);
+    const ankle=v(q*.12,.13+(air?.23:.045)-kick,-.94);
+    riderGrp.userData.pose(pair.leg,hip,knee,ankle);
+    pair.finGroup.position.z=ankle.distanceTo(knee);
+    pair.finGroup.rotation.x=air?-.33:-.06+kick;
   }
-  if (paddling) { armLG.rotation.z = 0.45; armRG.rotation.z = -0.45; }
-  armLG.rotation.x = aL; armRG.rotation.x = aR;
-  armLG.userData.fg.rotation.x = sw ? 0.42 + 0.35 * Math.sin(ph) : 0.28;
-  armRG.userData.fg.rotation.x = sw ? 0.42 + 0.35 * Math.sin(ph + Math.PI) : 0.28;
-  const kick = (r.engaged ? 0.22 : 0.07) + (paddling && input.up ? 0.1 : 0);
-  const k1 = Math.sin(simT * 5.2) * kick, k2 = Math.sin(simT * 5.2 + Math.PI) * kick;
-  legLG.rotation.x = -0.05 + k1 * 0.35; legRG.rotation.x = -0.05 + k2 * 0.35;
-  legLG.userData.kg.rotation.x = 0.62 + k1 * 0.5; legRG.userData.kg.rotation.x = 0.62 + k2 * 0.5;   // knees bent, fins churning
-  // ---- face: look lines, blink, wipeout googly eyes ----
-  if (headGrp) {
-    const bp = headGrp.userData.bpitch || 0;
-    let hPitch = -0.05 - bp * 0.9, hYaw = 0;                                  // arch the neck, hold the horizon
-    if (r.mode === 'tube') hPitch -= 0.18;                                     // eyes on the exit
-    else if (r.mode === 'air') { hPitch -= 0.08; hYaw = Math.sin(r.spin * 0.6) * 0.4; }  // checking the rotation
-    else if (r.mode === 'wipeout') hYaw = Math.sin(r.spin * 2.4) * 0.5;
-    headGrp.rotation.set(hPitch, hYaw, 0);
-    const blink = (simT % 4.3) < 0.11 ? 0.12 : 1;
-    eyeLg.scale.y = blink; eyeRg.scale.y = blink;
-    if (r.mode === 'wipeout') {                    // X_X — swimming
-      pupL.position.x = -0.005 + Math.sin(r.spin * 7) * 0.005;
-      pupR.position.x = 0.005 + Math.sin(r.spin * 7 + 2.1) * 0.005;
-      pupL.position.y = Math.cos(r.spin * 6) * 0.004; pupR.position.y = Math.cos(r.spin * 6 + 1.4) * 0.004;
-    } else {
-      pupL.position.x = -0.005; pupL.position.y = 0.001;
-      pupR.position.x = 0.005; pupR.position.y = 0.001;
-    }
-  }
+  if(headGrp)headGrp.rotation.set(-.08-(headGrp.userData.bpitch||0)*.65,(r.rail||0)*.16,0);
 }
 
 /* ---- scene ---- */
@@ -1305,7 +1280,7 @@ function initThree(canvas) {
   renderer.toneMappingExposure = 1.05;
   scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2(0xb9d9ec, 0.00024);
-  camera3 = new THREE.PerspectiveCamera(camera.fov, 1, 0.5, 6000);
+  camera3 = new THREE.PerspectiveCamera(camera.fov, 1, 0.12, 6000);
   camPos = new THREE.Vector3(0, 5, -40); camLook = new THREE.Vector3();
   scene.add(new THREE.AmbientLight(0xd9cbb8, 0.5));
   const sun = new THREE.DirectionalLight(0xffdcae, 1.9);
@@ -1330,19 +1305,19 @@ function initThree(canvas) {
     uSun: { value: new THREE.Vector3(...sunDir) },
     uCamPos: { value: new THREE.Vector3() },
     uFogD: { value: 0.00025 }, uFogCol: { value: new THREE.Vector3(0.68, 0.82, 0.93) },
-    uT: { value: 0 },
+    uT: { value: 0 }, uNearCenter: {value:new THREE.Vector2()}, uNearSpan:{value:280}, uIsFar:{value:1},
   };
   seaU = seaUniforms;
   const seaMat = new THREE.ShaderMaterial({ uniforms: seaUniforms, vertexShader: SEA_VS, fragmentShader: SEA_FS, extensions: { derivatives: true } });
   seaFar = new THREE.Mesh(makeGrid(L, N - 1), seaMat);
   scene.add(seaFar);
 
-  const SPAN = 900, PR = 240;
+  const SPAN = 280, PR = MOBILE ? 180 : 260;
   const nearU = {
     uA: { value: texA }, uB: { value: texB },
     uOrigin: { value: new THREE.Vector2(WORLD0, WORLD0) },
     uScale: { value: uvS }, uBias: { value: uvB }, uDx: { value: DX }, uTex: { value: 1 / N },
-    uSun: seaUniforms.uSun, uCamPos: seaUniforms.uCamPos, uFogD: seaUniforms.uFogD, uFogCol: { value: new THREE.Vector3(0.68, 0.82, 0.93) }, uT: seaUniforms.uT,
+    uSun: seaUniforms.uSun, uCamPos: seaUniforms.uCamPos, uFogD: seaUniforms.uFogD, uFogCol: { value: new THREE.Vector3(0.68, 0.82, 0.93) }, uT: seaUniforms.uT, uNearCenter:seaUniforms.uNearCenter, uNearSpan:seaUniforms.uNearSpan, uIsFar:{value:0},
   };
   seaNear = new THREE.Mesh(makeGrid(SPAN, PR), new THREE.ShaderMaterial({ uniforms: nearU, vertexShader: SEA_VS, fragmentShader: SEA_FS, extensions: { derivatives: true } }));
   scene.add(seaNear);
@@ -1459,7 +1434,11 @@ function buildCoastline() {
   }
   g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
   g.computeVertexNormals();
-  const land = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true }));
+  const land = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: false }));
+  land.material.onBeforeCompile = shader => {
+    shader.vertexShader=shader.vertexShader.replace("#include <common>","#include <common>\nvarying vec3 vCliff;").replace("#include <begin_vertex>","#include <begin_vertex>\nvCliff=position;");
+    shader.fragmentShader=shader.fragmentShader.replace("#include <common>","#include <common>\nvarying vec3 vCliff;").replace("#include <color_fragment>","#include <color_fragment>\nfloat strata=sin(vCliff.y*0.54+sin(vCliff.x*0.02)*0.9); diffuseColor.rgb*=mix(0.72,1.10,smoothstep(-0.5,0.2,strata));");
+  };
   land.frustumCulled = false;
   scene.add(land);
 
@@ -1488,9 +1467,15 @@ function buildCoastline() {
     const h = headlandH(x, z);
     if (h > 26 && h < 140) pines.push([x, h, z]);
   }
-  const pine = new THREE.InstancedMesh(new THREE.ConeGeometry(4.5, 22, 6), new THREE.MeshStandardMaterial({ color: 0x25512f, roughness: 1, flatShading: true }), Math.max(pines.length, 1));
+  const pineParts=[];
+  for(let i=0;i<6;i++){
+    const g=new THREE.ConeGeometry(5.7-i*.77,4.6,8,1);g.translate(0,2+i*3.0,0);pineParts.push(g.toNonIndexed());
+  }
+  const pv=[],pn=[];for(const g of pineParts){pv.push(...g.attributes.position.array);pn.push(...g.attributes.normal.array);g.dispose();}
+  const pineGeo=new THREE.BufferGeometry();pineGeo.setAttribute('position',new THREE.Float32BufferAttribute(pv,3));pineGeo.setAttribute('normal',new THREE.Float32BufferAttribute(pn,3));
+  const pine = new THREE.InstancedMesh(pineGeo, new THREE.MeshStandardMaterial({ color: 0x25512f, roughness: 1, flatShading: true }), Math.max(pines.length, 1));
   pines.forEach((s, k) => {
-    dummy.position.set(s[0], s[1] + 9, s[2]); dummy.rotation.y = lhash(k, 4.1) * 3; dummy.scale.set(1, 0.8 + lhash(k, 8.2) * 0.7, 1);
+    dummy.position.set(s[0], s[1], s[2]); dummy.rotation.y = lhash(k, 4.1) * 3; dummy.scale.set(1, 0.8 + lhash(k, 8.2) * 0.7, 1);
     dummy.updateMatrix(); pine.setMatrixAt(k, dummy.matrix);
   });
   pine.count = pines.length;
@@ -1555,98 +1540,53 @@ function syncTextures() {
 }
 
 /* ============================ 11. camera ============================= */
+// Chase camera: actual rider heading, not a spectator on the shoulder.
+let chaseHeading = Math.PI/2, chaseReady = false;
 function updateCamera(dt) {
-  const r = rider;
-  const spd = Math.hypot(r.vx, r.vz);
-  const a = r.mode === 'paddle' ? r.heading : r.vdir;
-  let tx, tz, ty, lx, lz, ly;
-  const surfY = smp(eta, r.x, r.z);
-  const sfc = (r.mode === 'air') ? Math.max(surfY, r.y) : surfY;   // during an air, anchor to the rider, not the trough
-  const envC = smp(env, r.x, r.z);      // local wave amplitude — the camera must clear this
-  // horizontal unit vectors: the swell travels shoreward, so +grad(D) points OUT TO SEA.
-  // The cam works from the beach-side shoulder looking back at the rider — the wall fills
-  // the frame behind them instead of blocking the view
-  const e0 = 34;
-  const Dgx = smp(D, r.x + e0, r.z) - smp(D, r.x - e0, r.z);
-  const Dgz = smp(D, r.x, r.z + e0) - smp(D, r.x, r.z - e0);
-  const Dgl = Math.hypot(Dgx, Dgz) + 1e-6;
-  const offx = Dgx / Dgl, offz = Dgz / Dgl, shx = -offx, shz = -offz;
-  const tube = (r.mode === 'tube');
-  const w = [offz, -offx];                                   // along the wave crest line (the peel axis)
-  const vd = Math.cos(a) * w[0] + Math.sin(a) * w[1];
-  if (Math.abs(vd) > 0.12) camLineSign = vd > 0 ? 1 : -1;    // persistent down-the-line direction
-  const sgn = camLineSign;
-  // all cams look AT the rider from an inside/up-line position: the sight line then
-  // continues out to sea, so the wall always towers behind them (never between us and them)
-  lx = r.x; lz = r.z;
-  ly = surfY + 2.2 + envC * 0.15;                       // look at the body; the wall towers behind it anyway
-  tx = r.x + shx * 22 - Math.cos(a) * 6; tz = r.z + shz * 22 - Math.sin(a) * 6;
-  ty = sfc + 9 + spd * 0.18 + envC * 0.6;
-  if (tube && r.curTube) {
-    const tb = r.curTube, tr = clamp(tb.r, 4, 34), pts = tb.pts;
-    // inside the arch: corridor runs along the spine; anchor heights to the SMOOTHED envelope so
-    // raw η spikes in the collapse zone can't shove the cam into the wave wall or above the lip
-    let sBest = 0, sd = 1e18;
-    for (let i = 0; i < pts.length; i++) { const dx = pts[i].x - r.x, dz = pts[i].z - r.z, d2 = dx * dx + dz * dz; if (d2 < sd) { sd = d2; sBest = i; } }
-    const p0 = pts[sBest], pB = pts[Math.max(0, sBest - 1)], pF = pts[Math.min(pts.length - 1, sBest + 1)];
-    let ax = pF.x - pB.x, az = pF.z - pB.z; const al = Math.hypot(ax, az) + 1e-6; ax /= al; az /= al;
-    const sp = Math.hypot(r.vx, r.vz) + 1e-6, mx = r.vx / sp, mz = r.vz / sp;
-    if (ax * mx + az * mz < 0) { ax = -ax; az = -az; }                       // forward = the way we're traveling
-    const wy = 0.45 * smp(eta, p0.x, p0.z) + 0.55 * smp(env, p0.x, p0.z) - tr * 0.12;  // ring center (roof-anchored)
-    tx = r.x - mx * tr * 0.55; tz = r.z - mz * tr * 0.55;
-    ty = wy + tr * 0.42 + clamp((r.y || 0) - wy, -tr * 0.32, tr * 0.14);     // ride the pocket, but stay inside the dome
-    lx = p0.x + ax * tr * 3.2 + mx * tr * 0.9; lz = p0.z + az * tr * 3.2 + mz * tr * 0.9;
-    ly = wy + tr * 0.5;
-  } else if (r.mode === 'ride' || r.mode === 'air') {
-    // up-the-line shoulder cam: on the peak, beside the line, looking across the rider to sea
-    const back = clamp(12 + spd * 0.4, 12, 22);
-    tx = r.x + shx * back * 0.45 + w[0] * sgn * back * 1.1;
-    tz = r.z + shz * back * 0.45 + w[1] * sgn * back * 1.1;
-    ty = sfc + 4.5 + spd * 0.12 + envC * 0.2;
-  } else {
-    // lineup / wipeout cam: from the inside, the rider faces an oncoming set head-on
-    tx = r.x + shx * 22 - Math.cos(a) * 6; tz = r.z + shz * 22 - Math.sin(a) * 6;
-    ty = sfc + 9 + spd * 0.18 + envC * 0.6;
-  }
-  // keep camera above water & inside domain
-  if (!tube) {
-    // lift over any swell crest standing between us and the rider (the "behind the wave" fix).
-    // riding: the line of sight runs along the shoulder, so a light skim clears it —
-    // big lifts turn the shot into a drone and murder the sense of scale
-    let m = smp(eta, tx, tz);
-    for (let s = 1; s <= 6; s++) {
-      const t = s / 7;
-      m = Math.max(m, smp(eta, tx + (r.x - tx) * t, tz + (r.z - tz) * t));
+  const r=rider, speed=Math.hypot(r.vx,r.vz);
+  const aim = r.mode==='paddle' ? r.heading : r.vdir;
+  const turn=Math.atan2(Math.sin(aim-chaseHeading),Math.cos(aim-chaseHeading));
+  chaseHeading+=turn*(1-Math.exp(-dt*5.5));
+  const fx=Math.cos(chaseHeading), fz=Math.sin(chaseHeading), sx=-fz, sz=fx;
+  const air=r.mode==='air', tube=r.mode==='tube', paddle=r.mode==='paddle';
+  const surfY=smp(eta,r.x,r.z), anchor=air?r.y:surfY+(r.diveOff||0)*0.65;
+  const back=air?12.0:tube?5.8:paddle?6.8:7.2+Math.min(2.0,speed*0.05);
+  const shoulder=0.75+clamp(r.rail||0,-1,1)*0.65;
+  let tx=r.x-fx*back+sx*shoulder, tz=r.z-fz*back+sz*shoulder;
+  let ty=anchor+(air?5.7:tube?2.8:paddle?3.7:3.9);
+  let lx=r.x+fx*(air?3.0:9), lz=r.z+fz*(air?3.0:9), ly=anchor+(air?0.5:2.4);
+  if(!air){
+    // Raise only when the immediate surface would occlude the rider.
+    let floor=smp(eta,tx,tz)+1.1;
+    for(let i=1;i<5;i++){
+      const t=i/5;
+      const h=smp(eta,lerp(tx,r.x,t),lerp(tz,r.z,t));
+      floor=Math.max(floor,(h+0.25-t*(surfY+0.65))/(1-t));
     }
-    const lift = (r.mode === 'paddle' || r.mode === 'wipeout') ? 6.5 + spd * 0.1 : 3.5;
-    ty = Math.max(ty, m + lift);
+    ty=Math.max(ty,floor);
   }
-  tx = clamp(tx, -L2 + 40, L2 - 40); tz = clamp(tz, -L2 + 40, L2 + 250);
-  // cinematic opening: a wide drone over the swell that swoops in behind the rider
-  if (introT > 0) {
-    introT = Math.max(0, introT - dt);
-    const e = clamp(introT / 6.5, 0, 1), s = e * e * (3 - 2 * e);
-    tx = lerp(tx, r.x + Math.cos(a) * 210, s);        // out in front, on the open swell
-    tz = lerp(tz, r.z - 240, s);                      // offshore side
-    ty = lerp(ty, smp(eta, r.x, r.z) + 75, s);         // high establishing shot
-    lx = lerp(lx, r.x, s); lz = lerp(lz, r.z, s); ly = lerp(ly, surfY + 8, s);
+  if(introT>0) introT=Math.max(0,introT-dt);
+  if(!chaseReady || Math.hypot(camState.x-tx,camState.z-tz)>55){
+    camState={x:tx,y:ty,z:tz};camLook.set(lx,ly,lz);chaseReady=true;
   }
-  const k = clamp(dt * 4.5, 0, 1);
-  camState.x = lerp(camState.x, tx, k); camState.y = lerp(camState.y, ty, k); camState.z = lerp(camState.z, tz, k);
-  camera.shake = Math.max(0, camera.shake - dt * 1.6);
-  camera.slowmo = Math.max(0, camera.slowmo - dt * 0.8);
-  const sh = camera.shake;
-  camPos.set(camState.x + (Math.random() - 0.5) * sh * 5, camState.y + (Math.random() - 0.5) * sh * 5, camState.z + (Math.random() - 0.5) * sh * 4);
+  const k=1-Math.exp(-dt*7.0);
+  camState.x=lerp(camState.x,tx,k);camState.y=lerp(camState.y,ty,k);camState.z=lerp(camState.z,tz,k);
+  if(!air) camState.y=Math.max(camState.y,smp(eta,camState.x,camState.z)+0.95);
+  camera.shake=Math.max(0,camera.shake-dt*1.6);
+  camera.slowmo=Math.max(0,camera.slowmo-dt*0.8);
+  const sh=camera.shake*0.35;
+  camPos.set(camState.x+(Math.random()-0.5)*sh,camState.y+(Math.random()-0.5)*sh,camState.z);
   camera3.position.copy(camPos);
-  camLook.lerp(new THREE.Vector3(lx, ly, lz), clamp(dt * 5.5, 0, 1));
+  camLook.lerp(new THREE.Vector3(lx,ly,lz),1-Math.exp(-dt*9));
   camera3.lookAt(camLook);
-  const bank = clamp((r.rail || 0) * 0.055 + (r.mode === 'air' ? Math.sin(r.spin) * 0.035 : 0), -0.085, 0.085);
-  camera3.rotateZ(bank);
-  const fovT = introT > 0 ? 86 : (tube ? 95 : (r.mode === 'air' ? 78 : 70));
-  camera3.fov = lerp(camera3.fov, fovT, dt * 2.5); camera3.updateProjectionMatrix();
-  skyMesh.position.set(camera3.position.x, 0, camera3.position.z);
-  seaNear.position.set(Math.round(r.x / DX) * DX, 0, Math.round(r.z / DX) * DX);
-  seaNear.userData.uniforms.uOrigin.value.set(WORLD0 - seaNear.position.x, WORLD0 - seaNear.position.z);
+  camera3.rotateZ(clamp((r.rail||0)*0.042,-0.06,0.06));
+  camera3.fov=lerp(camera3.fov,air?75:tube?78:65+Math.min(9,speed*0.2),dt*3);
+  camera3.updateProjectionMatrix();
+  skyMesh.position.set(camera3.position.x,0,camera3.position.z);
+  seaNear.position.set(Math.round(r.x/DX)*DX,0,Math.round(r.z/DX)*DX);
+  seaNear.userData.uniforms.uOrigin.value.set(WORLD0-seaNear.position.x,WORLD0-seaNear.position.z);
+  seaU.uNearCenter.value.set(seaNear.position.x,seaNear.position.z);
+  seaU.uCamPos.value.copy(camera3.position);
 }
 
 /* ============================ 12. HUD ================================ */
@@ -1909,7 +1849,7 @@ function buildPostFX() {
         vec2 cc = vUv - 0.5; float r2 = dot(cc, cc);
         vec3 col = texture2D(tMap, vUv).rgb;
         // radial speed smear toward the center of frame
-        float sm = uSpeed * 0.14;
+        float sm = uSpeed * 0.035;
         if (sm > 0.001) {
           vec3 acc = vec3(0.0);
           for (int i = 0; i < 5; i++) acc += texture2D(tMap, 0.5 + cc * (1.0 - sm * (0.2 + 0.2 * float(i)))).rgb;
@@ -1939,8 +1879,14 @@ function buildPostFX() {
             }
           }
         }
+        // Fine screen-space ink on only strong tonal edges.
+        vec2 px=1.0/uRes;
+        vec3 dx=texture2D(tMap,vUv+vec2(px.x,0.0)).rgb-texture2D(tMap,vUv-vec2(px.x,0.0)).rgb;
+        vec3 dy=texture2D(tMap,vUv+vec2(0.0,px.y)).rgb-texture2D(tMap,vUv-vec2(0.0,px.y)).rgb;
+        float edge=smoothstep(0.24,0.59,length(dx)+length(dy));
+        col=mix(col,col*vec3(0.38,0.51,0.60),edge*0.42);
         // cinematic vignette
-        col *= 1.0 - 0.5 * smoothstep(0.22, 0.85, r2 * 1.7);
+        col *= 1.0 - 0.23 * smoothstep(0.22, 0.85, r2 * 1.7);
         // split tone: cool the shadows, warm the highlights
         float lum = dot(col, vec3(0.299, 0.587, 0.114));
         col = mix(col, col * vec3(0.80, 1.03, 1.08), 0.4 * (1.0 - smoothstep(0.0, 0.5, lum)));
@@ -2151,7 +2097,7 @@ function finishStartGame() {
     document.getElementById('hud').style.display = 'block';
     rafLast = performance.now();
     const q = new URLSearchParams(location.search);
-    introT = q.get('auto') ? 0 : 6.5;   // rigs with ?auto skip the opening pan
+    introT = 0; chaseReady=false; chaseHeading=rider.heading;   // rigs with ?auto skip the opening pan
   }
 }
 function buildSponge() {
@@ -2164,7 +2110,12 @@ function buildSponge() {
 /* browser boot */
 if (!HEADLESS) {
   window.addEventListener('DOMContentLoaded', () => {
-    initThree(document.getElementById('c'));
+    try { initThree(document.getElementById('c')); } catch (e) {
+      console.error(e);
+      document.querySelector('#startOverlay .tag').textContent='WebGL could not start. Enable hardware acceleration or try a WebGL-compatible browser.';
+      document.querySelector('.spots').style.display='none';
+      return;
+    }
     bindInput();
     buildSponge(); buildBathymetry();
     requestAnimationFrame(gameLoop);

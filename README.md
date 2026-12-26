@@ -10,6 +10,15 @@ sand and the swell happen to conspire to build.
 Run it: open `index.html` (local `three.min.js` included; CDN fallback), or play
 hosted at <https://dcbz.github.io/lipline/>.
 
+## Comic edition
+
+The playable renderer uses a close chase camera, animated graphic ocean and foam
+shaders, a higher-density local sea mesh, twin rail spray, and a shaped,
+articulated rider with neoprene panels and fins. The coast has denser foliage and
+layered sandstone shading, while the HUD is kept compact over the action.
+`cover.webp` is concept artwork for the intended visual direction; the game itself
+remains procedural real-time 3D rather than a playback of the cover image.
+
 Keyboard: `W/↑` paddle · drive down the face · `A D / ← →` or mouse steer ·
 `S/↓` run back up to the lip (rides) / sit down (paddle) · `Shift` sprint (spends
 the BOOST gauge, surfing recharges it) · `E` slash / hit lip · `Space` duck-dive ·
@@ -56,3 +65,6 @@ contour spines.
 stability, breaking statistics and tube/ride events (expect max|η| 30-50 m,
 40-80 barrels per session, clean SIM OK). There's also a
 `?auto=<spot>&speed=1-5` URL hook for render tests.
+
+`node test-geometry.cjs` additionally checks that the rider geometry and transforms
+remain finite in every gameplay mode.

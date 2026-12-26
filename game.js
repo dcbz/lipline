@@ -641,16 +641,21 @@ function riderStep(dt) {
     // current transport
     r.vx += (cu - 0) * dt * 0.12; r.vz += (cv - 0) * dt * 0.12;
 
-    // brake/tuck
-    if (input.dn) { const bk = clamp(dt * 1.7, 0, 0.6); r.vx -= r.vx * bk; r.vz -= r.vz * bk; }
-    // steering & auto-trim
+    // brake/tuck is now steering: S runs the board back UP the face (gravity brakes you)
+    // steering: A/D carve, W commits down the fall line, S climbs back toward the lip
     r.vdir = Math.atan2(r.vz, r.vx);
     let downhill = Math.atan2(dnz, dnx);
     let da = ((downhill - r.heading) + Math.PI * 3) % TAU - Math.PI;
-    if (Math.abs(steer) > 0.02) {
-      r.heading += steer * 2.6 * fs * dt;
-    } else {
-      r.heading += da * dt * 0.55; // trims toward the fall line
+    const angTo = (tgt) => ((tgt - r.heading + Math.PI * 3) % TAU - Math.PI);
+    r.heading += steer * 2.6 * fs * dt;
+    if (input.up) {
+      r.heading += clamp(angTo(downhill), -1.2, 1.2) * 2.3 * fs * dt;        // push forward, drop in
+      const pa = angTo(downhill);
+      if (Math.abs(pa) < 0.6) { const sv0 = Math.hypot(r.vx, r.vz); r.vx += (r.vx / sv0) * 2.6 * dt; r.vz += (r.vz / sv0) * 2.6 * dt; }  // pump
+    } else if (input.dn) {
+      r.heading += clamp(angTo(downhill + Math.PI), -1.2, 1.2) * 2.3 * fs * dt;   // run back up the face
+    } else if (Math.abs(steer) < 0.02) {
+      r.heading += da * dt * 0.55; // neutral: trims along the fall line
     }
     // carve: velocity eases toward heading (forces still shape the path)
     const va = ((r.heading - r.vdir) + Math.PI * 3) % TAU - Math.PI;
@@ -748,6 +753,7 @@ let camPos, camLook, camState = { x: 0, y: 3, z: -8 };
 let camera = { shake: 0, slowmo: 0, fov: 62 };
 let introT = 0;   // cinematic opening pan (seconds left)
 let boostE = 1;   // sprint gauge (HUD shows it as BOOST segments)
+let camLineSign = 1;  // which way down the wave line the cam looks (persists through slow rides)
 let simT0 = 0;    // sim clock offset: the heat timer shows ride time, not warm-up time
 let frameDt = 1 / 60;
 const sunDir = [-0.34, 0.50, 0.66];   // high-ish W sun — bright arcade day, glitter on the shoulder
@@ -881,7 +887,7 @@ void main(){
   vec3 Vd = normalize(uCamPos - vW);
   vec3 R = reflect(-Vd, n);
   vec3 sky = skyCol(R);
-  float fres = pow(1.0 - max(dot(Vd, n), 0.0), 4.0);
+  float fres = pow(1.0 - max(dot(Vd, n), 0.0), 6.0);
   // vivid arcade palette: deep ocean blue → turquoise shelf → emerald wall
   vec3 deep = vec3(0.04, 0.27, 0.52);
   vec3 shelf = vec3(0.06, 0.46, 0.53);
@@ -890,7 +896,7 @@ void main(){
   vec3 body = mix(mix(sandTint, shelf, smoothstep(0.8, 6.0, vD)), deep, smoothstep(8.0, 34.0, vD));
   body = mix(body, emerald, smoothstep(4.0, 22.0, vEta) * 0.55);                       // the wall greens up
   body = mix(body, vec3(0.22, 0.78, 0.60), smoothstep(10.0, 30.0, vEta) * 0.42);      // sun-bleached crest tops
-  vec3 col = mix(body, sky, clamp(0.08 + fres * 0.42, 0.0, 0.52));                     // less mirror, more saturation
+  vec3 col = mix(body, sky, clamp(0.06 + fres * 0.34, 0.0, 0.34));                     // restrained mirror: color rules
   // sun glitter: blocky dashes that wink on the shoulder (pixel-art sparkle)
   vec2 gp = floor(vW.xz * 0.5);
   float gh = h21(gp + floor(vec2(uT * 1.6, uT * 0.9)) * 0.31);
@@ -923,6 +929,8 @@ void main(){
   if (n.y < 0.02) col = mix(col, vec3(0.02, 0.09, 0.11), 0.7); // underside of the lip
   // shoreline
   col = mix(col, vec3(0.86, 0.80, 0.66), smoothstep(2.2, 0.0, vD - max(vEta, 0.0)) * 0.4);
+  // far swell ridges must read DEEP BLUE against the sky, not a pale mirror
+  col = mix(col, vec3(0.045, 0.24, 0.47), smoothstep(400.0, 1800.0, dist) * 0.72);
   // fog
   float f = 1.0 - exp(-dist * dist * uFogD * uFogD);
   col = mix(col, uFogCol, f);
@@ -1493,8 +1501,25 @@ function updateCamera(dt) {
   const surfY = smp(eta, r.x, r.z);
   const sfc = (r.mode === 'air') ? Math.max(surfY, r.y) : surfY;   // during an air, anchor to the rider, not the trough
   const envC = smp(env, r.x, r.z);      // local wave amplitude — the camera must clear this
+  // horizontal unit vectors: the swell travels shoreward, so +grad(D) points OUT TO SEA.
+  // The cam works from the beach-side shoulder looking back at the rider — the wall fills
+  // the frame behind them instead of blocking the view
+  const e0 = 34;
+  const Dgx = smp(D, r.x + e0, r.z) - smp(D, r.x - e0, r.z);
+  const Dgz = smp(D, r.x, r.z + e0) - smp(D, r.x, r.z - e0);
+  const Dgl = Math.hypot(Dgx, Dgz) + 1e-6;
+  const offx = Dgx / Dgl, offz = Dgz / Dgl, shx = -offx, shz = -offz;
   const tube = (r.mode === 'tube');
-  tx = r.x - Math.cos(a) * 26; tz = r.z - Math.sin(a) * 26; ty = sfc + 10 + spd * 0.2 + envC * 0.85;
+  const w = [offz, -offx];                                   // along the wave crest line (the peel axis)
+  const vd = Math.cos(a) * w[0] + Math.sin(a) * w[1];
+  if (Math.abs(vd) > 0.12) camLineSign = vd > 0 ? 1 : -1;    // persistent down-the-line direction
+  const sgn = camLineSign;
+  // all cams look AT the rider from an inside/up-line position: the sight line then
+  // continues out to sea, so the wall always towers behind them (never between us and them)
+  lx = r.x; lz = r.z;
+  ly = surfY + 7 + envC * 0.2;                              // near-flat: the wall's own height fills the frame
+  tx = r.x + shx * 22 - Math.cos(a) * 6; tz = r.z + shz * 22 - Math.sin(a) * 6;
+  ty = sfc + 9 + spd * 0.18 + envC * 0.6;
   if (tube && r.curTube) {
     const tb = r.curTube, tr = clamp(tb.r, 4, 34), pts = tb.pts;
     // inside the arch: corridor runs along the spine; anchor heights to the SMOOTHED envelope so
@@ -1511,17 +1536,15 @@ function updateCamera(dt) {
     lx = p0.x + ax * tr * 3.2 + mx * tr * 0.9; lz = p0.z + az * tr * 3.2 + mz * tr * 0.9;
     ly = wy + tr * 0.5;
   } else if (r.mode === 'ride' || r.mode === 'air') {
-    // low skim cam just behind the pocket, pitched UP so the pitching crest towers against the sky
-    const back = clamp(12 + spd * 0.35, 12, 20);
-    const up = 5.5 + spd * 0.16 + envC * 0.18;
-    tx = r.x - Math.cos(a) * back; tz = r.z - Math.sin(a) * back; ty = sfc + up;
-    const ahead = back + 85;
-    lx = r.x + Math.cos(a) * ahead; lz = r.z + Math.sin(a) * ahead;
-    ly = surfY + envC * 0.9 + 8;
+    // up-the-line shoulder cam: on the peak, beside the line, looking across the rider to sea
+    const back = clamp(12 + spd * 0.4, 12, 22);
+    tx = r.x + shx * back * 0.45 + w[0] * sgn * back * 1.1;
+    tz = r.z + shz * back * 0.45 + w[1] * sgn * back * 1.1;
+    ty = sfc + 4.5 + spd * 0.12 + envC * 0.2;
   } else {
-    // lineup cam: sit near the water on the swell, nose of the board ahead, horizon + oncoming walls high
-    lx = r.x + Math.cos(a) * 70; lz = r.z + Math.sin(a) * 70;
-    ly = surfY + envC * 0.35 + 4;
+    // lineup / wipeout cam: from the inside, the rider faces an oncoming set head-on
+    tx = r.x + shx * 22 - Math.cos(a) * 6; tz = r.z + shz * 22 - Math.sin(a) * 6;
+    ty = sfc + 9 + spd * 0.18 + envC * 0.6;
   }
   // keep camera above water & inside domain
   if (!tube) {
@@ -1533,7 +1556,7 @@ function updateCamera(dt) {
       const t = s / 7;
       m = Math.max(m, smp(eta, tx + (r.x - tx) * t, tz + (r.z - tz) * t));
     }
-    const lift = (r.mode === 'paddle' || r.mode === 'wipeout') ? 4.5 + spd * 0.1 : 2.2;
+    const lift = (r.mode === 'paddle' || r.mode === 'wipeout') ? 6.5 + spd * 0.1 : 3.5;
     ty = Math.max(ty, m + lift);
   }
   tx = clamp(tx, -L2 + 40, L2 - 40); tz = clamp(tz, -L2 + 40, L2 + 250);
@@ -1779,7 +1802,7 @@ function buildPostFX() {
             float rad = (0.004 + 0.009 * h21(vec2(fi, 3.1))) * (0.45 + 0.55 * uWet);
             float slide = fract(seedy + uT * (0.02 + 0.10 * h21(vec2(fi, 9.2))));
             vec2 c = vec2(mix(0.05, 0.95, seedx), 1.08 - slide * 1.2);
-            float skyFade = 1.0 - 0.8 * smoothstep(0.52, 0.85, c.y);       // spray beads the water half of frame
+            float skyFade = 1.0 - 0.85 * smoothstep(0.40, 0.62, c.y);     // spray beads the water half of frame
             float wb = uWet * skyFade;
             if (wb < 0.02) continue;
             vec2 d = (vUv - c) * vec2(uRes.y / uRes.x, 1.0);

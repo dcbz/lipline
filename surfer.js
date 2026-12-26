@@ -1,3 +1,128 @@
+// The art pass uses rest-space coordinates, not world-space noise: stitches,
+// fabric grain and skin detail stay attached to the actual deforming mesh.
+// Each material supplies base color, roughness and a derivative-filtered
+// micro-height field to Three's standard PBR lighting path.
+function riderSurface(mat,kind){
+  mat.customProgramCacheKey=()=> 'lipline-wet-surface-1:'+kind;
+  mat.onBeforeCompile=shader=>{
+    shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vRiderRest;')
+      .replace('#include <begin_vertex>','#include <begin_vertex>\nvRiderRest=position;');
+    shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>
+      varying vec3 vRiderRest;
+      float grSin(float phase){
+        // Suppress detail when its wavelength falls below a pixel.
+        return sin(phase)*(1.-smoothstep(.65,3.0,fwidth(phase)));
+      }
+      float grLine(float d,float width){
+        float aa=max(fwidth(d),.0006);
+        return 1.-smoothstep(width-aa,width+aa,abs(d));
+      }
+      float grHash(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
+      float grNoise(vec3 p){
+        vec3 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
+        float value=mix(mix(mix(grHash(i),grHash(i+vec3(1,0,0)),f.x),mix(grHash(i+vec3(0,1,0)),grHash(i+vec3(1,1,0)),f.x),f.y),
+        mix(mix(grHash(i+vec3(0,0,1)),grHash(i+vec3(1,0,1)),f.x),mix(grHash(i+vec3(0,1,1)),grHash(i+vec3(1,1,1)),f.x),f.y),f.z);
+        return mix(value,.5,smoothstep(.45,1.65,length(fwidth(p))));
+      }
+      vec3 grBump(vec3 positionV,vec3 n,float h){
+        vec3 dx=dFdx(positionV),dy=dFdy(positionV);
+        vec3 r1=cross(dy,n),r2=cross(n,dx);
+        float det=dot(dx,r1);
+        vec3 grad=sign(det)*(dFdx(h)*r1+dFdy(h)*r2);
+        return normalize(max(abs(det),1e-8)*n-grad);
+      }
+      float gearHeight=0.,gearRough=.5;
+    `);
+    let surface='';
+    if(kind==='human')surface=`
+      vec3 p=vRiderRest;
+      vec3 c=diffuseColor.rgb;
+      // Existing asset colors identify hair, suit, skin and eyes; deliberate
+      // sharp cuffs and panels are evaluated analytically in bind pose.
+      float hairMask=smoothstep(.50,.54,p.z)*(1.-smoothstep(.14,.24,c.r));
+      float suitMask=(1.-smoothstep(.22,.50,c.r))*(1.-hairMask);
+      // Recover the real garment boundary from its anatomical cut, rather
+      // than the coarse vertex-color interpolation on the base mesh.
+      float armU=(abs(p.x)-.197)*.68-(p.z-.275)*.73;
+      float armRegion=smoothstep(.20,.25,abs(p.x))*(1.-smoothstep(.20,.24,armU))*smoothstep(.125,.145,armU);
+      float shortRegion=(1.-smoothstep(.23,.27,abs(p.x)))*smoothstep(-.57,-.54,p.z)*(1.-smoothstep(-.43,-.405,p.z));
+      suitMask=mix(suitMask,1.-smoothstep(.167,.174,armU),armRegion);
+      suitMask=mix(suitMask,smoothstep(-.492,-.485,p.z),shortRegion);
+      float sock=smoothstep(.99,1.045,-p.z);
+      suitMask=max(suitMask,sock);
+      float skinMask=(1.-suitMask)*(1.-hairMask);
+      float back=smoothstep(.19,.26,p.y);
+      float trunk=(1.-smoothstep(.20,.265,abs(p.x)))*smoothstep(-.25,-.15,p.z)*(1.-smoothstep(.32,.42,p.z));
+      float sideEdge=abs(p.x)-(.105+.036*grSin(p.z*9.)+.018*smoothstep(.12,.32,p.z));
+      float sidePanel=trunk*smoothstep(-.006,.006,sideEdge)*smoothstep(-.19,-.12,p.z)*(1.-smoothstep(.27,.32,p.z));
+      float seam=trunk*grLine(sideEdge,.0028)*back;
+      float shoulder=trunk*back*grLine(p.z-.255+.10*abs(p.x),.0027);
+      float waist=back*(1.-smoothstep(.19,.24,abs(p.x)))*grLine(p.z+.185-.12*abs(p.x),.0025);
+      float sleeveEdge=armU-.165;
+      float sleeve=smoothstep(.22,.29,abs(p.x))*(1.-smoothstep(.48,.52,abs(p.x)))*grLine(sleeveEdge,.003);
+      float cuff=grLine(p.z+.482,.003)* (1.-smoothstep(.22,.28,abs(p.x)));
+      float seamAll=max(max(max(seam,shoulder),waist),max(sleeve,cuff));
+      float zipper=trunk*back*grLine(p.x,.0055)*smoothstep(-.13,-.10,p.z)*(1.-smoothstep(.305,.34,p.z));
+      float stitches=step(.38,grSin(p.z*880.+p.x*620.))*seamAll;
+      float fabric=grSin(p.x*1550.+p.z*490.)*grSin(p.z*1550.-p.y*690.);
+      float grain=grNoise(p*195.);
+      float folds=grSin(p.z*97.+p.x*34.+4.*grNoise(p*12.));
+      float neopreneFold=folds*(.35+.65*grNoise(p*22.));
+      vec3 cloth=mix(vec3(.018,.027,.033),vec3(.007,.22,.25),sidePanel);
+      cloth*=.83+.20*grain+.10*fabric+.12*neopreneFold;
+      cloth=mix(cloth,vec3(.012,.016,.018)*(.88+.17*grain),sock);
+      cloth=mix(cloth,vec3(.035,.048,.055),seamAll*.82);
+      cloth=mix(cloth,vec3(.11,.16,.18),stitches*.40);
+      cloth=mix(cloth,vec3(.025,.032,.042),zipper);
+      cloth+=zipper*step(.12,grSin(p.z*1080.))*vec3(.05,.06,.065);
+      // Warm sun-exposed skin, small freckles, and damp highlights.
+      float mottle=grNoise(p*36.),pores=grNoise(p*530.);
+      vec3 skin=vec3(.43,.225,.125)*(.93+.10*grNoise(p*14.));
+      float eyeMask=smoothstep(.60,.65,p.z)*smoothstep(.68,.80,c.b);
+      skin=mix(skin,pow(max(c,vec3(.001)),vec3(1.95)),eyeMask);
+      skin*=.86+.20*mottle+.07*pores;
+      skin=mix(skin,skin*vec3(1.02,.82,.72),.22*smoothstep(.58,.85,mottle));
+      float droplet=pow(max(0.,grNoise(p*235.)),12.);
+      float darkHair=grSin(p.x*300.+p.z*170.+9.*grNoise(p*31.));
+      float fineHair=grSin(p.x*1120.+p.z*490.+4.*grNoise(p*53.));
+      vec3 hair=vec3(.035,.018,.009)*(.65+.32*darkHair+.22*fineHair+.28*grain);
+      diffuseColor.rgb=mix(mix(skin,cloth,suitMask),hair,hairMask);
+      gearRough=mix(mix(.47+.13*mottle-.20*droplet,.49+.15*grain-.06*neopreneFold,suitMask),.34+.13*grain,hairMask);
+      gearHeight=skinMask*(pores*.00010+droplet*.0008)+suitMask*(fabric*.00013+neopreneFold*.00055+seamAll*.0011+zipper*.001)+hairMask*(darkHair*.0008+fineHair*.00014);
+    `;
+    else if(kind==='deck')surface=`
+      vec3 p=vRiderRest;float foam=grNoise(p*240.),grain=grNoise(p*55.);
+      float thumb=grLine(abs(p.x)-.238,.022)*smoothstep(.30,.48,p.z)*(1.-smoothstep(.75,.89,p.z));
+      float recess=grLine(abs(p.x)-.267,.006)*smoothstep(-.7,-.52,p.z)*(1.-smoothstep(.66,.84,p.z));
+      float channels=grSin(p.z*1080.)*.5+.5;
+      diffuseColor.rgb*=.77+.24*grain+.10*foam-.14*thumb-.12*recess;
+      // Small original deck mark, away from the rider's contact patch.
+      float mark=grLine(p.z-.77,.011)*grLine(p.x,.09)+grLine(p.x,.01)*grLine(p.z-.80,.04);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.035,.045,.052),mark*.85);
+      gearRough=.56+.18*foam;gearHeight=foam*.00042-recess*.0017+thumb*channels*.0003;
+    `;
+    else if(kind==='rail')surface=`
+      float grain=grNoise(vRiderRest*210.);diffuseColor.rgb*=.72+.35*grain;
+      gearRough=.49+.16*grain;gearHeight=grain*.00038;
+    `;
+    else if(kind==='slick')surface=`
+      vec3 p=vRiderRest;float scratch=grSin(p.x*900.+grNoise(p*21.)*4.)*grNoise(vec3(p.x*75.,p.y*70.,p.z*3.));
+      float channel=grLine(abs(p.x)-.21,.014)*smoothstep(-.92,-.72,p.z)*(1.-smoothstep(-.02,.12,p.z));
+      diffuseColor.rgb*=.84+.10*scratch-.11*channel;
+      gearRough=.22+.10*grNoise(p*44.);gearHeight=scratch*.00008-channel*.001;
+    `;
+    else if(kind==='fin'||kind==='rubber')surface=`
+      vec3 p=vRiderRest;float grain=grNoise(p*350.);
+      float ribs=grLine(abs(p.x)-(.023+.18*max(0.,p.z)),.0025);
+      diffuseColor.rgb*=.76+.20*grain-.15*ribs;
+      gearRough=.57+.16*grain;gearHeight=grain*.00023+ribs*.00065;
+    `;
+    shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\n'+surface)
+      .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=clamp(gearRough,.20,.85);')
+      .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\nnormal=grBump(-vViewPosition,normal,gearHeight);');
+  };
+  return mat;
+}
 // Continuous anatomical skin from CC0 MakeHuman body and game weights.
 function buildHumanSkin(parent){
   const data=globalThis.LipHumanAsset;
@@ -16,7 +141,7 @@ function buildHumanSkin(parent){
   geo.setAttribute('skinWeight',new THREE.BufferAttribute(decode(data.weights,Uint8Array),4,true));
   geo.setIndex(new THREE.BufferAttribute(decode(data.index,Uint16Array),1));
   geo.computeVertexNormals();
-  const mat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.73,metalness:0});
+  const mat=riderSurface(new THREE.MeshStandardMaterial({vertexColors:true,roughness:.48,metalness:0}),'human');
   const mesh=new THREE.SkinnedMesh(geo,mat),rest={},bones=[];
   for(const item of data.boneInfo){
     const bone=new THREE.Bone(),head=new THREE.Vector3(...item.head),tail=new THREE.Vector3(...item.tail);
@@ -25,6 +150,51 @@ function buildHumanSkin(parent){
   }
   parent.add(mesh);mesh.updateMatrixWorld(true);
   mesh.bind(new THREE.Skeleton(bones));mesh.frustumCulled=false;
+  const scalp=geo.attributes.position,scalpN=geo.attributes.normal,scalpC=geo.attributes.color;
+  const locks=[],lockColors=[],lockIndices=[],roots=[];
+  let seed=98731;
+  const random=()=>{seed=(1664525*seed+1013904223)>>>0;return seed/4294967296;};
+  const candidate=[];
+  for(let i=0;i<scalp.count;i++){
+    if(scalp.getZ(i)>.555&&scalp.getY(i)>.105&&scalpC.getX(i)<.16&&scalpC.getY(i)<.13&&scalpC.getZ(i)<.10)candidate.push(i);
+  }
+  for(let j=candidate.length-1;j>0;j--){const k=Math.floor(random()*(j+1));[candidate[j],candidate[k]]=[candidate[k],candidate[j]];}
+  for(const i of candidate){
+    const start=new THREE.Vector3().fromBufferAttribute(scalp,i);
+    if(roots.some(p=>p.distanceToSquared(start)<.00023))continue;
+    const n=new THREE.Vector3().fromBufferAttribute(scalpN,i).normalize();
+    // Swept direction follows the scalp from crown towards the nape.
+    const tangent=new THREE.Vector3(.24+.25*random(),.57,-.85);
+    tangent.addScaledVector(n,-tangent.dot(n)).normalize();
+    if(tangent.lengthSq()<.1)continue;
+    const right=tangent.clone().cross(n).normalize();
+    roots.push(start.clone());
+    const length=.021+.021*random(),width=.0032+.0032*random(),rise=.0025+.0038*random();
+    const base=locks.length/3,rows=7,cols=6;
+    const shade=.72+.36*random();
+    for(let row=0;row<rows;row++){
+      const t=row/(rows-1),center=start.clone().addScaledVector(tangent,length*(t-.30))
+        .addScaledVector(n,-.001+rise*Math.sin(Math.PI*t))
+        .addScaledVector(right,.004*Math.sin(t*Math.PI*.9));
+      // Lower both tips into the cap; wet tufts remain compact.
+      const taper=.17+.83*Math.sin(Math.PI*t);
+      for(let c=0;c<cols;c++){
+        const a=c/cols*Math.PI*2;
+        const q=center.clone().addScaledVector(right,width*taper*Math.cos(a))
+          .addScaledVector(n,width*taper*.37*Math.sin(a)).sub(rest.head.head);
+        locks.push(q.x,q.y,q.z);
+        lockColors.push(.024*shade,.012*shade,.0065*shade);
+        if(row<rows-1){const x=base+row*cols+c,y=base+row*cols+(c+1)%cols;lockIndices.push(x,y,x+cols,y,y+cols,x+cols);}
+      }
+    }
+    if(roots.length>=100)break;
+  }
+  const hairGeo=new THREE.BufferGeometry();
+  hairGeo.setAttribute('position',new THREE.Float32BufferAttribute(locks,3));
+  hairGeo.setAttribute('color',new THREE.Float32BufferAttribute(lockColors,3));
+  hairGeo.setIndex(lockIndices);hairGeo.computeVertexNormals();
+  const hair=new THREE.Mesh(hairGeo,new THREE.MeshStandardMaterial({vertexColors:true,roughness:.40,metalness:0,side:THREE.DoubleSide}));
+  hair.name='Swept wet hair locks';hair.frustumCulled=false;rest.head.bone.add(hair);
   const rigid=(name,p,q,scale=1)=>{const b=rest[name].bone;b.position.copy(p);b.quaternion.copy(q);b.scale.setScalar(scale);};
   const segment=(name,a,b)=>{const info=rest[name],delta=b.clone().sub(a),len=delta.length();
     const q=new THREE.Quaternion().setFromUnitVectors(info.dir.clone().normalize(),delta.clone().normalize());
@@ -77,7 +247,7 @@ function buildHumanSkin(parent){
       }
     }
   }
-  return {mesh,rest,rigid,segment,torsoMap,body,handPose,fingers};
+  return {mesh,hair,rest,rigid,segment,torsoMap,body,handPose,fingers};
 }
 // Metric rig adapted from the original open-ocean character.
 function buildSurfer(scene) {
@@ -119,13 +289,13 @@ function buildSurfer(scene) {
     const skin = toonMat(0xc88967);
     const suit = toonMat(0x23313b); // charcoal neoprene
     const suit2 = toonMat(0x24333e); // ink boardshorts
-    const dark = toonMat(0x171d29);
+    const dark = riderSurface(toonMat(0x15171b),'rubber');
     const white = toonMat(0xf2efe4);
     const hair = toonMat(0x4a3320);
-    const deck = toonMat(0xffdb52); // sunflower deck
-    const railc = toonMat(0xf64636); // dark rails
-    const slick = toonMat(0xff8732); // orange PE slick: visible at the apex of an invert
-    const fin = toonMat(0x29bcc3); // blue swim fins
+    const deck = riderSurface(toonMat(0xe8b82e),'deck'); // sunflower deck
+    const railc = riderSurface(toonMat(0xd83b27),'rail'); // dark rails
+    const slick = riderSurface(toonMat(0xd94a0b),'slick'); // orange PE slick: visible at the apex of an invert
+    const fin = riderSurface(toonMat(0x159aa6),'fin'); // blue swim fins
 
     // ---------- the board: bodyboard plan-form — wide rounded nose, rail taper, swallow tail ----------
     const mkBoardShape = () => {
@@ -170,7 +340,10 @@ function buildSurfer(scene) {
     boardMesh.position.y = 0.02;
     boardMesh.userData.nool = true;
     const boardSlick = new THREE.Mesh(mkBoard(0.01, 0.007, 0.968), [slick, slick]);
-    boardSlick.position.y = -0.016;
+    // The bottom cap of the deck reaches -.037 including its bevel.
+    // Place the PE slick below it instead of hiding the orange underside
+    // within the foam core when the board turns upside down.
+    boardSlick.position.y = -0.036;
     boardSlick.userData.nool = true;
     const noseBump = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 8), white);
     noseBump.scale.set(1.9, 0.32, 1.7);
@@ -463,7 +636,16 @@ function buildSurfer(scene) {
       // Short bodyboarding fin, not a dive fin: asymmetrical rounded trapezoid, rubber ribs.
       const finGroup = new THREE.Group();
       leg.lower.add(finGroup);
-      ball(dark, [0.045, 0.035, 0.085], [0, 0, 0.038], finGroup);
+      // A single contoured moulded pocket encloses the real foot, with
+      // a heel strap and a taper into the blade rather than stacked ovals.
+      const pocket=loft([
+        [-.056,.012,.028,.026],[-.027,.020,.050,.043],[.020,.026,.061,.059],
+        [.070,.025,.064,.059],[.123,.022,.062,.048],
+        [.177,.015,.043,.029],[.194,.008,.018,.012]
+      ],dark,finGroup);
+      pocket.position.x=-side*.039;
+      tubeLine([[-side*.039-.040,.031,-.019],[-side*.039-.024,.055,-.034],
+        [-side*.039,.066,-.038],[-side*.039+.024,.055,-.034],[-side*.039+.040,.031,-.019]],.006,dark,finGroup);
       const fs = new THREE.Shape();
       fs.moveTo(-0.037, 0);
       fs.quadraticCurveTo(-0.044, 0.06, -0.083, 0.124);
@@ -482,20 +664,21 @@ function buildSurfer(scene) {
       });
       fg.rotateX(Math.PI / 2);
       const flipper = new THREE.Mesh(fg, fin);
-      flipper.position.z = 0.045;
+      flipper.position.set(-side*.039,.001,.118);
+      flipper.scale.set(side,1,.90);
       finGroup.add(flipper);
       for (let i of [-1, 1])
         tubeLine(
           [
-            [i * 0.025, 0.006, 0.075],
-            [i * 0.056, 0.007, 0.15],
-            [i * 0.065, 0.006, 0.237],
+            [-side*.039+i*.025,.007,.148],
+            [-side*.039+i*.056,.008,.211],
+            [-side*.039+i*.065,.007,.291],
           ],
           0.002,
           dark,
           finGroup,
         );
-      ball(dark, [0.049, 0.033, 0.076], [0, 0.008, 0.061], finGroup);
+
       pairs.push({ side, arm, hand, fingers, thumb, leg, finGroup, grip:null });
     }
     riderGrp.userData.pairs = pairs;
@@ -537,7 +720,7 @@ function buildSurfer(scene) {
     const keep=new Set();
     riderGrp.userData.board.traverse(o=>keep.add(o));
     for(const pair of riderGrp.userData.pairs)pair.finGroup.traverse(o=>keep.add(o));
-    keep.add(human.mesh);
+    keep.add(human.mesh);keep.add(human.hair);
     riderGrp.traverse(o=>{if(o.isMesh&&!keep.has(o))o.visible=false;});
     riderGrp.userData.human=human;
   }
@@ -574,7 +757,7 @@ function buildSurfer(scene) {
     poseState.compression=mix(poseState.compression,Surf.clamp(compress),f);
     poseState.sway=mix(poseState.sway,air?0:-load*.108, f);
     poseState.fore=mix(poseState.fore,air?-.018:.083*drive+.038*wash-.055*cut,f);
-    const supportedArch=r.inTube?.34+.06*drive-.10*poseState.compression:.44+.12*drive-.16*poseState.compression;
+    const supportedArch=r.inTube?.36+.06*drive-.10*poseState.compression:.47+.12*drive-.16*poseState.compression;
     const desiredArch=wiped?-.36:air?.26+.19*invert-.12*aerialTuck+.40*spinTuck:Math.max(.10,supportedArch-.48*(r.duck||0)-(paddling?.17:0));
     poseState.arch=mix(poseState.arch,desiredArch,f);
     poseState.twist=mix(poseState.twist,-load*.52-.35*cut+.18*invert,f);
@@ -632,6 +815,11 @@ function buildSurfer(scene) {
     for(const p of riderGrp.userData.pairs){
       const s=p.side, leading=s===1,side=s===1?'l':'r';
       const shoulder=human?human.torsoMap('upperarm_'+side,torso):v(s*.174,.21,.35+.24).applyMatrix4(torso.matrix);
+      if(!air&&!wiped){
+        // Small shoulder blade protraction follows the hand loading the rail.
+        shoulder.z+=(leading?.012:-.014)*Math.abs(L)+.017*drive;
+        shoulder.y-=Math.max(0,s*L)*.016;
+      }
       const pressure=Surf.clamp(-L);
       // Lead hand rides the rounded nose and slides inboard/outboard as
       // elbow and shoulder load the rail. Trailing hand slides along its
@@ -663,7 +851,7 @@ function buildSurfer(scene) {
       p.hand.position.z=handEnd.distanceTo(elbow);
       // Wrists orient fingers towards the rail while fingers curl around it,
       // then open and fan out during a release. Palm is no longer a fist.
-      const wanted=leading? v(s*.34,-.12,.94):v(s*.82,-.12,.39);
+      const wanted=leading? v(s*.26,-.14,.97):v(s*.78,-.19,.46);
       wanted.lerp(v(s*.6,-.05,.8),leading?0:reach).normalize();
       if(human){
         human.segment('upperarm_'+side,shoulder,elbow);

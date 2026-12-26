@@ -27,3 +27,15 @@ the character is fully in opaque surf sportswear.
 The MakeHuman and MPFB programs themselves are GPL/AGPL; their CC0 graphics
 assets are separate. Only the art assets are incorporated here, not their
 program logic.
+
+## Wet rider art pass
+
+The rider's fabric, fitted cuffs/panels, stitching, zipper, wet skin,
+and wet hair are original procedural material fields authored in bind-pose
+coordinates. Six distinct Three.js standard PBR surfaces use local-space
+color, roughness and derivative-filtered micro-height/normal detail; no new
+third-party textures or licenses are required. The scalp locks are generated
+from the clothed CC0 head surface and parented to the existing head bone.
+The board's deck, rail and slick and the fin rubber/blade have separate
+physical material responses. Run `node test-rider-surface.cjs` to validate
+the material hooks, invariant bind-pose coordinates, geometry and attachments.

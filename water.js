@@ -148,6 +148,27 @@ function makePlungingSection(sea,z,time){
   return {l,cx,h,alpha,front,top,wedge,reach,point,join,R,curling,plunge,drop,pocketX:cx+pocketX,pocketFloor,pocketRoof,pocketWidth:Math.max(0,R-join)};
 }
 function buildWater(scene, mobile) {
+  const stride=2,flowW=Math.ceil(Surf.N/stride),flowH=Math.ceil(Surf.M/stride);
+  const flowData=new Uint8Array(flowW*flowH*4);
+  const currentMap=new THREE.DataTexture(flowData,flowW,flowH,THREE.RGBAFormat);
+  currentMap.magFilter=currentMap.minFilter=THREE.LinearFilter;
+  currentMap.wrapS=currentMap.wrapT=THREE.ClampToEdgeWrapping;
+  currentMap.generateMipmaps=false;currentMap.needsUpdate=true;
+  let previousSea=null,lastFlow=-1;
+  const encode=v=>Math.round(255*Surf.clamp(.5+v/12));
+  function updateFlow(sea){
+    if(previousSea===sea&&lastFlow===sea.time)return;
+    previousSea=sea;lastFlow=sea.time;
+    for(let j=0;j<flowH;j++)for(let i=0;i<flowW;i++){
+      const k=Math.min(Surf.M-1,j*stride)*Surf.N+Math.min(Surf.N-1,i*stride),q=4*(j*flowW+i);
+      const d=Math.max(.3,sea.depth[k]);
+      flowData[q]=encode((sea.main.u[k]+sea.side.u[k])/d);
+      flowData[q+1]=encode((sea.main.v[k]+sea.side.v[k])/d);
+      flowData[q+2]=Math.round(255*Surf.clamp(Math.max(0,-sea.side.u[k]/d)/3));
+      flowData[q+3]=Math.round(255*Surf.clamp(sea.foam[k]));
+    }
+    currentMap.needsUpdate=true;
+  }
   const shader = new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
     uniforms: {
@@ -155,6 +176,9 @@ function buildWater(scene, mobile) {
       rider: { value: new THREE.Vector3() },
       travel: { value: 0 },
       wake: { value: 1 },
+      flowMap: {value:currentMap},
+      flowBounds:{value:new THREE.Vector4(Surf.X0,Surf.Z0,1/(Surf.DX*stride*flowW),1/(Surf.DX*stride*flowH))},
+      flowTexel:{value:new THREE.Vector2(.5/flowW,.5/flowH)},
 
     },
     vertexShader: `
@@ -167,6 +191,7 @@ function buildWater(scene, mobile) {
  }`,
     fragmentShader: `
  uniform float time,travel,wake;
+ uniform sampler2D flowMap;uniform vec4 flowBounds;uniform vec2 flowTexel;
  uniform vec3 rider;
  varying vec3 p,n;
  varying vec2 vSurf, vFlow;
@@ -199,13 +224,25 @@ function buildWater(scene, mobile) {
  float nearFade=1.-smoothstep(12.,48.,d),fineFade=1.-smoothstep(4.,23.,d);
  // vFlow.x is real accumulated distance around the curling cross section.
  // This keeps fine ripples equally sized on the flats, face and lip.
- vec2 uv=vFlow+vec2(-time*1.36,-time*.32);
+ vec2 flowCoord=(vec2(p.x,-p.z)-flowBounds.xy)*flowBounds.zw+flowTexel;
+ vec4 current=texture2D(flowMap,flowCoord);
+ vec2 velocity=(current.rg-.5)*12.;
+ // The shallow-water current transports across and along the face.
+ // Add the local overturning component in curved arc coordinates, so
+ // the detail follows the crest into the falling lip. Sidewash naturally
+ // reverses or turns the texture direction through the wedge.
+ vec2 advection=velocity+vec2(.32+vSurf.y*1.38,.16);
+ advection=clamp(advection,vec2(-4.),vec2(5.));
+ float phase=fract(time*.71),phase2=fract(phase+.5);
+ float blendFlow=abs(phase*2.-1.);
+ vec2 uv=vFlow-advection*phase*1.12;
+ vec2 uv2=vFlow-advection*phase2*1.12+vec2(.61,.37);
  vec2 warp=vec2(brush(uv*vec2(.44,.31)),brush(uv*vec2(.37,.47)+19.))-0.5;
- vec2 flow=uv+warp*.76;
- vec3 wide=noiseGrad(flow*vec2(.62,1.34));
- vec3 mid=noiseGrad(flow*vec2(2.1,5.2)+warp*1.7);
- vec3 small=noiseGrad(flow*vec2(6.3,11.2)+warp*2.3);
- vec3 cap=noiseGrad(flow*vec2(16.,21.)+small.x*.56);
+ vec2 flow=uv+warp*(.46+.37*current.b);vec2 flow2=uv2+warp*(.46+.37*current.b);
+ vec3 wide=mix(noiseGrad(flow*vec2(.74,1.10)),noiseGrad(flow2*vec2(.74,1.10)),blendFlow);
+ vec3 mid=mix(noiseGrad(flow*vec2(2.5,3.5)+warp*1.2),noiseGrad(flow2*vec2(2.5,3.5)+warp*1.2),blendFlow);
+ vec3 small=mix(noiseGrad(flow*vec2(7.2,9.4)+warp*1.7),noiseGrad(flow2*vec2(7.2,9.4)+warp*1.7),blendFlow);
+ vec3 cap=noiseGrad(vFlow*vec2(17.,20.)+small.x*.56);
  // Slope perturbations use a basis attached to the actual curved surface;
  // the old world-X/Z perturbation was ineffective on the vertical face.
  vec3 tangent=normalize(cross(vec3(0.,0.,1.),norm)+vec3(.0001,0.,0.));
@@ -263,10 +300,10 @@ function buildWater(scene, mobile) {
  float wakeFoam=wake*smoothstep(-.28,.14,back)*(1.-smoothstep(1.7,5.8,back))*exp(-rail*5.);
  float froth=clamp(vSurf.x+wakeFoam*1.05+.92*clamp((p.x-13.35)*.85,0.,1.),0.,1.9);
  if(froth>.055){
- vec2 fuv=vFlow+vec2(-time*.55,time*.42);
+ vec2 fuv=uv*.96+vec2(.13,.29);vec2 fuv2=uv2*.96+vec2(.13,.29);
  vec2 fwarp=vec2(brush(fuv*2.4),brush(fuv*2.1+13.))-.5;
  fuv+=fwarp*.23;
- float foamPatch=mix(brush(fuv*3.9),mottling,.22),clump=mix(brush(fuv*12.6+foamPatch*.6),micro,.26);
+ float foamPatch=mix(mix(brush(fuv*3.9),brush(fuv2*3.9),blendFlow),mottling,.22),clump=mix(mix(brush(fuv*12.6+foamPatch*.6),brush(fuv2*12.6+foamPatch*.6),blendFlow),micro,.26);
  float bubbles=brush(fuv*31.+clump*.5),grain=brush(fuv*78.);
  float aeration=clamp(froth+.46*(foamPatch-.5)+.34*(clump-.5)+.16*(bubbles-.5),0.,2.);
  float foam=smoothstep(.19,.74,aeration);
@@ -282,7 +319,7 @@ function buildWater(scene, mobile) {
  }
  color*=1.-.18*wake*exp(-rel.x*rel.x*5.-rel.z*rel.z*1.9);
  color=mix(color,vec3(.69,.82,.90),1.-exp(-.000041*d*d));
- gl_FragColor=vec4(clamp(color,0.,1.),1.);
+ gl_FragColor=vec4(pow(max(color,vec3(0.)),vec3(2.2)),1.);
  }`,
   });
   function grid(nx, nz) {
@@ -330,11 +367,11 @@ function buildWater(scene, mobile) {
   // that disappears into its impact plume. The leading open shoulder is
   // entirely clear and the camera can never be covered by a near quad.
   const jetMat=new THREE.ShaderMaterial({side:THREE.DoubleSide,transparent:true,depthWrite:false,
-    uniforms:{time:{value:0}},
+    uniforms:{time:{value:0},rider:{value:new THREE.Vector3()},visibility:{value:1}},
     vertexShader:`attribute vec2 jetData;varying vec2 vJet;varying vec3 wp;varying float distanceToLens;
       void main(){vJet=jetData;wp=position;vec4 q=viewMatrix*vec4(position,1.);
         distanceToLens=-q.z;gl_Position=projectionMatrix*q;}`,
-    fragmentShader:`uniform float time;varying vec2 vJet;varying vec3 wp;varying float distanceToLens;
+    fragmentShader:`uniform float time,visibility;uniform vec3 rider;varying vec2 vJet;varying vec3 wp;varying float distanceToLens;
       float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
       float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
         return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
@@ -351,7 +388,10 @@ function buildWater(scene, mobile) {
         vec3 color=mix(vec3(.035,.40,.43),vec3(.94,.985,1.),clamp(aeration+.18*power,0.,1.));
         color*=.87+.23*fine;
         float a=power*coverage*edge*(.60+.36*t)*smoothstep(.55,1.55,distanceToLens);
-        if(a<.04)discard;gl_FragColor=vec4(color,a);
+        vec3 ray=rider-cameraPosition;float along=dot(wp-cameraPosition,ray)/max(.01,dot(ray,ray));
+        float nearPlayer=1.-smoothstep(.22,1.05,length(wp-cameraPosition-ray*clamp(along,0.,1.)));
+        a*=1.-visibility*.86*nearPlayer*smoothstep(-.01,.12,along)*(1.-smoothstep(.97,1.28,along));
+        if(a<.04)discard;gl_FragColor=vec4(pow(max(color,vec3(0.)),vec3(2.2)),a);
       }`
   });
   const jetMesh=new THREE.Mesh(jetGeo,jetMat);
@@ -367,10 +407,15 @@ function buildWater(scene, mobile) {
   const cloudStyle=new THREE.InstancedBufferAttribute(new Float32Array(cloudCount*4),4);
   cloudGeo.setAttribute('center',cloudCenter);cloudGeo.setAttribute('puff',cloudStyle);cloudGeo.instanceCount=cloudCount;
   const cloudMat=new THREE.ShaderMaterial({side:THREE.DoubleSide,transparent:true,depthWrite:false,
-    vertexShader:`attribute vec3 center;attribute vec4 puff;varying vec2 vPuffUV;varying float alpha,seed;
+    uniforms:{rider:{value:new THREE.Vector3()},visibility:{value:1}},
+    vertexShader:`attribute vec3 center;attribute vec4 puff;uniform vec3 rider;uniform float visibility;varying vec2 vPuffUV;varying float alpha,seed;
       void main(){
         vec4 view=viewMatrix*vec4(center,1.);
         vPuffUV=position.xy;seed=puff.w;alpha=puff.z*smoothstep(1.05,3.2,-view.z);
+        vec3 ray=rider-cameraPosition;float along=dot(center-cameraPosition,ray)/max(.01,dot(ray,ray));
+        float d=length(center-cameraPosition-ray*clamp(along,0.,1.));
+        float mask=(1.-smoothstep(.45,1.35,d))*smoothstep(-.02,.10,along)*(1.-smoothstep(.9,1.30,along));
+        alpha*=1.-visibility*.91*mask;
         if(alpha<.025){gl_Position=vec4(2.,2.,2.,1.);return;}
         view.xy+=position.xy*puff.xy;
         gl_Position=projectionMatrix*view;
@@ -390,7 +435,7 @@ function buildWater(scene, mobile) {
         float light=smoothstep(-.9,.8,p.y+.4*n);
         vec3 water=mix(vec3(.58,.76,.85),vec3(.995,1.,1.),.42+.58*light);
         water+=.15*(f-.5)+.12*(grit-.5);
-        gl_FragColor=vec4(water,a);
+        gl_FragColor=vec4(pow(max(water,vec3(0.)),vec3(2.2)),a);
       }`
   });
   const cloudMesh=new THREE.Mesh(cloudGeo,cloudMat);cloudMesh.frustumCulled=false;cloudMesh.renderOrder=3;face.mesh.add(cloudMesh);
@@ -398,8 +443,10 @@ function buildWater(scene, mobile) {
 
   const smooth=(a,b,x)=>{const t=Surf.clamp((x-a)/(b-a));return t*t*(3-2*t);};
   const update=(r,time)=>{
-    const sea=r.sea;
+    const sea=r.sea;updateFlow(sea);
     shader.uniforms.time.value=time;jetMat.uniforms.time.value=time;
+    const visibility=r.crash?0:1-sea.terminalFoam(r.x,r.z);
+    for(const m of [jetMat,cloudMat]){m.uniforms.rider.value.set(r.x,r.y+.30,-r.z);m.uniforms.visibility.value=visibility;}
     shader.uniforms.rider.value.set(r.x,r.y,-r.z);
     shader.uniforms.travel.value=r.vx/Math.max(4,r.speed);
     shader.uniforms.wake.value=r.air||r.crash?0:r.phase==='paddle'?.16:1;

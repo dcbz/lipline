@@ -6,7 +6,8 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
   const recoveryExtent=r.backflipRecovery?.8*Math.min(1,r.backflipRecovery/.25):0;
   const flipExtent=r.air&&r.airTrick==='backflip'?.45*Math.sin(Math.PI*Surf.clamp(r.trickProgress||0)):0;
   const framingExtent=Math.max(invertExtent,recoveryExtent,flipExtent);
-  const baseBack=(r.inTube?2.37:2.17)+(portrait?.17:0)+Math.min(.75,r.height*.23)+.55*framingExtent;
+  const narrow=portrait?Math.max(0,.66-aspect):0;
+  const baseBack=(r.inTube?2.37:2.17)+(portrait?.17+narrow*2.0:0)+Math.min(.75,r.height*.23)+.55*framingExtent;
   const baseSide=(r.inTube?.76:.67)-Surf.clamp(yaw,-.65,.65)*.19;
   const baseHeight=(r.inTube?.84:1.04)+Math.min(.45,r.height*.20);
   const tubeOff=Surf.clamp(r.x-sea.ridge(r.z),1.95,3.55);
@@ -133,7 +134,13 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
   // Look along the actual slant of the peeling crest. A fixed
   // world-Z target always looked out to the shoulder from a hollow:
   // it showed a flat side wall instead of the barrel's rounded exit.
-  const lookZ=r.z+dist,aimX=r.inTube?tubeLook(lookZ,.78):r.x-lateral*dist/back*.84+.08;
+  const lookZ=r.z+dist,subjectAim=r.x-lateral*dist/back*.84+.08;
+  const tubeAim=tubeLook(lookZ,.78);
+  // A tall phone viewport has a much narrower horizontal field of
+  // view. Keep the full body/board in the lower frame while preserving
+  // the downline window instead of aiming at the crest vanishing point.
+  const keepSubject=portrait?Surf.clamp((1-aspect)*1.35,.18,.74):0;
+  const aimX=r.inTube?tubeAim+(subjectAim-tubeAim)*keepSubject:subjectAim;
   const naturalY=r.y+.56+Math.min(.18,r.height*.1)-.40*framingExtent;
   const lookPocket=r.inTube&&surface.pocketAt?.(lookZ);
   const insideY=lookPocket&&lookPocket.width>1.3?lookPocket.floor+(lookPocket.roof-lookPocket.floor)*.43:sea.height(aimX,lookZ)+.90;
@@ -141,10 +148,10 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
   const target=V(aimX,aimY,-lookZ);
   // Use the projected rig bounds to keep the feet and board in frame,
   // including when the camera raises over a pitching lip.
-  let fov=portrait?68:59;
+  let fov=portrait?68:59;const maxFov=portrait?78+narrow*25:70;
   const framingCamera=new THREE.PerspectiveCamera(fov,aspect,.035,600);
   framingCamera.position.copy(position);
-  for(let i=0;i<3;i++){
+  for(let i=0;i<5;i++){
     framingCamera.lookAt(target);framingCamera.updateMatrixWorld(true);
     const framingPoints=anchors&&anchors.length>18?[0,1,2,3,4,5,8,9,10,11,12,13,17,18].map(i=>anchors[i]).filter(Boolean):points.slice(0,Math.min(points.length,6));
     const projected=framingPoints.map(q=>q.clone().project(framingCamera));
@@ -152,8 +159,8 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
     const minX=Math.min(...projected.map(p=>p.x)),maxX=Math.max(...projected.map(p=>p.x));
     const bottomMargin=.90-.16*framingExtent;
     const need=Math.max(Math.abs(minY)/bottomMargin,Math.abs(maxY)/.78,Math.abs(minX)/.88,Math.abs(maxX)/.88);
-    if(need>1.01&&fov<(portrait?78:70)){
-      fov=Math.min(portrait?78:70,Math.atan(Math.tan(fov*Math.PI/360)*need)*360/Math.PI);
+    if(need>1.01&&fov<maxFov){
+      fov=Math.min(maxFov,Math.atan(Math.tan(fov*Math.PI/360)*need)*360/Math.PI);
       framingCamera.fov=fov;framingCamera.updateProjectionMatrix();continue;
     }
     const scale=position.distanceTo(target)*Math.tan(framingCamera.fov*Math.PI/360);
@@ -168,8 +175,8 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
 }
 
 const BreakView = (() => {
-  function makeSpray(scene, mobile) {
-    const count = mobile ? 6800 : 13000;
+  function makeSpray(scene, mobile, gpuWave=false) {
+    const count = gpuWave?(mobile?3200:5500):(mobile?6800:13000);
     const g = new THREE.BufferGeometry();
     const a = new THREE.BufferAttribute(new Float32Array(count * 3), 3);
     const info = new THREE.BufferAttribute(new Float32Array(count * 2), 2);
@@ -208,7 +215,7 @@ const BreakView = (() => {
  if(core<.008)discard;
  float sparkle=exp(-dot(q-vec2(-.09,.12),q-vec2(-.09,.12))*20.);
  vec3 color=mix(vec3(.64,.84,.93),vec3(1.,.99,.95),.48+.52*sparkle);
- gl_FragColor=vec4(color,opacity*core);
+ gl_FragColor=vec4(pow(max(color,vec3(0.)),vec3(2.2)),opacity*core);
  }`,
     });
     const points = new THREE.Points(g, mat);
@@ -260,7 +267,7 @@ const BreakView = (() => {
       // The solid aerated roller is drawn by water.js. Spray adds only
       // fine ballistic droplets, stretched in the direction of travel.
       // Concentrate impact bursts near the contact line, not in mid-air.
-      for(let i=0;i<rate*2.9 && edges.length;i++){
+      for(let i=0;i<rate*2.9 && edges.length&&!gpuWave;i++){
         const [x,y,z,strength,q]=edges[(random()*edges.length)|0];
         if(q>2){
           const splash=random()<.13;
@@ -295,20 +302,22 @@ const BreakView = (() => {
     const scene = new THREE.Scene(),
       camera = new THREE.PerspectiveCamera(60, 1, 0.035, 600);
     scene.fog = new THREE.FogExp2(0xb4d4e6, 0.0031);
-    scene.add(new THREE.HemisphereLight(0xfff4e6, 0x6cadc8, 0.52));
-    const sun = new THREE.DirectionalLight(0xffd9ac, 1.17);
-    sun.position.set(6, 5, -6);
+    scene.add(new THREE.HemisphereLight(0xfff4e6, 0x7baac1, 0.70));
+    const sun = new THREE.DirectionalLight(0xffe1b8, 1.48);
+    sun.position.set(6.2, 3.4, -7.6);
     scene.add(sun);
-    const rim = new THREE.DirectionalLight(0xffe4c5, 0.42);
+    const rim = new THREE.DirectionalLight(0xffdec0, 0.51);
     rim.position.set(-4, 5, 3);
     scene.add(rim);
-    coast(scene);
+    await coast(scene);
+    const lighting=buildDaylight(renderer,mobile);
     const surface = buildWater(scene, mobile);
     const pose = buildSurfer(scene);
     pose.root.traverse(o=>o.layers.set(1));
     scene.traverse(o=>{if(o.isLight)o.layers.enable(1);});
     camera.layers.enable(1);
-    const spray = makeSpray(scene, mobile);
+    const gpuSpray=renderer.capabilities.isWebGL2&&renderer.capabilities.maxVertexTextures>0?buildGPUWaveSpray(scene,mobile):null;
+    const spray = makeSpray(scene, mobile,!!gpuSpray);
     function resize() {
       renderer.setPixelRatio(
         Math.min(devicePixelRatio, Math.sqrt((mobile ? 1300000 : 2550000) / (innerWidth * innerHeight))),
@@ -317,6 +326,7 @@ const BreakView = (() => {
       camera.aspect = innerWidth / innerHeight;
       camera.fov = camera.aspect < 1 ? 65 : 53;
       camera.updateProjectionMatrix();
+      lighting.resize();
     }
     addEventListener('resize', resize);
     resize();
@@ -328,6 +338,7 @@ const BreakView = (() => {
       chase = null;
     return (r, dt, menu) => {
       t += dt;
+      if(scene.userData.shoreline)scene.userData.shoreline.uniforms.time.value=t;
       const a = r.sea.sample(r.x, r.z);
       const snap = prev !== r;
       prev = r;
@@ -345,6 +356,7 @@ const BreakView = (() => {
       pose(r, pitch, bank, yaw);
       const edges = surface(r, t);
       spray(r, dt, edges, canvas.height);
+      if(gpuSpray)gpuSpray(r,dt,edges,canvas.height);
       chase=chooseChase(r,camera.aspect,yaw,dt,surface,snap?null:chase,pose.anchors());
       if(r.crash&&r.wipeBoard&&!r.wide){
         // Follow the expelled board from a dry vantage with a real
@@ -376,6 +388,7 @@ const BreakView = (() => {
         camera.position.set(r.x + 8, 16, -r.z + 6);
         camera.lookAt(r.x + 4, 1, -r.z - 5);
       }
+      lighting.begin();
       renderer.render(scene, camera);
       // Playability failsafe: dry geometry, the core rig, or several
       // hidden limbs require assist. An isolated dipping fin does not.
@@ -388,6 +401,7 @@ const BreakView = (() => {
         camera.layers.enable(0);
         renderer.autoClear=true;
       }
+      lighting.finish(camera);
     };
   }
   return { create };

@@ -15,7 +15,7 @@ function coast(scene) {
  vec3 d=normalize(dir);
  vec3 c=mix(vec3(.77,.86,.92),vec3(.14,.39,.73),pow(clamp(d.y+.07,0.,1.),.49));
  float sunDot=max(0.,dot(d,normalize(vec3(.62,.34,-.76))));
- c+=vec3(.50,.35,.19)*pow(sunDot,25.)+vec3(.9,.8,.55)*smoothstep(.9988,.9996,sunDot);
+ c+=vec3(.36,.23,.11)*pow(sunDot,23.)+vec3(.72,.49,.24)*pow(sunDot,280.)+vec3(3.1,2.5,1.65)*smoothstep(.99985,.99994,sunDot);
  // Broad cumulus clusters, billowing sunlit edges and shadowed bases.
  vec2 p=d.xz/max(.10,d.y+.07)*vec2(1.18,1.36);
  vec2 wind=vec2(fbm(p*.72+3.),fbm(p*.69+61.))-.5;
@@ -27,7 +27,7 @@ function coast(scene) {
  float shade=clamp(.52+(density-sunSide)*4.2+smoothstep(.48,.74,density)*.34,0.,1.);
  vec3 cloud=mix(vec3(.58,.71,.83),vec3(1.,.99,.97),shade);
  c=mix(c,cloud,cover);
- gl_FragColor=vec4(c,1.);}`,
+ gl_FragColor=vec4(pow(max(c,vec3(0.)),vec3(2.2)),1.);}`,
     }),
   );
   sky.frustumCulled = false;
@@ -73,8 +73,9 @@ function coast(scene) {
     for(let i=0;i<a.count;i++){
       const p=new THREE.Vector3().fromBufferAttribute(a,i),inner=p.clone().clampScalar(-.427,.427),n=p.clone().sub(inner);
       p.copy(inner).add(n.normalize().multiplyScalar(.073));
-      const chip=.015*Math.sin(p.x*37+p.y*43+p.z*29)+.009*Math.sin(p.x*61-p.y*47+p.z*57);
-      p.addScaledVector(n,chip);a.setXYZ(i,p.x,p.y,p.z);
+      const chip=.027*Math.sin(p.x*14+p.y*11+p.z*13)+.014*Math.sin(p.x*31-p.y*26+p.z*22);
+      const facet=.035*Math.sin(p.y*4+p.z*5);
+      p.addScaledVector(n,chip+facet);a.setXYZ(i,p.x,p.y,p.z);
     }
     g.computeVertexNormals();return g;
   }
@@ -94,7 +95,46 @@ function coast(scene) {
   roof.setIndex([0,4,5,0,5,1,1,5,2,2,5,4,2,4,3,3,4,0,0,1,2,0,2,3]);
   roof.computeVertexNormals();
   const stone=sandstoneMaterial();
+  const pending=[];
+  // Author-authored CC0 scan maps: sRGB albedo and linear tangent-space
+  // normal / roughness. Keep procedural fallback for offline/test loading.
+  function pbr(material,id,scale=1){
+    if(typeof document==='undefined')return;
+    const loader=new THREE.TextureLoader();
+    const task=Promise.all(['albedo','normal','roughness'].map(async key=>{
+      const tex=await loader.loadAsync('textures/'+id+'_'+key+'.webp');
+      tex.wrapS=tex.wrapT=THREE.RepeatWrapping;tex.anisotropy=4;
+      tex.magFilter=THREE.LinearFilter;tex.minFilter=THREE.LinearMipmapLinearFilter;
+      tex.encoding=key==='albedo'?THREE.sRGBEncoding:THREE.LinearEncoding;
+      if(id==='cliff')tex.repeat.set(1.55,1.45);return tex;
+    })).then(([albedo,normal,roughness])=>{
+      material.map=albedo;material.normalMap=normal;material.normalScale.set(scale,scale);
+      material.roughnessMap=roughness;material.roughness=1;material.needsUpdate=true;
+    }).catch(e=>console.warn('PBR fallback for '+id,e.message));
+    pending.push(task);
+  }
+  pbr(stone,'stone',.92);
 
+  // Break the repeating silhouette of rounded rocks/canopies so they
+  // read as natural fractured shapes rather than plastic spheres.
+  function weatherGeometry(g,amount,smooth=false){
+    const a=g.attributes.position;
+    for(let i=0;i<a.count;i++){
+      const x=a.getX(i),y=a.getY(i),z=a.getZ(i);
+      const f=1+amount*(.60*Math.sin(x*7.3+y*4.8+z*6.7)+.40*Math.cos(x*10.9-y*8.3+z*5.5));
+      a.setXYZ(i,x*f,y*f,z*f);
+    }
+    g.computeVertexNormals();
+    if(smooth){
+      const n=g.attributes.normal;
+      for(let i=0;i<a.count;i++){
+        const v=new THREE.Vector3().fromBufferAttribute(a,i).normalize();
+        n.setXYZ(i,v.x,v.y,v.z);
+      }
+      n.needsUpdate=true;
+    }
+  }
+  weatherGeometry(cliff,.18);weatherGeometry(rock,.22);weatherGeometry(leaf,.12,true);
   const groups = new Map(),
     obj = new THREE.Object3D();
   function put(g, x, y, z, w, h, d, color, rotation = 0, tilt = 0) {
@@ -103,7 +143,7 @@ function coast(scene) {
     obj.rotation.set(tilt, rotation, 0);
     obj.updateMatrix();
     if (!groups.has(g)) groups.set(g, []);
-    groups.get(g).push([obj.matrix.clone(), new THREE.Color(color).multiplyScalar(0.68 + random() * 0.43)]);
+    groups.get(g).push([obj.matrix.clone(), new THREE.Color(color).multiplyScalar(0.80 + random() * 0.22)]);
   }
   // Norfolk Island pines have open horizontal whorls; coastal gums
   // and banksia shrubs are asymmetrical rounded canopies instead.
@@ -178,23 +218,16 @@ function coast(scene) {
       const len = 1.3 + random() * 2.9;
       put(
         block,
-        16.3 + row * 0.27 + random() * 0.31,
-        row * 0.82 - 0.62,
+        16.18 + row * 0.26 + random() * 0.46,
+        row * 0.82 - 0.62 + (random()-.5)*.09,
         z + len * 0.5,
         3,
-        0.82,
-        len - 0.046,
-        (row===0?[0x685344,0x83664d,0x92704d]:[0xc18c5f,0xcda172,0xc88b56,0xd4aa7e])[Math.floor(random()*(row===0?3:4))],
+        0.80 + random()*.045,
+        len - (0.025+random()*.075),
+        (row===0?[0x9a9386,0xb2a395,0xc7b39c]:[0xf3debf,0xffedcc,0xe6d2bd,0xffefd9])[Math.floor(random()*(row===0?3:4))],
         random() * 0.04,
         random() * 0.04,
       );
-      // Warm irregular sandstone cap and thin weathering seams on the
-      // water-facing side. Keep the existing full breakwall geometry.
-      if(row>0){
-        put(box,14.77+row*.27, row*.82-.36,z+len*.51,.07,.056,len*.89,0xcda071,0,0);
-        put(box,14.74+row*.27,row*.82-.81,z+len*.50,.045,.045,len*.95,0x614939);
-        if(random()<.42)put(box,14.74+row*.27,row*.82-.62,z+len*.34,.045,.024,len*.48,0x9a6b4f);
-      }
       z += len;
     }
   }
@@ -207,7 +240,7 @@ function coast(scene) {
       0.76 + random(),
       0.5 + random(),
       1.4,
-      0x765744,
+      0xcbc1a8,
       random() * 4,
     );
     put(box, 17.1, 5.28, z, 0.074, 1.25, 0.074, 0xf9e2bc);
@@ -220,48 +253,119 @@ function coast(scene) {
   // A continuous coastal headland, not individual boulders in rows.
   // Cross sections share strip vertices; sandstone shelves rise out of
   // a pale pocket beach into a green cap with neighbourhood behind.
-  const terrainHeight=x=>6.4+8.3*Math.exp(-(((x+49)/32)**2))+5.2*Math.exp(-(((x-26)/29)**2))+1.3*Math.sin(x*.16)+.8*Math.sin(x*.29+.9);
-  const coastline=x=>183+Math.sin(x*.031)*13+Math.sin(x*.081+1.4)*4;
+  const terrainHeight=x=>8.2+13.7*Math.exp(-(((x+54)/39)**2))+8.5*Math.exp(-(((x-28)/31)**2))
+    +1.65*Math.sin(x*.145)+1.05*Math.sin(x*.293+.9)+.50*Math.sin(x*.78);
+  const coastline=x=>183+Math.sin(x*.031)*18+Math.sin(x*.073+1.4)*6+1.8*Math.sin(x*.19);
+  const sandWidth=x=>16.5+8.6*(.5+.5*Math.sin(x*.047+1.7))+3.2*Math.sin(x*.12+.5);
+  // World-space geological erosion: large headland coves and cut faces,
+  // irregular ledges, vertical joints, and smaller weathered detail. Each
+  // strip shares its vertices; no rows of isolated cubic rocks.
+  const noise=(x,y)=>{
+    const hash=(a,b)=>{const v=Math.sin(a*127.1+b*311.7)*43758.5453;return v-Math.floor(v);};
+    const i=Math.floor(x),j=Math.floor(y);let u=x-i,v=y-j;u=u*u*(3-2*u);v=v*v*(3-2*v);
+    return (hash(i,j)*(1-u)+hash(i+1,j)*u)*(1-v)+(hash(i,j+1)*(1-u)+hash(i+1,j+1)*u)*v;
+  };
+  const clamp=x=>Math.max(0,Math.min(1,x)),lerp=(a,b,t)=>a+(b-a)*t;
+  const cliffMaterial=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.93,side:THREE.DoubleSide,map:stone.map,bumpMap:stone.bumpMap,bumpScale:.18});
+  const beachMaterial=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.88,side:THREE.DoubleSide,map:stone.map,bumpMap:stone.bumpMap,bumpScale:.035});
+  const capMaterial=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1,side:THREE.DoubleSide,map:stone.map,bumpMap:stone.bumpMap,bumpScale:.11});
+  pbr(cliffMaterial,'cliff',1.18);pbr(beachMaterial,'sand',.55);
   function terrain(layer){
-    const near=layer===0,nx=near?121:81,nz=near?13:11,lo=-210,hi=105;
-    const pos=[],cols=[],uv=[],indices=[];
+    const near=layer===0,nx=near?241:101,sub=near?5:1,nz=near?12*sub+1:15,lo=-210,hi=105;
+    const pos=[],cols=[],uv=[],stripIndices=[[],[],[]];
+    const heights=[-.40,.015,.19,.21,.34,.43,.49,.64,.72,.85,.97,1.055,.95];
+    const depths=[-1,-.70,-.13,0,-.015,.11,.045,.17,.08,.22,.42,1.08,3.1];
     for(let i=0;i<nx;i++){
-      const x=lo+(hi-lo)*i/(nx-1);
-      const h=near?terrainHeight(x):16+6*Math.sin(x*.033+layer)+3*Math.sin(x*.081+layer*2)+2*Math.sin(x*.16);
-      const z=near?coastline(x):223+layer*39+Math.sin(x*.035+layer)*24+Math.sin(x*.08)*8;
+      const x=lerp(lo,hi,i/(nx-1));
+      const h=near?terrainHeight(x):20+9*Math.sin(x*.033+layer)+5*Math.sin(x*.082+layer*2)+2.8*Math.sin(x*.16);
+      const z=near?coastline(x):229+layer*46+Math.sin(x*.035+layer)*30+Math.sin(x*.075)*10;
       for(let j=0;j<nz;j++){
-        const f=j/(nz-1);
-        let yy,zz,c;
+        const f=j/(nz-1);let yy,zz,c,tx,ty;
         if(near){
-          // Beach, stepped cliff faces, overhang colour, green shoulder.
-          const levels=[-.38,.03,.12,.24,.39,.405,.58,.596,.78,.80,1.0,1.06,.94];
-          const depths=[-12,-8,-5,-2.8,-2.86,-1.9,-1.96,-1.20,-1.28,-.42,.3,8,24];
-          const colors=[0xfce1ae,0xfce1ae,0xf1cd94,0xd69a66,0xc17e50,0xf0b97e,0xb7784f,0xe7ab73,0xb47648,0xe1a46e,0x72944e,0x4f803e,0x678c4b];
-          yy=h*levels[j];if(j<3)yy=levels[j]*2;
-          zz=z+depths[j]+Math.sin(x*.31+j*.65)*.53+Math.sin(x*.84+j*.21)*.31;
-          c=new THREE.Color(colors[j]).multiplyScalar(.91+.12*Math.sin(x*.49+j*.7)+.07*Math.sin(x*.92+j));
+          const band=Math.min(11,Math.floor(j/sub)),u=j/sub-band;
+          const height=lerp(heights[band],heights[band+1],u),d=lerp(depths[band],depths[band+1],u);
+          const beach=j<=3*sub,grass=j>=10*sub;
+          if(beach){
+            const t=j/(3*sub);
+            yy=lerp(-.40,1.12,Math.pow(t,.82))+.11*Math.sin(x*.38+t*6)*t+.06*(noise(x*.9,t*9)-.5);
+            zz=z+sandWidth(x)*d;
+            const wet=clamp(t*2.4),a=new THREE.Color(0xc7b599),b=new THREE.Color(0xffe8c3);
+            c=a.lerp(b,wet).multiplyScalar(.91+.15*noise(x*.56,t*8));
+            tx=x/13.5+(noise(x*.047,0)-.5)*.18;ty=(1.12+zz-z)/10.5;
+          }else{
+            const ridge=noise(x*.24,height*5.2),crack=Math.pow(1-Math.abs(Math.sin(x*.44+noise(x*.075,height*2.1)*2.5)),7.);
+            const ledge=Math.sin(height*48+x*.054+noise(x*.13,height*3.2)*2.4);
+            const rough=(ridge-.5)*2.10+(noise(x*.83,height*18)-.5)*.83;
+            const footBlend=clamp((j-3*sub)/sub),cap=clamp((j-9.6*sub)/(2*sub));
+            yy=lerp(1.12,h*height,footBlend)+footBlend*(.19*Math.sin(x*.71+height*4.2)+.24*(noise(x*.38,height*8)-.5));
+            zz=z+sandWidth(x)*d+footBlend*(rough+crack*1.45+.29*ledge)*(1-.6*cap);
+            // Cliff scan already contains ochre strata; only subtly tint
+            // each outcrop and its eroded shadows, not uniformly orange.
+            if(grass)c=new THREE.Color(0xa1b65b).multiplyScalar(.72+.39*noise(x*.35,height*13));
+            else c=new THREE.Color(0xffffff).multiplyScalar(.84+.15*ridge+.05*ledge-.13*crack);
+            tx=x/13.5+(noise(x*.047,0)-.5)*.18;ty=yy/10.5;
+          }
         }else{
-          const ridge=Math.sin(Math.PI*Math.pow(f,.72));
-          yy=-1+h*ridge;zz=z+f*(55+layer*9);
-          c=new THREE.Color(layer===1?0x597b6c:0x6c8e9c).multiplyScalar(.88+.17*ridge+.07*Math.sin(x*.33+f*4));
+          const ridge=Math.sin(Math.PI*Math.pow(f,.72)),detail=noise(x*.15,f*6);
+          yy=-1+h*ridge+(detail-.5)*4*ridge;zz=z+f*(60+layer*11);
+          c=new THREE.Color(layer===1?0x597d70:0x789aa9).multiplyScalar(.82+.23*ridge+.12*detail);
+          tx=x*.145;ty=yy*.23+zz*.035;
         }
-        pos.push(x,yy,-zz);cols.push(c.r,c.g,c.b);uv.push(x*.145,yy*.23+zz*.035);
-        if(i<nx-1&&j<nz-1){const k=i*nz+j;indices.push(k,k+1,k+nz,k+1,k+nz+1,k+nz);}
+        pos.push(x,yy,-zz);cols.push(c.r,c.g,c.b);uv.push(tx,ty);
+        if(i<nx-1&&j<nz-1){const k=i*nz+j,m=near?(j<3*sub?0:j<10*sub?1:2):0;stripIndices[m].push(k,k+1,k+nz,k+1,k+nz+1,k+nz);}
       }
     }
-    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('color',new THREE.Float32BufferAttribute(cols,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(indices);g.computeVertexNormals();
-    const terrainMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1,side:THREE.DoubleSide,flatShading:false,emissive:near?0x3d2d1b:0x000000,emissiveIntensity:near?.25:0,map:near?stone.map:null,bumpMap:near?stone.bumpMap:null,bumpScale:.12});
-    const m=new THREE.Mesh(g,terrainMat);
-    m.name=near?'Continuous sandstone headland':'Atmospheric headland '+layer;scene.add(m);
+    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('color',new THREE.Float32BufferAttribute(cols,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+    const indices=stripIndices.flat();g.setIndex(indices);g.computeVertexNormals();
+    let material;
+    if(near){let offset=0;stripIndices.forEach((ix,k)=>{g.addGroup(offset,ix.length,k);offset+=ix.length;});material=[beachMaterial,cliffMaterial,capMaterial];}
+    else material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1,side:THREE.DoubleSide});
+    const m=new THREE.Mesh(g,material);m.name=near?'Continuous sandstone headland':'Atmospheric headland '+layer;scene.add(m);
   }
   terrain(2);terrain(1);terrain(0);
+  // The distant pocket beach has an irregular wet-sand edge. A narrow,
+  // animated swash lace visually connects the textured beach to the sea.
+  // It is outside the playable wedge, not an artificial obstacle.
+  {
+    const p=[],uv=[],ix=[],cols=241,rows=5;
+    for(let i=0;i<cols;i++){
+      const x=lerp(-210,105,i/(cols-1)),z=coastline(x),w=sandWidth(x);
+      const edge=z-w*.818+.25*Math.sin(x*.38)+.14*Math.sin(x*1.2);
+      for(let j=0;j<rows;j++){
+        const f=j/(rows-1);p.push(x,.025+f*.12,-(edge+(f-.50)*1.8));uv.push(x,f);
+        if(i<cols-1&&j<rows-1){let k=i*rows+j;ix.push(k,k+1,k+rows,k+1,k+rows+1,k+rows);}
+      }
+    }
+    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));
+    g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(ix);
+    const mat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,side:THREE.DoubleSide,
+      uniforms:{time:{value:0}},
+      vertexShader:`varying vec2 vUV;void main(){vUV=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+      fragmentShader:`uniform float time;varying vec2 vUV;
+      void main(){float x=vUV.x,f=vUV.y;
+        float tip=.43+.14*sin(x*.71-time*.58)+.09*sin(x*1.91+time*.72);
+        float edge=1.-smoothstep(.09,.23,abs(f-tip));
+        float breakup=.68+.19*sin(x*5.2+f*9.)+.12*sin(x*9.7-f*11.);
+        float opacity=edge*breakup*.68*smoothstep(.00,.10,f)*(1.-smoothstep(.8,1.,f));
+        gl_FragColor=vec4(.78,.88,.91,opacity);
+      }`});
+    const mesh=new THREE.Mesh(g,mat);mesh.name='Distant shoreline wash';mesh.renderOrder=1;scene.add(mesh);
+    scene.userData.shoreline=mat;
+  }
   for(let x=-163;x<53;x+=3.9){
     const z=coastline(x),h=terrainHeight(x);
-    if(random()<.36)put(rock,x,.45+random()*.25,z-5.4,1.4+random(),.65+random()*.44,1.1+random(),0xc39870,random()*.5);
-    bush(x,h*.98,z+1.5,1.05+random()*1.15);
-    if(random()<.52)tree(x+(random()-.5)*2,h*.99,z+5+random()*2,3.0+random()*5.5);
-    if(random()<.42&&x>-140)house(x+random()*1.4,h*.99,z+10+random()*5,4.9+random()*2.6);
-    if(random()<.66)bush(x,h*.99,z+9,1.5+random());
+    if(random()<.56){
+      const s=.5+random()*1.6;
+      put(cliff,x,.28+s*.29,z-sandWidth(x)*.25+s*.2,s*1.56,s*.80,s*.76,0xe7d5bb,random()*6.2,.4*(random()-.5));
+    }
+    if(random()<.55)for(let i=0;i<3;i++){
+      const s=.14+random()*.39;
+      put(cliff,x+(random()-.5)*2,.22+s*.18,z-sandWidth(x)*(.20+random()*.26),s*1.4,s*.65,s,0xd6c3a4,random()*6.2);
+    }
+    bush(x,h*.98,z+sandWidth(x)*.42,1.05+random()*1.15);
+    if(random()<.52)tree(x+(random()-.5)*2,h*.99,z+sandWidth(x)*.60+random()*3,3.0+random()*5.5);
+    if(random()<.42&&x>-140)house(x+random()*1.4,h*.99,z+sandWidth(x)*.85+random()*5,4.9+random()*2.6);
+    if(random()<.66)bush(x,h*.99,z+sandWidth(x)*.78,1.5+random());
   }
   // A small repeatable leaf albedo, modulated by the varied instance
   // tints, breaks up each stylized canopy with light and shadow foliage.
@@ -291,4 +395,5 @@ function coast(scene) {
     });
     scene.add(m);
   }
+  return Promise.all(pending);
 }

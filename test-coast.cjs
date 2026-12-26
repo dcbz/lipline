@@ -10,12 +10,14 @@ console.log('Textured sandstone blocks, weathered headland strata, finite instan
 const terrain=scene.children.filter(o=>o.name.includes('headland'));
 assert.equal(terrain.length,3,'connected headland and two atmospheric layers');
 const near=terrain.find(m=>m.name==='Continuous sandstone headland');
-assert.ok(near.material.map&&near.material.bumpMap&&near.geometry.index.count>5000);
+assert.ok(Array.isArray(near.material)&&near.material.length===3&&near.material.every(m=>m.map&&m.bumpMap)&&near.geometry.index.count>75000);
+assert.equal(near.geometry.groups.length,3,"wet/dry sand, exposed sandstone and green cap");
+assert.ok(near.geometry.groups.every(g=>g.count>0));
 assert.ok(near.geometry.attributes.normal.array.every(Number.isFinite));
 const roof=batch.find(m=>m.geometry.type==='BufferGeometry'&&m.geometry.attributes.position.count===6);
 assert.ok(roof&&roof.count>10,'sloping hipped roofs, not flat caps');
 const foliage=batch.find(m=>m.geometry.type==='IcosahedronGeometry');
 assert.ok(foliage&&foliage.material.map&&foliage.count>500,'batched textured foliage');
 const triangles=scene.children.reduce((n,m)=>n+(m.geometry.index?.count??m.geometry.attributes.position.count)/3*(m.count??1),0);
-assert.ok(triangles<440000&&batch.length<=8,'coast geometric cost remains near previous 396k triangle budget');
+assert.ok(triangles<500000&&batch.length<=8,'coast geometric cost remains within bounded coast triangle budget');
 console.log({triangles,coastalBatches:batch.length,terrains:terrain.length,hippedRoofs:roof.count,foliageClusters:foliage.count});

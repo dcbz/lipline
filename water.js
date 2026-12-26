@@ -229,27 +229,14 @@ function buildWater(scene, mobile) {
     const k=j*jetCols+i;jetIdx.push(k,k+1,k+jetCols,k+jetCols,k+1,k+jetCols+1);
   }
   jetGeo.setAttribute('position',jetPos);jetGeo.setAttribute('jetData',jetData);jetGeo.setIndex(jetIdx);
-  const jetMat=new THREE.ShaderMaterial({side:THREE.DoubleSide,transparent:true,depthWrite:false,
-    uniforms:{time:{value:0}},
-    vertexShader:`attribute vec2 jetData; varying vec2 vJet; varying vec3 world;
-      void main(){world=position;vJet=jetData;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}`,
-    fragmentShader:`uniform float time;varying vec2 vJet;varying vec3 world;
-      float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
-      float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
-        return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+1.),f.x),f.y);}
-      void main(){vec2 uv=vec2(world.z*3.9,world.y*1.6+time*4.2);
-        float strand=n(uv*vec2(3.5,.45)),cloud=n(uv*vec2(.8,1.9)),fine=n(uv*vec2(14.,8.));
-        float a=smoothstep(.25,.65,vJet.x)*smoothstep(.25,.67,.45*strand+.35*cloud+.20*fine);
-        a*=smoothstep(.02,.29,vJet.y)*(1.-.24*smoothstep(.78,1.,vJet.y));
-        if(a<.025)discard;
-        vec3 c=mix(vec3(.36,.60,.72),vec3(.97,1.,1.),smoothstep(.12,.78,.51*strand+.32*cloud+.17*fine+.14*vJet.y));
-        gl_FragColor=vec4(c,a*.90);}`
-  });
-  const jetMesh=new THREE.Mesh(jetGeo,jetMat);jetMesh.frustumCulled=false;jetMesh.renderOrder=2;face.mesh.add(jetMesh);
+  // Keep the sampled contact trajectory available for geometry QA;
+  // no visible planar alpha sheet (it looked like glass through the tube).
+  const jetMesh=new THREE.Mesh(jetGeo,new THREE.MeshBasicMaterial());
+  jetMesh.frustumCulled=false;jetMesh.visible=false;face.mesh.add(jetMesh);
   // Entrained air: tightly packed overlapping, expanding billows at the
   // impact line. Separate from fine ballistic spray and the falling jet.
   // Camera-facing quads avoid the small hardware point-size limit.
-  const cloudPerRow=12,cloudCount=jetRows*cloudPerRow;
+  const cloudPerRow=20,cloudCount=jetRows*cloudPerRow;
   const cloudGeo=new THREE.InstancedBufferGeometry();
   cloudGeo.setAttribute('position',new THREE.Float32BufferAttribute([-1,-1,0,1,-1,0,-1,1,0,1,1,0],3));
   cloudGeo.setIndex([0,1,2,2,1,3]);
@@ -260,7 +247,7 @@ function buildWater(scene, mobile) {
     vertexShader:`attribute vec3 center;attribute vec4 puff;varying vec2 vPuffUV;varying float alpha,seed;
       void main(){
         vec4 view=viewMatrix*vec4(center,1.);
-        vPuffUV=position.xy;seed=puff.w;alpha=puff.z*smoothstep(.7,2.75,-view.z);
+        vPuffUV=position.xy;seed=puff.w;alpha=puff.z*smoothstep(1.05,3.2,-view.z);
         if(alpha<.025){gl_Position=vec4(2.,2.,2.,1.);return;}
         view.xy+=position.xy*puff.xy;
         gl_Position=projectionMatrix*view;
@@ -274,12 +261,12 @@ function buildWater(scene, mobile) {
         vec2 p=vPuffUV;float n=noise(p*5.+seed*11.),f=noise(p*17.+seed*23.);
         float grit=noise(p*47.+seed*31.);
         float dist=length(p)+.23*(n-.5)+.12*(f-.5)+.035*(grit-.5);
-        float body=1.-smoothstep(.48,1.0,dist);
-        float a=alpha*body*(.68+.22*f+.10*grit);
+        float body=1.-smoothstep(.25,.96,dist);
+        float a=alpha*body*(.58+.28*f+.14*grit);
         if(a<.025)discard;
         float light=smoothstep(-.9,.8,p.y+.4*n);
         vec3 water=mix(vec3(.58,.76,.85),vec3(.995,1.,1.),.42+.58*light);
-        water+=.11*(f-.5)+.075*(grit-.5);
+        water+=.15*(f-.5)+.12*(grit-.5);
         gl_FragColor=vec4(water,a);
       }`
   });
@@ -360,11 +347,11 @@ function buildWater(scene, mobile) {
         for(const q of [2,4.5,7]){const x=cx+q;spray.push([x,sea.height(x,z)+.15,-z,l.endFoam,1.2]);}
       }
     }
-    // Place the sheet down the actual curled lip, ending exactly at the
-    // whitewater band. Stagger strands along the peeling axis.
-    jetMat.uniforms.time.value=time;
+    // Sample the falling trajectory from the actual curled lip to the
+    // whitewater band, then populate it with aerated packets.
     for(let j=0;j<jetRows;j++){
-      const z=r.z-12+j/(jetRows-1)*50,section=makePlungingSection(sea,z,time);
+      const rowStep=50/(jetRows-1);
+      const z=Math.floor((r.z-12)/rowStep)*rowStep+j*rowStep,section=makePlungingSection(sea,z,time);
       const {cx,R,alpha,wedge,l}=section,tip=section.point(.63,sea.height(cx+.63,z));
       const hitX=cx+R+.85,hitY=sea.height(hitX,z)+.12;
       const strength=alpha*smooth(.32,.88,section.plunge+.24*wedge)*smooth(.32,1.35,tip.y-hitY);
@@ -378,19 +365,32 @@ function buildWater(scene, mobile) {
         const phase=((time*(.65+seed*.40)+i*.618+z*.177)%1+1)%1;
         const lift=Math.sin(Math.PI*phase);
         const power=mass*(.65+.35*flicker);
+        if(i>=12){
+          // A succession of aerated packets falling from the actual lip
+          // toward the impact line. This has depth and ragged edges; the
+          // old connected alpha sheet appeared as a detached glass shard.
+          const f=((i-12+phase)/8);
+          const x=tip.x+(hitX-tip.x)*f+.07*Math.sin(z*13+f*14-time*12);
+          const y=tip.y+(hitY-tip.y)*f*f;
+          const radius=(.10+.13*seed+.09*f)*(.60+.55*power);
+          const opacity=power*(.66+.18*seed)*smooth(.06,.23,f)*(1-smooth(.86,1.,f));
+          cloudCenter.setXYZ(k,x,y,-z+(seed-.5)*.28);
+          cloudStyle.setXYZW(k,radius*.83,radius*1.52,opacity,seed);
+          continue;
+        }
         const tier=i%3; // contiguous white core, rising burst, diffuse mist
-        const dx=.08+seed*.44+phase*(.24+tier*.36+seed*.52);
-        const x=hitX+dx+(i%4-1.5)*.18;
-        const y=sea.height(x,z)+.08+power*(.17+tier*.32+(.22+tier*.53)*lift*(.64+.36*seed));
-        const radius=(.34+.23*seed+.17*phase)*(.56+.66*power)*(tier===2?.85:1);
-        const opacity=power*(tier===0?1.00:tier===1?.85:.55)*(.81+.19*lift)*smooth(.022,.11,phase)*(1-smooth(.85,1,phase));
-        cloudCenter.setXYZ(k,x,y,-z+(seed-.5)*.58);
-        cloudStyle.setXYZW(k,radius,radius*(.74+.40*seed),opacity,seed);
+        const dx=.10+seed*.38+phase*(.48+tier*.47+seed*.50);
+        const x=hitX+dx+(i%4-1.5)*.14;
+        const y=sea.height(x,z)+.06+power*(.10+tier*.31+(.16+tier*.58)*lift*(.60+.40*seed));
+        const radius=(.22+.18*seed+.16*phase)*(.68+.70*power)*(tier===2?.72:1);
+        const opacity=power*(tier===0?1.00:tier===1?.77:.33)*(.81+.19*lift)*smooth(.022,.11,phase)*(1-smooth(.85,1,phase));
+        cloudCenter.setXYZ(k,x,y,-z+(seed-.5)*.35+phase*(.11+tier*.13));
+        cloudStyle.setXYZW(k,radius*(tier===0?1.25:1),radius*(tier===0?.60:1.04+.35*seed),opacity,seed);
       }
 
       for(let i=0;i<jetCols;i++){
         const t=i/(jetCols-1),index=j*jetCols+i,
-          y=tip.y+(hitY-tip.y)*t,
+          y=tip.y+(hitY-tip.y)*t*t,
           x=tip.x+(hitX-tip.x)*t+.14*Math.sin(z*7.2+t*8-time*10)*Math.sin(t*Math.PI);
         jetPos.setXYZ(index,x,y,-z+.06*Math.sin(z*6.4+t*8));
         jetData.setXY(index,strength*flicker,t);

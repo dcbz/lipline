@@ -200,3 +200,7 @@ The coastal masonry now uses a beveled, chipped block mesh with tileable sedimen
 ### Water optics and riding refinement
 The surface uses measured arc length around each curved cross-section instead of an x-coordinate decal. Multi-scale analytic noise gradients perturb the actual tangent basis of the water, producing coherently flowing capillary ripples, sky/cloud reflections, Schlick Fresnel and microfacet sunlight. Foam uses turbulent grain, pores and opaque aeration instead of the large cellular outline pattern. The lip's foam density is tied to its physical tip location; the rising whitewater billows have finer breakup. Clear-water fragments skip foam shading.
 The rider's hands now align the anatomical palm and knuckle axes to the rail, the legs trail more naturally with lighter lateral separation, and the chest/head respond to measured water movement and the upcoming lip. Close-camera fallback samples additional shoulders only when normal lookahead is obstructed.
+
+### Breaking lip spray
+- Dynamic droplets are small in world space, are stretched along their projected motion, and slow under drag. A separate layered impact roller and rising whitewater packets follow the plunging trajectory. The old planar transparent curtain is retained only as diagnostic geometry, not drawn.
+- `node test-spray.cjs` checks particle size, finite ballistic coordinates, emission strength and restart reset for both quality modes. `node test-impact.cjs` checks both falling and impact packets along with the hollow air pocket. Visual QA still needs WebGL 2.

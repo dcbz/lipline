@@ -102,25 +102,45 @@ const BreakView = (() => {
     const info = new THREE.BufferAttribute(new Float32Array(count * 2), 2);
     g.setAttribute('position', a);
     g.setAttribute('drop', info);
-    const v = new Float32Array(count * 3);
+    const velocity = new THREE.BufferAttribute(new Float32Array(count * 3), 3);
+    g.setAttribute("velocity", velocity);
+    const v = velocity.array;
     const mat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
       uniforms: { pixels: { value: 800 } },
-      vertexShader: `attribute vec2 drop;varying float opacity; uniform float pixels;void main(){
+      vertexShader: `attribute vec2 drop;attribute vec3 velocity;
+ varying float opacity,elongation; varying vec2 axis; uniform float pixels;
+ void main(){
  vec4 p=modelViewMatrix*vec4(position,1.);
  gl_Position=projectionMatrix*p;
- gl_PointSize=clamp(drop.y*pixels/max(.1,-p.z),1.,64.);
- opacity=min(1.,drop.x*3.8)*smoothstep(.45,1.85,-p.z);
+ if(drop.x<=0.||p.z>=-.2){opacity=0.;elongation=1.;axis=vec2(0.,1.);gl_PointSize=1.;return;}
+ vec3 mv=mat3(modelViewMatrix)*velocity;
+ vec2 motion=mv.xy-mv.z*p.xy/p.z;
+ axis=length(motion)>.1?normalize(motion):vec2(0.,1.);
+ float diameter=drop.y*pixels/max(.2,-p.z);
+ elongation=1.+min(1.8,length(motion)*.115);
+ float size=diameter*elongation;
+ gl_PointSize=clamp(size,1.,18.);
+ opacity=smoothstep(0.,.22,drop.x)*smoothstep(.65,2.0,-p.z)*min(1.,size*size)*.91;
  }`,
-      fragmentShader: `varying float opacity;void main(){vec2 p=gl_PointCoord-.5;float d=length(p);
- float rough=.035*sin(26.*p.x+8.*p.y)+.026*sin(31.*p.y-7.*p.x);
- float core=1.-smoothstep(.24,.51,d+rough);
- vec3 color=mix(vec3(.64,.80,.91),vec3(1.,.99,.94),smoothstep(-.16,.36,p.y+.22*core));
- gl_FragColor=vec4(color,opacity*core);}`,
+      fragmentShader: `varying float opacity,elongation;varying vec2 axis;
+ void main(){
+ if(opacity<.008)discard;
+ vec2 p=gl_PointCoord-.5;
+ p.y=-p.y;
+ vec2 q=vec2(dot(p,vec2(axis.y,-axis.x))*elongation,dot(p,axis));
+ float d=length(q);
+ float core=1.-smoothstep(.24,.48,d);
+ if(core<.008)discard;
+ float sparkle=exp(-dot(q-vec2(-.09,.12),q-vec2(-.09,.12))*20.);
+ vec3 color=mix(vec3(.64,.84,.93),vec3(1.,.99,.95),.48+.52*sparkle);
+ gl_FragColor=vec4(color,opacity*core);
+ }`,
     });
     const points = new THREE.Points(g, mat);
     points.frustumCulled = false;
+    points.renderOrder=4;
     scene.add(points);
     let cursor = 0,
       prev;
@@ -128,7 +148,7 @@ const BreakView = (() => {
       const i = cursor++ % count;
       a.setXYZ(i, x, y, z);
       v.set([vx, vy, vz], i * 3);
-      info.setXY(i, 0.45 + Math.random() * 0.95, r);
+      info.setXY(i, 0.35 + Math.random() * 0.82, r);
     }
     return (r, dt, edges, px) => {
       if (prev !== r) {
@@ -139,7 +159,10 @@ const BreakView = (() => {
       for (let i = 0; i < count; i++) {
         if (info.getX(i) <= 0) continue;
         info.setX(i, info.getX(i) - dt);
-        v[3 * i + 1] -= dt * 9.81;
+        const drag=1/(1+dt*(.55+0.019/Math.max(.003,info.getY(i))));
+        v[3*i]*=drag;
+        v[3*i+2]*=drag;
+        v[3*i+1]=(v[3*i+1]-dt*9.81)*drag;
         for (let j = 0; j < 3; j++) a.array[3 * i + j] += dt * v[3 * i + j];
       }
       const random = Math.random,
@@ -161,31 +184,30 @@ const BreakView = (() => {
             0.002 + random() ** 3 * 0.016,
           );
         }
-      // Pitching lip throws water forward and downward. Larger clustered drops
-      // make a continuous white curtain; fine spray flies off its top.
-      for(let i=0;i<rate*2.6 && edges.length;i++){
+      // The solid aerated roller is drawn by water.js. Spray adds only
+      // fine ballistic droplets, stretched in the direction of travel.
+      // Concentrate impact bursts near the contact line, not in mid-air.
+      for(let i=0;i<rate*2.9 && edges.length;i++){
         const [x,y,z,strength,q]=edges[(random()*edges.length)|0];
         if(q>2){
-          // A plunging lip hits the flat: compact upward burst, then expanding
-          // aerated plume, with smaller fast droplets above the white roller.
-          const cloud=random()<.68;
-          dot(x+(random()-.5)*.95,y+random()*.40,z+(random()-.5)*.85,
-            .7+random()*3.8,(1.8+random()*(cloud?4.2:7.6))*strength,(random()-.5)*3.7,
-            (cloud?.11+random()*.27:.009+random()*.055)*Math.sqrt(strength));
+          const splash=random()<.13;
+          dot(x+(random()-.5)*.35,y+random()*.17,z+(random()-.5)*.40,
+            .8+random()*3.2,(2.8+random()*(splash?6.2:3.6))*strength,(random()-.36)*2.5,
+            (splash?.026+random()*.032:.004+random()**2*.023)*Math.sqrt(strength));
           continue;
         }
-        const core=q>.45&&random()<.65;
-        const size=core?.055+random()*.17:.008+random()**2*.046;
-        dot(x+(random()-.5)*.28,y+(random()-.5)*.18,z+(random()-.5)*.48,
-          .8+random()*2.2,core?-1.4-random()*2:random()*3.4-.5,-.6-random()*2.2,size*strength);
+        const falling=q>.45&&q<1&&random()<.68;
+        dot(x+(random()-.5)*.11,y+(random()-.5)*.10,z+(random()-.5)*.31,
+          .6+random()*2.1,falling?-.9-random()*2.7:random()*2.9-.35,(random()-.35)*2.0,
+          (.004+random()**2*.034)*Math.sqrt(strength));
       }
       for (let i = 0; i < rate * 0.75; i++) {
         const z = r.z + random() * 36;
         const h = r.sea.height(14.8, z);
         if (h < 0.36) continue;
-        dot(14.65, h, -z, -2 - random() * 3, random() * 6, random() * 2 - 1, 0.04 + random() * 0.17);
+        dot(14.65, h, -z, -2 - random() * 3, random() * 6, random() * 2 - 1, 0.005 + random() ** 2 * 0.042);
       }
-      info.needsUpdate = a.needsUpdate = true;
+      info.needsUpdate = a.needsUpdate = velocity.needsUpdate = true;
     };
   }
   async function create(canvas) {

@@ -8,17 +8,19 @@ function plungeControls(sea,z,time){
   const l=sea.lip(z),cx=l.x,h=l.h;
   const wedge=l.wedge,reach=l.reach;
   const strength=ss(.17,.67,l.b)*ss(.65,1.35,h);
-  const bank=Math.max(ss(-14.8,-6.5,cx),wedge*.84,l.closeout*.88);
+  const bank=Math.max(ss(-16.8,-7.5,cx),wedge*.84,l.closeout*.88);
   // Collapse the projecting lip as its own aerated roller grows.
   const broken=sea.terminalFoam(cx+2.4,z);
   const end=(1-ss(8.3,13.2,cx))*(1-l.endFoam*.82)*(1-broken*.96);
   const alpha0=strength*bank*end*ss(1.30,2.45,reach);
   const plunge=ss(-11,0,cx)*(1-ss(8.8,13,cx));
-  const targetR=clamp(reach*1.12+.43*plunge,2.85,5.42);
+  const targetR=clamp(Math.max(reach*1.12+.43*plunge,3.40+.55*strength+.24*wedge),2.85,5.42);
   const crown=1.59+.47*wedge+.18*l.closeout+.10*Math.sin(z*.43-time*.78);
   const available=h+crown*.56-sea.height(cx+targetR,z);
-  const drop=clamp(Math.min(.18+1.50*plunge*plunge+.32*wedge,available*.74),.18,1.84);
-  const room=available-drop;
+  const drop=clamp(Math.min(.22+.66*strength*bank+1.75*plunge*plunge+.40*wedge,available*.76),.22,2.45);
+  // Clearance is measured under the middle of the projecting roof,
+  // not the dropping tip alone; the tip may descend without extinguishing the barrel.
+  const room=available-drop*.82;
   const alpha=alpha0*ss(.02,.52,room);
   return {l,cx,h,wedge,reach,plunge,targetR,crown,drop,alpha,w:ss(.075,.73,alpha)};
 }
@@ -59,7 +61,7 @@ function makePlungingSection(sea,z,time){
   }
   const left=filtered(i),right=filtered(i+1),blend=k=>left[k]+(right[k]-left[k])*f;
   const alpha=blend(0),w=blend(1),targetR=blend(2),crown=blend(3),wedge=blend(4),reach=c.reach;
-  const join=1.20,leftQ=-2.65,crestQ=-.60,tipQ=.63,endQ=join;
+  const join=1.05,leftQ=-2.65,crestQ=-.60,tipQ=.63,endQ=join;
   const base=x=>sea.height(cx+x,z);
   const R=tipQ+(targetR-tipQ)*w;
   const crestX=crestQ*(1-w);
@@ -69,10 +71,63 @@ function makePlungingSection(sea,z,time){
   // At every overlapping x: floor <= underside <= upper. No self-crossing.
   const upper=x=>{
     const y0=base(x),t=clamp(Math.max(0,x)/Math.max(.63,R));
-    const crownY=h+crown*(.68+.72*Math.sin(Math.PI*t))-drop*ss(.39,1,t);
+    // A softly rounded lip cap joins the upper and lower skins with a
+    // vertical tangent instead of a thin folded knife edge.
+    const tipCap=.42*Math.sqrt(Math.max(0,1-t))*ss(.65,.94,t);
+    const crownY=h+crown*(.68+.72*Math.sin(Math.PI*t))-drop*(.60+.40*w)*ss(.60,1,t)+tipCap;
     const desired=x<0?y0+crown*.5*ss(-1.6,0,x):Math.max(crownY,y0+.24);
     return y0+(desired-y0)*w;
   };
+  function lowerSkin(x,f){
+    const lo=base(x),hi=upper(x);
+    // Continuous elliptical back wall and rounded overhanging nose.
+    const ellipse=Math.sqrt(Math.max(0,f*(2-f)))*(.90+.10*f);
+    const roundTip=1-.38*Math.sqrt(Math.max(0,1-f));
+    const blend=ss(.50,.88,f),hollow=ellipse+(roundTip-ellipse)*blend;
+    const separation=f+(hollow-f)*w;
+    return lo+(hi-lo)*separation;
+  }
+  // A hollow wave is a true C-shaped profile, not two monotone
+  // branches that meet at a knife-edge V. The inside skin turns briefly
+  // offshore from its floor junction, rises vertically and arcs back
+  // shoreward over the rider. Use two tangent-matched cubic segments,
+  // blended out for spilling (non-overturned) sections.
+  const roundness=ss(.46,.93,w)*ss(1.25,2.65,R-join);
+  const minX=join-Math.min(.84,.29*Math.max(0,R-join));
+  const floorJ=base(join),slope=(base(join+.12)-base(join-.12))/.24;
+  const wallY=Math.max(base(minX)+.12,Math.min(upper(minX)-.24,floorJ+.88+.28*w));
+  const tipY=upper(R),shoulderX=R-Math.min(.58,.19*Math.max(.1,R-join));
+  const cubic=(a,b,c,d,u)=>{
+    const v=1-u;return a*v*v*v+3*b*v*v*u+3*c*v*u*u+d*u*u*u;
+  };
+  function interior(t){
+    // t=0 is the falling tip; t=1 rejoins the actual solved face.
+    const tw=t+(.5-.5*Math.cos(Math.PI*t)-t)*w,x0=R+(join-R)*tw;
+    const y0=lowerSkin(x0,1-tw);
+    if(roundness<.0001)return {x:x0,y:y0};
+    const u=1-t;
+    let x,y;
+    if(u<.28){
+      const k=u/.28;
+      // First tangent follows the shared physical face; the inside wall
+      // goes offshore before turning vertically at the back of the tube.
+      x=cubic(join,join-.38,minX,minX,k);
+      y=cubic(floorJ,floorJ-Math.min(.1,slope)*.38,wallY-.34,wallY,k);
+    }else{
+      const k=(u-.28)/.72;
+      // The apex wraps overhead and comes down at the thick lip tip.
+      x=cubic(minX,minX,shoulderX,R,k);
+      y=cubic(wallY,wallY+1.6*w,tipY+1.08*w,tipY,k);
+    }
+    // The submerged face is unchanged. Keep the new inside branch under
+    // the top skin, with enough thickness to survive polygon sampling.
+    const clearance=.20*Math.sqrt(Math.max(0,1-u))*ss(0,.22,u);
+    y=Math.min(upper(x)-clearance,Math.max(base(x),y));
+    const bx=x0+(x-x0)*roundness,by=y0+(y-y0)*roundness;
+    // Clamp blended heights at the blended location as well.
+    return {x:bx,y:Math.max(base(bx),Math.min(upper(bx),by))};
+  }
+  const centre=interior(.36),pocketX=centre.x,pocketFloor=base(pocketX),pocketRoof=centre.y;
   function point(q,y0){
     if(q<=leftQ||q>=endQ||w<.0001)return {x:cx+q,y:y0};
     if(q<=crestQ){
@@ -84,19 +139,13 @@ function makePlungingSection(sea,z,time){
       const x=crestX+(R-crestX)*tw;
       return {x:cx+x,y:upper(x)};
     }
-    const t=(q-tipQ)/(endQ-tipQ),tw=t+(1-Math.cos(Math.PI*.5*t)-t)*w;
-    const x=R+(join-R)*tw;
-    const f=1-tw,lo=base(x),hi=upper(x);
-    // Keep a finite underside thickness right up to the rounded tip.
-    // Round the physical lip tip (vertical tangent on its inside).
-    const hollow=f<.62?.80*Math.pow(f/.62,.40):1-.20*Math.sqrt((1-f)/.38);
-    const separation=f+(hollow-f)*w;
-    return {x:cx+x,y:lo+(hi-lo)*separation};
+    const t=(q-tipQ)/(endQ-tipQ),p=interior(t);
+    return {x:cx+p.x,y:p.y};
   }
   let front=cx+join,top=h;
   front=Math.max(front,cx+R);
   for(let k=0;k<=22;k++)top=Math.max(top,upper(crestX+(R-crestX)*k/22));
-  return {l,cx,h,alpha,front,top,wedge,reach,point,join,R,curling,plunge,drop};
+  return {l,cx,h,alpha,front,top,wedge,reach,point,join,R,curling,plunge,drop,pocketX:cx+pocketX,pocketFloor,pocketRoof,pocketWidth:Math.max(0,R-join)};
 }
 function buildWater(scene, mobile) {
   const shader = new THREE.ShaderMaterial({
@@ -276,10 +325,37 @@ function buildWater(scene, mobile) {
     const k=j*jetCols+i;jetIdx.push(k,k+1,k+jetCols,k+jetCols,k+1,k+jetCols+1);
   }
   jetGeo.setAttribute('position',jetPos);jetGeo.setAttribute('jetData',jetData);jetGeo.setIndex(jetIdx);
-  // Keep the sampled contact trajectory available for geometry QA;
-  // no visible planar alpha sheet (it looked like glass through the tube).
-  const jetMesh=new THREE.Mesh(jetGeo,new THREE.MeshBasicMaterial());
-  jetMesh.frustumCulled=false;jetMesh.visible=false;face.mesh.add(jetMesh);
+  // The thin falling lip is real water, not an isolated glass slab.
+  // Render the connected ballistic trajectory as a ragged aerated sheet
+  // that disappears into its impact plume. The leading open shoulder is
+  // entirely clear and the camera can never be covered by a near quad.
+  const jetMat=new THREE.ShaderMaterial({side:THREE.DoubleSide,transparent:true,depthWrite:false,
+    uniforms:{time:{value:0}},
+    vertexShader:`attribute vec2 jetData;varying vec2 vJet;varying vec3 wp;varying float distanceToLens;
+      void main(){vJet=jetData;wp=position;vec4 q=viewMatrix*vec4(position,1.);
+        distanceToLens=-q.z;gl_Position=projectionMatrix*q;}`,
+    fragmentShader:`uniform float time;varying vec2 vJet;varying vec3 wp;varying float distanceToLens;
+      float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+      float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+        return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
+      void main(){
+        float t=vJet.y,power=smoothstep(.15,.65,vJet.x);
+        if(power<.03||distanceToLens<.55)discard;
+        // Broken vertical streamers flow down the falling front, not
+        // horizontal stripes painted across a transparent curtain.
+        vec2 uv=vec2(wp.z*5.8,wp.y*2.6+time*7.5);
+        float lobes=noise(uv*.7),ribbons=noise(uv*vec2(2.6,1.25)),fine=noise(uv*vec2(6.8,6.4));
+        float coverage=smoothstep(.20,.68,lobes*.52+ribbons*.32+fine*.16+power*.24);
+        float edge=smoothstep(0.,.085,t)*(1.-smoothstep(.82,1.,t));
+        float aeration=smoothstep(.15,.96,t)*.62+smoothstep(.38,.88,ribbons)*.34;
+        vec3 color=mix(vec3(.035,.40,.43),vec3(.94,.985,1.),clamp(aeration+.18*power,0.,1.));
+        color*=.87+.23*fine;
+        float a=power*coverage*edge*(.60+.36*t)*smoothstep(.55,1.55,distanceToLens);
+        if(a<.04)discard;gl_FragColor=vec4(color,a);
+      }`
+  });
+  const jetMesh=new THREE.Mesh(jetGeo,jetMat);
+  jetMesh.frustumCulled=false;jetMesh.renderOrder=2;face.mesh.add(jetMesh);
   // Entrained air: tightly packed overlapping, expanding billows at the
   // impact line. Separate from fine ballistic spray and the falling jet.
   // Camera-facing quads avoid the small hardware point-size limit.
@@ -323,7 +399,7 @@ function buildWater(scene, mobile) {
   const smooth=(a,b,x)=>{const t=Surf.clamp((x-a)/(b-a));return t*t*(3-2*t);};
   const update=(r,time)=>{
     const sea=r.sea;
-    shader.uniforms.time.value=time;
+    shader.uniforms.time.value=time;jetMat.uniforms.time.value=time;
     shader.uniforms.rider.value.set(r.x,r.y,-r.z);
     shader.uniforms.travel.value=r.vx/Math.max(4,r.speed);
     shader.uniforms.wake.value=r.air||r.crash?0:r.phase==='paddle'?.16:1;
@@ -333,7 +409,7 @@ function buildWater(scene, mobile) {
     for(let j=0;j<nz;j++){
       const v=j/(nz-1),z=start+v*(r.wide?68:41)+v**6*150;
       const section=makePlungingSection(sea,z,time),{l,cx,h,alpha,front,top,wedge}=section;
-      sections.push({z,front,top,alpha,cx});
+      sections.push({z,front,top,alpha,cx,pocketX:section.pocketX,pocketFloor:section.pocketFloor,pocketRoof:section.pocketRoof,pocketWidth:section.pocketWidth});
       const tip=section.point(.63,sea.height(cx+.63,z));
       const centralLo=Math.max(-112,Math.min(5,cx-6.5));
       const centralHi=Math.min(14.7,Math.max(centralLo+2,cx+10.0));
@@ -424,7 +500,7 @@ function buildWater(scene, mobile) {
       const z=Math.floor((r.z-12)/rowStep)*rowStep+j*rowStep,section=makePlungingSection(sea,z,time);
       const {cx,R,alpha,wedge,l}=section,tip=section.point(.63,sea.height(cx+.63,z));
       const hitX=cx+R+.85,hitY=sea.height(hitX,z)+.12;
-      const strength=alpha*smooth(.32,.88,section.plunge+.24*wedge)*smooth(.32,1.35,tip.y-hitY);
+      const strength=alpha*smooth(.43,.88,alpha)*(.69+.31*smooth(.08,.65,section.plunge+.35*wedge))*smooth(.34,1.35,tip.y-hitY);
       const flicker=.74+.26*Math.sin(z*2.3-time*4.2);
       // Dense confluence of aerated water in the pressure zone where the
       // jet reaches the flat. Phase each lobe independently, so it swells,
@@ -534,6 +610,14 @@ function buildWater(scene, mobile) {
     let i=0;while(i<sections.length-2&&sections[i+1].z<z)i++;
     const a=sections[i],b=sections[i+1]||a;
     return {front:Math.max(a.front,b.front),top:Math.max(a.top,b.top),alpha:Math.max(a.alpha,b.alpha)};
+  };
+  // Query measured interior chamber dimensions at the camera's
+  // longitudinal location, not an imaginary radius detached from the mesh.
+  update.pocketAt=z=>{
+    let i=0;while(i<sections.length-2&&sections[i+1].z<z)i++;
+    const a=sections[i],b=sections[i+1]||a,t=Surf.clamp((z-a.z)/Math.max(.001,b.z-a.z));
+    const mix=k=>a[k]+(b[k]-a[k])*t;
+    return {x:mix('pocketX'),floor:mix('pocketFloor'),roof:mix('pocketRoof'),width:mix('pocketWidth'),alpha:mix('alpha')};
   };
   // A folded barrel contains air under two surfaces: parity, not
   // simply "roof overhead". Exact point query also identifies immersed

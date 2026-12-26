@@ -7,17 +7,23 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
   const flipExtent=r.air&&r.airTrick==='backflip'?.45*Math.sin(Math.PI*Surf.clamp(r.trickProgress||0)):0;
   const framingExtent=Math.max(invertExtent,recoveryExtent,flipExtent);
   const baseBack=(r.inTube?2.37:2.17)+(portrait?.17:0)+Math.min(.75,r.height*.23)+.55*framingExtent;
-  const baseSide=(r.inTube?1.03:.67)-Surf.clamp(yaw,-.65,.65)*.19;
-  const baseHeight=(r.inTube?.87:1.04)+Math.min(.45,r.height*.20);
+  const baseSide=(r.inTube?.76:.67)-Surf.clamp(yaw,-.65,.65)*.19;
+  const baseHeight=(r.inTube?.84:1.04)+Math.min(.45,r.height*.20);
+  const tubeOff=Surf.clamp(r.x-sea.ridge(r.z),1.95,3.55);
+  const tubeLook=(z,bias=0)=>{
+    const pocket=surface.pocketAt?.(z);
+    return pocket&&pocket.width>1.3&&pocket.roof-pocket.floor>.8?
+      pocket.x+bias:sea.ridge(z)+tubeOff+bias;
+  };
   const subject=V(r.x,r.y+.35,-r.z+.05);
   const points=anchors&&anchors.length?anchors:[subject,V(r.x,r.y+.28,-r.z-.50),V(r.x,r.y+.22,-r.z+.27),V(r.x-.18,r.y+.19,-r.z),V(r.x+.18,r.y+.19,-r.z)];
-  const aheadZ=r.z+4.3,aheadX=r.x+Surf.clamp(r.vx*.16,-.5,.7);
+  const aheadZ=r.z+4.3,aheadX=r.inTube?tubeLook(aheadZ,.25):r.x+Surf.clamp(r.vx*.16,-.5,.7);
   const ahead=V(aheadX,sea.height(aheadX,aheadZ)+.55,-aheadZ);
   // Readability of the next section, not just a single ray to the rider.
   // Look through the breaking mouth into a 3-D window down the line.
   const viewWindow=[];
   for(const [dx,dy] of [[.4,1.25],[1.7,1.65],[3.1,.85]]){
-    const z=r.z+7.0,x=Math.min(13.9,r.x+dx);
+    const z=r.z+7.0,x=Math.min(13.9,r.inTube?tubeLook(z,dx*.62):r.x+dx);
     viewWindow.push(V(x,sea.height(x,z)+dy,-z));
   }
   // Collision checks are made against the folded mesh, not the heightmap
@@ -33,7 +39,8 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
     }
     return {total,core,visible,coreTotal};
   };
-  const nearAim=V(r.x,r.y+.58-.40*framingExtent,-r.z-2.35+1.04*framingExtent);
+  const aimZ=r.z+2.35-1.04*framingExtent;
+  const nearAim=V(r.inTube?tubeLook(aimZ,.12):r.x,r.y+.58-.40*framingExtent,-aimZ);
   function clearCone(p,aim=nearAim){
     const dir=aim.clone().sub(p).normalize(),right=V(dir.z,0,-dir.x).normalize();
     const up=right.clone().cross(dir).normalize();
@@ -58,8 +65,8 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
   let desired=null,best=Infinity,bestOcclusion=1,bestCore=99,bestAhead=true,bestCone=false;
   const anchor=V(r.x,r.y,-r.z);
   const history=previous&&previous.r===r?previous.offset:null;
-  function assess([back,side,lift,raise=true]){
-    const p=make(back,side,lift,raise);if(!legal(p))return;
+  function assess([back,side,lift,raise=true,explicit=null]){
+    const p=explicit||make(back,side,lift,raise);if(!legal(p))return;
     const height=p.y-r.y,offset=p.x-r.x;
     const continuity=history?p.clone().sub(anchor).distanceTo(history)*.23:0;
     const baseCost=Math.abs(back-baseBack)*.82+Math.abs(offset-baseSide)*.84+
@@ -72,11 +79,26 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
     // A clear core and near lens matter more than holding an exact offset.
     // Fins can dip into the water naturally; don't swing the camera for one
     // submerged fin at the end of a long bodyboarder pose.
-    const score=baseCost+n.visible/points.length*8.3+n.total/points.length*1.2+
+    const pocket=r.inTube&&surface.pocketAt?.(-p.z);
+    const outsidePocket=pocket&&pocket.width>1.6&&pocket.roof-pocket.floor>1.0&&
+      (Math.abs(p.x-pocket.x)>pocket.width*.46||p.y>pocket.roof+.1);
+    const score=baseCost+(outsidePocket?2.9:0)+n.visible/points.length*8.3+n.total/points.length*1.2+
       n.core/coreIndices.length*(r.air?25:16)+(blockedAhead?1.7:0)+hidden/viewWindow.length*2.9+(cone?0:10);
     if(score<best){best=score;desired=p;bestOcclusion=n.visible/points.length;bestCore=n.core;bestAhead=blockedAhead;bestCone=cone;}
   }
   for(const choice of choices)assess(choice);
+  if(r.inTube&&surface.pocketAt){
+    // Try positions actually inside the hollow, close behind the board,
+    // using the measured floor/roof. Keep visibility and dry-lens checks.
+    for(const back of [baseBack-.42,baseBack,baseBack+.39]){
+      const z=r.z-back,pocket=surface.pocketAt(z);
+      if(pocket.width<1.55||pocket.roof-pocket.floor<1.10)continue;
+      for(const side of [-.26,.14,.48]){
+        const x=pocket.x+side,y=pocket.floor+Math.min(.96,(pocket.roof-pocket.floor)*.47);
+        assess([back,x-r.x-baseSide,0,false,V(x,y,-z)]);
+      }
+    }
+  }
   // First try a lower shore-side camera inside the air pocket, with no
   // automatic lift, or a shorter trailing distance when the lip peels.
   if(bestCore>0||bestOcclusion>.1||bestAhead||!bestCone){
@@ -108,8 +130,15 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
   // Deeper lookahead is preserved by moving the target downline, not by
   // making the rider tiny at the far end of a side-on camera.
   const back=Math.max(1.4,position.z+r.z),lateral=position.x-r.x,dist=2.35+(portrait?.16:0)-1.04*framingExtent;
-  const aimX=r.x-lateral*dist/back*(r.inTube?.34:.84)+(r.inTube?.35:.08);
-  const target=V(aimX,r.y+.56+Math.min(.18,r.height*.1)-.40*framingExtent,-r.z-dist);
+  // Look along the actual slant of the peeling crest. A fixed
+  // world-Z target always looked out to the shoulder from a hollow:
+  // it showed a flat side wall instead of the barrel's rounded exit.
+  const lookZ=r.z+dist,aimX=r.inTube?tubeLook(lookZ,.78):r.x-lateral*dist/back*.84+.08;
+  const naturalY=r.y+.56+Math.min(.18,r.height*.1)-.40*framingExtent;
+  const lookPocket=r.inTube&&surface.pocketAt?.(lookZ);
+  const insideY=lookPocket&&lookPocket.width>1.3?lookPocket.floor+(lookPocket.roof-lookPocket.floor)*.43:sea.height(aimX,lookZ)+.90;
+  const aimY=r.inTube?naturalY*.48+insideY*.52:naturalY;
+  const target=V(aimX,aimY,-lookZ);
   // Use the projected rig bounds to keep the feet and board in frame,
   // including when the camera raises over a pitching lip.
   let fov=portrait?68:59;

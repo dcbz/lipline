@@ -12,7 +12,9 @@ for(const seed of [0,1,8,27,88]){
    let last=null,area=0,gap=0;
    for(let i=0;i<=72;i++){
     const q=.63+(s.join-.63)*i/72,p=s.point(q,sea.height(s.cx+q,z)),h=Math.max(0,p.y-sea.height(p.x,z));
-    if(last)area+=(last.h+h)*.5*Math.abs(p.x-last.x);
+    // Signed dx subtracts the curved offshore return rather than
+    // double-counting the pocket when the inner wall bends back.
+    if(last)area+=(last.h+h)*.5*(last.x-p.x);
     if(p.x-s.cx>=2.15&&p.x-s.cx<=3.25)gap=Math.max(gap,h);
     last={x:p.x,h};
    }
@@ -22,4 +24,4 @@ for(const seed of [0,1,8,27,88]){
 }
 const mean=a=>a.reduce((s,x)=>s+x,0)/a.length;const pct=(a,p)=>a.slice().sort((x,y)=>x-y)[Math.floor(a.length*p)];
 console.log({sections,areaMean:mean(areas),areaMedian:pct(areas,.5),area90:pct(areas,.9),widthMean:mean(widths),gapMean:mean(gaps),usable:over});
-if(!process.argv[2])assert.ok(mean(areas)>5.4&&pct(areas,.5)>5.7&&mean(widths)>2.8&&over>850,'genuine hollow area and rider-room, not a narrow falling lip');
+if(!process.argv[2])assert.ok(mean(areas)>6.7&&pct(areas,.5)>7.4&&mean(widths)>3.0&&over>1100,'genuine hollow area and rider-room, not a narrow falling lip');

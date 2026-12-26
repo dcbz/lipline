@@ -10,13 +10,16 @@ for(const type of ['forward','reverse']){
    r.t+=1/90;r.air=.2+i/90;r.airTrick=type;r.trickProgress=p;r.airStyle=.4+.18*arc;r.airYaw=(type==='forward'?-1:1)*2*Math.PI*ease;r.angle=.49*arc;r.airPitch=.2*arc;r.vy=5-10*p;
    pose(r,0,0,0);
    const hip=at('pelvis'),chest=at('spine_03'),ankles=['l','r'].map(s=>at('foot_'+s));
-   const m={height:ankles.reduce((a,v)=>a+v.y,0)/2,back:ankles.reduce((a,v)=>a+v.z,0)/2,arch:chest.y-hip.y};
+   const knees=['l','r'].map(s=>at('calf_'+s)),hips=['l','r'].map(s=>at('thigh_'+s));
+   const hinge=knees.map((k,j)=>{const a=k.clone().sub(hips[j]).normalize(),b=ankles[j].clone().sub(k).normalize();return {y:k.y-hips[j].y,z:k.z-hips[j].z,flex:a.angleTo(b)*180/Math.PI,sign:a.cross(b).x}});
+   const m={hinge,height:ankles.reduce((a,v)=>a+v.y,0)/2,back:ankles.reduce((a,v)=>a+v.z,0)/2,arch:chest.y-hip.y};
    if(i===0)entry=m;if(i===45)peak=m;if(i===90)exit=m;
    const now=['calf_l','calf_r','foot_l','foot_r','pelvis','spine_03'].map(at);
    if(prev)now.forEach((v,j)=>jump=Math.max(jump,v.distanceTo(prev[j])));
    prev=now;
  }
  console.log(type,{entry,peak,exit,jump});
- assert.ok(peak.height>entry.height+.25&&peak.back>entry.back+.18&&peak.arch>entry.arch+.045,'air spin pulls up both fins, knees and chest');
+ assert.ok(peak.height>entry.height+.17&&peak.back>entry.back+.18&&peak.arch>entry.arch+.045,'air spin pulls up both fins, knees and chest');
+ assert.ok(peak.hinge.every(k=>k.y<.06&&k.z<-.30&&k.flex>75&&k.flex<130&&k.sign>.70),'anatomical backward knee hinge, thigh trailing instead of lifting knees forward');
  assert.ok(Math.abs(exit.height-entry.height)<.18&&jump<.13,'smooth extension into landing');
 }

@@ -4,7 +4,7 @@ const keys = new Set(),
   input = {};
 let mouse = 0,
   mouseAt = -1000,
-  lip = false,
+  lip = false, lipPointer = -1,
   go = false,
   legs = false, legsTap = false, legsPointer = -1,
   playing = false;
@@ -58,7 +58,7 @@ function nextWave() {
   state = Line.startRide('wedge', state.wave + 1,1+((state.seed??state.wave)%65534));
   state.wide = wide;
   waveEnd = 0;
-  lip = legsTap = false;
+  lip = legsTap = false;lipPointer=-1;
 }
 function finish() {
   playing = false;
@@ -81,7 +81,7 @@ function resetControls() {
   simAccumulator = 0;
   keys.clear();
   tg.active = go = lip = legs = legsTap = false;
-  legsPointer = -1;
+  legsPointer = lipPointer = -1;
   tg.id = -1;
   tg.x = tg.y = mouse = 0;
   el('joy').hidden = true;
@@ -109,11 +109,11 @@ addEventListener('pointerdown', (e) => {
     button.setPointerCapture(e.pointerId);
     button.classList.add('dn');
     if (button.id === 'btnGo') go = true;
-    if (button.id === 'btnLip') lip = true;
+    if (button.id === 'btnLip') {lip = true;lipPointer=e.pointerId;}
     if (button.id === 'btnLegs') {legs = legsTap = true; legsPointer=e.pointerId;}
     if (button.id === 'btnR') nextWave();
     if (button.id === 'btnCam') state.wide = !state.wide;
-  } else if (e.pointerType === 'mouse') lip = true;
+  } else if (e.pointerType === 'mouse') {lip = true;lipPointer=e.pointerId;}
   else if (e.clientX < innerWidth * 0.55 && !tg.active) {
     Object.assign(tg, { id: e.pointerId, active: true, ox: e.clientX, oy: e.clientY, x: 0, y: 0 });
     const j = el('joy');
@@ -143,6 +143,7 @@ function release(e) {
     el('joy').hidden = true;
   }
   if (e.target.id === 'btnGo') go = false;
+  if(lipPointer===e.pointerId)lipPointer=-1;
   if (legsPointer === e.pointerId) {legs=false; legsPointer=-1; el('btnLegs').classList.remove('dn');}
   e.target.classList?.remove('dn');
 }
@@ -163,6 +164,7 @@ function controls() {
   input.boost = down('ShiftLeft', 'ShiftRight') || go;
   input.dive = keys.has('Space'); // a full down-stick must still climb, never duck-dive
   input.lip = lip;
+  input.lipHeld = keys.has('KeyE') || lipPointer>=0;
   input.legs = legs || keys.has('KeyF');
   input.legsTap = legsTap;
 }
@@ -177,7 +179,8 @@ function hud(r) {
   const lipButton=el('btnLip');
   lipButton.classList.toggle('ready',r.ramp>=0||(r.air>0&&!r.airTrick));
   lipButton.classList.toggle('air',r.air>0);
-  lipButton.textContent=r.air?(input.downFace?'ROLL':input.steer<-.32?'FWD 360':input.steer>.32?'REV 360':'INVERT'):'LIP';
+  lipButton.setAttribute('aria-pressed',String(input.lipHeld));
+  lipButton.textContent=r.air&&r.airTrick==='invert'&&!r.invertReleased?'RELEASE':r.air?(input.downFace?'ROLL':input.steer<-.32?'FWD 360':input.steer>.32?'REV 360':'INVERT'):'LIP';
   el('btnGo').textContent=r.phase==='paddle'?'PADDLE':'GO';
   const available=!r.crash&&(!r.phase||r.phase==='ride');
   const legButton=el('btnLegs');

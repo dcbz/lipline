@@ -337,7 +337,7 @@
           r.vz=Math.max(5.8,r.vz);
           r.vx=clamp(1.05+power*1.5+r.bottomDrive*.65+Math.max(0,r.vx)*.16,1.05,2.95);
           r.launchVx=r.vx;
-          r.airTrick='';r.trickStart=r.trickProgress=0;r.trickDone=false;
+          r.airTrick='';r.invertStage='';r.invertReleased=true;r.trickStart=r.trickProgress=0;r.trickDone=false;
           r.airYaw=r.airPitch=r.airStyle=r.airPop=0;
           if(sideRamp){r.sideArmed=false;r.clearSide=0;}
           if(endRamp)r.closeoutArmed=false;
@@ -384,10 +384,19 @@
             r.trickDuration=r.fullRide?desired:Math.min(desired,remaining*.83);
             r.trickDone=false;r.trickProgress=0;r.lip=0;
             r.entryRoll=r.angle;r.entryYaw=r.airYaw;r.entryPitch=r.airPitch;
+            if(trick==='invert'){
+              r.invertStage='enter';r.invertElapsed=0;r.invertReleased=!c.lipHeld;
+            }
           }
         } else {r.lip=0;}
       }
-      if(r.airTrick)r.cue=({invert:'INVERT',forward:'AIR FORWARD 360',reverse:'AIR REVERSE 360',roll:'BARREL ROLL'})[r.airTrick];
+      if(r.airTrick){
+        r.cue=({invert:'INVERT',forward:'AIR FORWARD 360',reverse:'AIR REVERSE 360',roll:'BARREL ROLL'})[r.airTrick];
+        if(r.airTrick==='invert'&&!r.invertReleased&&r.invertStage==='hold'){
+          const remaining=(r.vy+Math.sqrt(Math.max(0,r.vy*r.vy+19.62*Math.max(0,r.height))))/9.81;
+          r.cue=remaining<r.trickDuration*.47+.14?'RELEASE TO LAND':'HOLD INVERT';
+        }
+      }
       else r.cue='CHOOSE AIR TRICK';
     }
     r.x += r.vx * dt;
@@ -419,8 +428,32 @@
       r.angle=pop*1.86;
       r.airYaw=pop*.22;r.airPitch=pop*.22;r.airStyle=pop*.32;
       if(r.airTrick){
-        const p=clamp((r.air-r.trickStart)/r.trickDuration);
-        const eased=p*p*(3-2*p), arc=Math.pow(Math.sin(Math.PI*p),.82);
+        let p=clamp((r.air-r.trickStart)/r.trickDuration),arc=Math.pow(Math.sin(Math.PI*p),.82);
+        if(r.airTrick==='invert'&&r.invertStage){
+          // Enter, hold and return have independent clocks. A quick tap
+          // still performs an invert, but holding LIP freezes its apex
+          // pose; release starts recovery even if the rider has passed apex.
+          const dur=r.trickDuration,entryDur=dur*.43,minimumHold=dur*.10,returnDur=dur*.47;
+          const smooth=x=>{const q=clamp(x);return q*q*(3-2*q);};
+          r.invertElapsed+=dt;
+          if(!c.lipHeld)r.invertReleased=true;
+          if(r.invertStage==='enter'&&r.invertElapsed>=entryDur){
+            r.invertElapsed-=entryDur;r.invertStage='hold';
+          }
+          if(r.invertStage==='hold'&&r.invertReleased&&r.invertElapsed>=minimumHold){
+            // Do not subtract an arbitrary long hold from the return clock.
+            r.invertElapsed=0;r.invertStage='return';
+          }
+          if(r.invertStage==='return'&&r.invertElapsed>=returnDur){
+            r.invertStage='done';r.invertElapsed=returnDur;
+          }
+          if(r.invertStage==='enter'){
+            const u=clamp(r.invertElapsed/entryDur);p=.45*u;arc=smooth(u);
+          }else if(r.invertStage==='hold'){p=.50;arc=1;}
+          else if(r.invertStage==='return'){const u=clamp(r.invertElapsed/returnDur);p=.50+.50*u;arc=1-smooth(u);}
+          else{p=1;arc=0;}
+        }
+        const eased=p*p*(3-2*p);
         r.trickProgress=p;r.trickDone=p>=1;
         if(r.airTrick==='invert'){
           // A real invert is a layback: expose the slick to the sky, split fins,
@@ -452,7 +485,7 @@
           // beneath the surface or award a zero-length aerial.
           r.y = surface;
           r.height = r.air = r.roll = r.angle = r.vy = r.airPitch = r.airYaw = r.airStyle = r.airPop = 0;
-          r.airTrick='';r.trickDone=false;
+          r.airTrick='';r.invertStage='';r.trickDone=false;
           r.cool = 0.25;
           r.lineTarget = clamp(landingOff, 0.8, 9.8);
           return;
@@ -470,7 +503,7 @@
         r.lineTarget = clamp(landingOff,sea.lip(r.z).contact,foamLanding?9.7:6.05);
         r.vx*=.45;
         r.height = r.air = r.roll = r.angle = r.vy = r.airPitch = r.airYaw = r.airStyle = r.airPop = 0;
-          r.airTrick='';r.trickDone=false;
+          r.airTrick='';r.invertStage='';r.trickDone=false;
         r.cool = 0.5;
         r.land = 0.52;
         r.boost = clamp(r.boost + 0.26);

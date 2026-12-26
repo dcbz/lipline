@@ -9,7 +9,9 @@ function plungeControls(sea,z,time){
   const wedge=l.wedge,reach=l.reach;
   const strength=ss(.17,.67,l.b)*ss(.65,1.35,h);
   const bank=Math.max(ss(-14.8,-6.5,cx),wedge*.84,l.closeout*.88);
-  const end=(1-ss(8.3,13.2,cx))*(1-l.endFoam*.82);
+  // Collapse the projecting lip as its own aerated roller grows.
+  const broken=sea.terminalFoam(cx+2.4,z);
+  const end=(1-ss(8.3,13.2,cx))*(1-l.endFoam*.82)*(1-broken*.96);
   const alpha0=strength*bank*end*ss(1.30,2.45,reach);
   const plunge=ss(-11,0,cx)*(1-ss(8.8,13,cx));
   const targetR=clamp(reach*.99+.22*plunge,2.65,4.58);

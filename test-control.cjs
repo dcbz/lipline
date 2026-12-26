@@ -34,7 +34,7 @@ for (const key of Object.keys(spots)) for (const seed of [1, 2]) run(key, seed, 
 const raw = fs.readFileSync(__dirname+'/heat.js', 'utf8');
 const body = raw.slice(raw.indexOf('function controls()'),raw.indexOf('function hud('));
 const env = { keys:new Set(), input:{}, tg:{active:true,x:0,y:1}, mouse:0,mouseAt:-1000,
-  go:false,lip:false,legs:false,legsTap:false,Line:{clamp},performance:{now:()=>0} };
+  go:false,lip:false,lipPointer:-1,legs:false,legsTap:false,Line:{clamp},performance:{now:()=>0} };
 vm.createContext(env); vm.runInContext(body+'\nthis.map=controls;',env);
 env.map(); assert.equal(env.input.back,true);assert.equal(env.input.dive,false);
 env.tg.y=0;env.tg.x=0.03;env.map();assert.equal(env.input.steer,0);
@@ -43,4 +43,9 @@ env.tg.x=0;env.go=true;env.map();assert.equal(env.input.boost,true);assert.equal
 env.go=false;env.legs=true;env.legsTap=true;env.map();assert.equal(env.input.legs,true);assert.equal(env.input.legsTap,true);
 env.legs=false;env.legsTap=false;env.keys.add('KeyF');env.map();assert.equal(env.input.legs,true);
 env.keys.delete('KeyF');env.map();assert.equal(env.input.legs,false);
-console.log('Steering, release, seed stability, real touch control mapping OK');
+env.keys.add('KeyE');env.map();assert.equal(env.input.lipHeld,true);assert.equal(env.input.lip,false,'hold distinct from edge');
+env.keys.delete('KeyE');env.map();assert.equal(env.input.lipHeld,false);
+env.lipPointer=22;env.lip=true;env.map();assert.equal(env.input.lipHeld,true);assert.equal(env.input.lip,true);
+env.lip=false;env.map();assert.equal(env.input.lipHeld,true,'touch hold survives consumed edge');
+env.lipPointer=-1;env.map();assert.equal(env.input.lipHeld,false);
+console.log('Steering, release, seed stability, real touch/keyboard hold mapping OK');

@@ -691,12 +691,6 @@ function buildSurfer(scene) {
       // do not simply rotate an otherwise rigid prone body with the board.
       const extended=hip.clone().add(s>0?v(.32,.66,-.42):v(-.38,-.60,-.44));
       foot.lerp(extended,scissor);
-      if(spinTuck>.001){
-        // Normal bodyboard 360 tuck: draw ankles up toward the hips,
-        // narrow the legs and fold the knees, then extend for landing.
-        const tucked=hip.clone().add(v(s*.07,.49,-.43));
-        foot.lerp(tucked,spinTuck);
-        }
       if(wiped)foot.copy(hip.clone().add(v(s*.19,.25+.10*Math.sin(t*6+s),-.43+.13*Math.cos(t*5+s))));
       // Fins skim the moving face and knees flex when the rear foot would
       // otherwise bury itself unrealistically. Keep a small natural dip,
@@ -710,29 +704,49 @@ function buildSurfer(scene) {
         foot.y+=p.surfaceFlex;
       }else p.surfaceFlex=0;
       const legHint=v(s*(.105+invert*.10)+shift*.7,.125-.09*lift+.05*crouch+(air?.12:0)+kick*.5,-.59+fore*.4);
-      if(air&&['forward','reverse'].includes(r.airTrick))legHint.copy(hip.clone().add(v(s*.24,.66,.10)));
+      if(air&&['forward','reverse'].includes(r.airTrick))legHint.copy(hip.clone().add(v(s*.09,-.62,-.16)));
       if(wiped)legHint.copy(hip.clone().add(v(s*.26,-.10,-.29)));
       if(air&&r.airTrick==='invert'){
         // A constant non-collinear anatomical pole avoids a knee flipping
         // to the opposite solution while recovering from the wide scissor.
         legHint.copy(hip.clone().add(v(s*.53,.68,.12)));
       }
-      const [knee,ankle]=riderGrp.userData.ik(hip,foot,legHint,human?human.rest['thigh_'+side].dir.length()*.94:.355,human?human.rest['calf_'+side].dir.length()*.94:.373);
+      const thighLen=human?human.rest['thigh_'+side].dir.length()*.94:.355,shinLen=human?human.rest['calf_'+side].dir.length()*.94:.373;
+      let [knee,ankle]=riderGrp.userData.ik(hip,foot,legHint,thighLen,shinLen);
+      if(spinTuck>.001){
+        // Anatomical tuck: keep thighs trailing along the deck, knees
+        // slightly ventral (towards the water), and flex the shins BACK
+        // toward the dorsal side of the body. Blend directions, not joint
+        // positions, so the femur and tibia never shorten or hyperextend.
+        const thigh=knee.clone().sub(hip).normalize().lerp(v(s*.065,-.065,-1).normalize(),spinTuck).normalize();
+        const baseShin=ankle.clone().sub(knee).normalize();
+        const bent=v(s*.035,.98,.24).normalize();
+        const shin=baseShin.lerp(bent,spinTuck).normalize();
+        knee=hip.clone().addScaledVector(thigh,thighLen);
+        ankle=knee.clone().addScaledVector(shin,shinLen);
+      }
       riderGrp.userData.pose(p.leg,hip,knee,ankle);
       p.finGroup.position.z=ankle.distanceTo(knee);
       p.finGroup.quaternion.copy(p.leg.group.quaternion).multiply(p.leg.lower.quaternion).invert();
       p.finGroup.rotateY(Math.PI+s*.08+invert*s*.36);
       p.finGroup.rotateX(kick*2.1+.026+invert*s*.28-.72*lift-.22*aerialTuck-.48*spinTuck+s*L*.11);
-      if(scissor>.001){
+      if(Math.max(scissor,spinTuck)>.001){
         // Point the real fin down the extended shin, with its blade plane
         // following the leg instead of staying fixed to the board.
         const shin=ankle.clone().sub(knee).normalize(),normal=v(0,1,0);
-        normal.addScaledVector(shin,-normal.dot(shin)).normalize();
-        if(normal.lengthSq()>.001){
-          const right=normal.clone().cross(shin).normalize();
+        const lateral=v(1,0,0);
+        let right;
+        if(spinTuck>.001){
+          right=lateral.addScaledVector(shin,-lateral.dot(shin)).normalize();
+          normal.copy(shin).cross(right).normalize();
+        }else{
+          normal.addScaledVector(shin,-normal.dot(shin)).normalize();
+          right=normal.clone().cross(shin).normalize();
+        }
+        if(normal.lengthSq()>.001&&right.lengthSq()>.001){
           const desired=new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(right,normal,shin));
           const parentQ=p.leg.group.quaternion.clone().multiply(p.leg.lower.quaternion);
-          p.finGroup.quaternion.slerp(parentQ.invert().multiply(desired),scissor);
+          p.finGroup.quaternion.slerp(parentQ.invert().multiply(desired),Math.max(scissor,spinTuck));
         }
       }
       if(human){

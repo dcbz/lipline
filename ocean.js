@@ -261,13 +261,28 @@
         g = v - j;
       return (a[k] * (1 - f) + a[k + 1] * f) * (1 - g) + (a[k + N] * (1 - f) + a[k + N + 1] * f) * g;
     }
+    terminalAge(z){
+      // The closeout develops as the peeling packet reaches this row.
+      // The +15 m phase accounts for the paddle-in spawn ahead of the
+      // canonical crest; a distant terminal bank is initially clear water.
+      return this.time*9.36+15-z;
+    }
+    terminalProgress(z){
+      const arrival=ss(-4,6,this.terminalAge(z));
+      return arrival<.001?0:arrival*ss(-25,-15,this.ridge(z));
+    }
     terminalFoam(x,z){
       if(!this.terminalWall)return 0;
       const terminal=(this.spot.length-2.1)*9.36;
-      // Broad broken-water bank across every playable line, behind the
-      // final launch section. Smoothly rises and collapses offshore/shoreward.
-      const cross=ss(-30,-13,x);
-      return cross*ss(terminal+6,terminal+11.5,z)*(1-ss(terminal+17,terminal+30,z));
+      if(z<=terminal+6||z>=terminal+30)return 0;
+      const age=this.terminalAge(z);
+      const collapse=this.terminalProgress(z);
+      if(collapse<.001)return 0;
+      // Aeration begins AT the plunging lip and spreads across the flats,
+      // not a pre-existing white strip waiting at a fixed down-line point.
+      const origin=this.ridge(z)+3.2,spread=2.8+27*ss(-2,6,age);
+      const cross=ss(-30,-13,x)*(1-ss(spread,spread+3.5,Math.abs(x-origin)));
+      return collapse*cross*ss(terminal+6,terminal+11.5,z)*(1-ss(terminal+17,terminal+30,z));
     }
     terminalRoller(x,z){
       const foam=this.terminalFoam(x,z);
@@ -324,7 +339,7 @@
       // The bank at the end of each break steepens the whole remaining
       // crest simultaneously: first a last launchable lip, then a closeout.
       const terminal=(this.spot.length-2.1)*9.36;
-      const endFoam=ss(terminal+7,terminal+16,z)*(1-ss(terminal+34,terminal+55,z));
+      const endFoam=ss(terminal+7,terminal+16,z)*(1-ss(terminal+34,terminal+55,z))*(this.terminalWall?this.terminalProgress(z):1);
       const closeout=ss(terminal-2,terminal+4,z)*(1-.80*endFoam)*Math.max(.58,present);
       const b=clamp(base+wedge*.46+closeout*.48);
       const reach=Math.min(5.1,b*this.spot.hollow*(3.7+.31*h)+wedge*.92+closeout*.72)*(1-.73*endFoam);

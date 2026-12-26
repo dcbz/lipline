@@ -230,6 +230,16 @@ A full ride now has meaningful failures: missed takeoff, lingering under a pitch
 
 Both forward/reverse aerial 360s now lift and draw the ankles toward the hips, arch the chest and use a stable knee solver, followed by a landing extension. The actual WebGL game was playtested through a highline wipeout/resurface/automatic next-wave transition and the seeded paddle, closeout, reverse 360 and crash frames were visually inspected.
 
-`node test-ride-lifecycle.cjs` verifies catches, traversable seeded sections and terminal runout on seven seeds, four distinct wipeout paths, separated board, submerged/resurfaced player, and early forward/reverse 360 and terminal invert landings. `node test-air-spin-pose.cjs` tests the actual skinned rig through both spin curves (feet 0.28 m higher and 0.28 m nearer hips, chest arch +0.07 m). The terminal roller remains a game-scale closure on the shallow-water solution rather than a full three-dimensional breaking-wave simulation.
+`node test-ride-lifecycle.cjs` verifies catches, traversable seeded sections and terminal runout on seven seeds, four distinct wipeout paths, separated board, submerged/resurfaced player, and early forward/reverse 360 and terminal invert landings. `node test-air-spin-pose.cjs` tests the actual skinned rig through both spin curves (feet lift and move nearer the hips, with an arched chest). The terminal roller remains a game-scale closure on the shallow-water solution rather than a full three-dimensional breaking-wave simulation.
 
 `node test-wipe-rig.cjs` verifies the actual separated board world transform in 53 wipeout poses, including 29 submerged samples, a clean reattachment at the next paddle-in, and fully aerated terminal mesh coverage across the playable corridor (405/405 sampled vertices).
+
+
+### Held inverts, anatomical air-spin hinge and advancing closeout
+Press LIP/E to launch, then hold LIP/E in the air for an invert. A short tap still completes the usual invert. Holding maintains the full slick-up layback, and release triggers recovery; landing while held inverted causes a wipeout. The touch/keyboard hold state is separate from the one-shot launch edge, with release-to-land feedback.
+
+The forward and reverse air 360s now retain the thighs trailing the board and flex the shins in the anatomical backward direction. Femur and tibia lengths are fixed; directional blending returns to straight trim without a knee flip. The fins follow the flexed shin axis, rather than remaining flat relative to the board.
+
+The terminal roller no longer exists as a whitewater bank before the wave arrives. At each row, the advancing measured crest gates the onset of aeration, which starts ahead of that lip and expands laterally; as the roller develops, the overhanging lip retracts rather than continuing through the whitewater. The physical contact height and render share this roller closure. At a representative closeout row, five seeds reach 2.07–3.21 m curl projection, then collapse to 0.63 m as the row becomes fully aerated. The same seven seeded waves still catch and reach terminal runout, and a closeout invert remains possible.
+
+Run `node test-hold-invert.cjs`, `node test-air-spin-pose.cjs`, and `node test-terminal-collapse.cjs` for the dedicated regressions; live-game WebGL frames were inspected before and after collapse, at the held apex, and at the corrected reverse 360 pose.

@@ -221,12 +221,12 @@ const BreakView = (() => {
     renderer.outputEncoding = THREE.sRGBEncoding;
     const scene = new THREE.Scene(),
       camera = new THREE.PerspectiveCamera(60, 1, 0.035, 600);
-    scene.fog = new THREE.FogExp2(0xb4d4e6, 0.0048);
+    scene.fog = new THREE.FogExp2(0xb4d4e6, 0.0031);
     scene.add(new THREE.HemisphereLight(0xfff4e6, 0x6cadc8, 0.52));
     const sun = new THREE.DirectionalLight(0xffd9ac, 1.17);
     sun.position.set(6, 5, -6);
     scene.add(sun);
-    const rim = new THREE.DirectionalLight(0xd9ebff, 0.28);
+    const rim = new THREE.DirectionalLight(0xffe4c5, 0.42);
     rim.position.set(-4, 5, 3);
     scene.add(rim);
     coast(scene);

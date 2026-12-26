@@ -8,15 +8,25 @@ function coast(scene) {
       fragmentShader: `varying vec3 dir;
  float hash(vec2 p){vec3 q=fract(p.xyx*.1031);q+=dot(q,q.zyx+29.);return fract((q.x+q.y)*q.z);}
  float value(vec2 p){vec2 a=floor(p),b=fract(p);b=b*b*(3.-2.*b);return mix(mix(hash(a),hash(a+vec2(1,0)),b.x),mix(hash(a+vec2(0,1)),hash(a+1.),b.x),b.y);}
+ float fbm(vec2 p){
+   return value(p)*.55+value(p*2.03+13.)*.25+value(p*4.13+29.)*.13+value(p*8.17+41.)*.07;
+ }
  void main(){
  vec3 d=normalize(dir);
- vec3 c=mix(vec3(.98,.86,.75),vec3(.196,.501,.798),smoothstep(-.08,.25,d.y));
- float s=max(0.,dot(d,normalize(vec3(.62,.34,-.76))));
- c+=vec3(.51,.37,.22)*pow(s,22.);
- vec2 p=d.xz/max(.04,d.y)*vec2(1.6,2.6);
- float n=value(p)*.63+value(p*3.3)*.24+value(p*9.2)*.1+value(p*24.)*.06;
- vec3 cloud=mix(vec3(.82,.793,.79),vec3(1.,.942,.845),smoothstep(.62,.67,n));
- c=mix(c,cloud,smoothstep(.57,.607,n)*smoothstep(.045,.18,d.y));
+ vec3 c=mix(vec3(.77,.86,.92),vec3(.14,.39,.73),pow(clamp(d.y+.07,0.,1.),.49));
+ float sunDot=max(0.,dot(d,normalize(vec3(.62,.34,-.76))));
+ c+=vec3(.50,.35,.19)*pow(sunDot,25.)+vec3(.9,.8,.55)*smoothstep(.9988,.9996,sunDot);
+ // Broad cumulus clusters, billowing sunlit edges and shadowed bases.
+ vec2 p=d.xz/max(.10,d.y+.07)*vec2(1.18,1.36);
+ vec2 wind=vec2(fbm(p*.72+3.),fbm(p*.69+61.))-.5;
+ p+=wind*.77;
+ float n=fbm(p), larger=fbm(p*.53+13.);
+ float density=n*.72+larger*.23+value(p*16.1+37.)*.05;
+ float cover=smoothstep(.50,.555,density)*smoothstep(.035,.14,d.y);
+ float sunSide=fbm(p+vec2(.075,-.085));
+ float shade=clamp(.52+(density-sunSide)*4.2+smoothstep(.48,.74,density)*.34,0.,1.);
+ vec3 cloud=mix(vec3(.58,.71,.83),vec3(1.,.99,.97),shade);
+ c=mix(c,cloud,cover);
  gl_FragColor=vec4(c,1.);}`,
     }),
   );
@@ -73,7 +83,16 @@ function coast(scene) {
     block = hewnBlock(),
     cliff = new THREE.DodecahedronGeometry(1,1),
     rock = new THREE.DodecahedronGeometry(1, 0),
-    pine = new THREE.ConeGeometry(1, 1, 9);
+    pine = new THREE.ConeGeometry(1, 1, 8),
+    leaf = new THREE.IcosahedronGeometry(1,1),
+    roof = new THREE.BufferGeometry();
+  // A true sloping hipped roof with a low ridge; orientation is inherited
+  // from each house rather than a stack of rectangular blocks.
+  roof.setAttribute('position',new THREE.Float32BufferAttribute([
+    -.5,0,-.5,.5,0,-.5, .5,0,.5,-.5,0,.5,-.28,1,0,.28,1,0
+  ],3));
+  roof.setIndex([0,4,5,0,5,1,1,5,2,2,5,4,2,4,3,3,4,0,0,1,2,0,2,3]);
+  roof.computeVertexNormals();
   const stone=sandstoneMaterial();
 
   const groups = new Map(),
@@ -86,46 +105,73 @@ function coast(scene) {
     if (!groups.has(g)) groups.set(g, []);
     groups.get(g).push([obj.matrix.clone(), new THREE.Color(color).multiplyScalar(0.68 + random() * 0.43)]);
   }
-  function tree(x, y, z, h) {
-    put(box, x, y + 0.5 * h, z, 0.09, h, 0.09, 0x54332b);
-    for (let i = 0; i < 10; i++) {
-      const w = h * (0.192 - i * 0.015);
-      put(
-        pine,
-        x,
-        y + h * (0.21 + 0.079 * i),
-        z,
-        w,
-        h * 0.176,
-        w,
-        i % 2 ? 0x263932 : 0x354939,
-        i * 0.7,
-        random() * 0.13,
-      );
-      for (let j = 0; j < 5; j++) {
-        const a = j * 1.2566 + i * 1.73;
-        put(
-          rock,
-          x + Math.cos(a) * w * 0.71,
-          y + h * (0.181 + 0.079 * i),
-          z + Math.sin(a) * w * 0.71,
-          w * 0.52,
-          h * 0.031,
-          w * 0.42,
-          0x354934,
-          a,
-          0.18,
-        );
+  // Norfolk Island pines have open horizontal whorls; coastal gums
+  // and banksia shrubs are asymmetrical rounded canopies instead.
+  function tree(x,y,z,h,type=random()){
+    if(type<.52){
+      put(box,x,y+h*.48,z,.095+h*.018,h*.96,.095+h*.018,0x665346);
+      const wind=(random()-.5)*.38;
+      for(let i=0;i<8;i++){
+        const f=i/8,w=h*(.19*(1-f)+.024);
+        const cy=y+h*(.26+.083*i),cx=x+wind*f;
+        for(let k=0;k<4;k++){
+          const angle=k*Math.PI*.5+i*.83;
+          put(leaf,cx+Math.cos(angle)*w*.53,cy+(random()-.5)*h*.025,z+Math.sin(angle)*w*.53,
+            w*.61,h*(.025+.015*(1-f)),w*.48,[0x274b36,0x416344,0x31553d][(i+k)%3],angle,.10*(random()-.5));
+        }
+      }
+      put(pine,x+wind,y+h*.92,z,h*.037,h*.17,h*.037,0x365638);
+    }else{
+      put(box,x,y+h*.38,z,.12+h*.018,h*.76,.12+h*.018,type>.84?0x9d9480:0x675543,0,.13);
+      for(let k=0;k<7;k++){
+        const a=k*2.399,rad=h*(.13+.08*random()),yr=h*(.65+.24*random());
+        put(leaf,x+Math.cos(a)*rad,y+yr,z+Math.sin(a)*rad,
+          h*(.16+.05*random()),h*(.12+.045*random()),h*(.16+.06*random()),
+          [0x4d7048,0x677f4b,0x436c4b,0x83965d][k%4],a,.14);
       }
     }
   }
-  function house(x, y, z, w) {
-    put(box, x, y + 1.9, z, w, 4, w * 0.82, 0xf7dbab);
-    put(box, x, y + 4, z, w + 0.53, 0.44, w * 0.82 + 0.5, 0xa45b3d);
-    for (let i = 0; i < 4; i++)
-      for (let k = 0; k < 2; k++) {
-        put(box, x + (w * (i - 1.5)) / 4.7, y + 1 + k * 1.74, z - w * 0.41, 0.74, 1, 0.18, 0x29354a);
+  function bush(x,y,z,r){
+    for(let k=0;k<3;k++){
+      const a=k*2.1+random()*.6;
+      put(leaf,x+Math.cos(a)*r*.48,y+r*.18,z+Math.sin(a)*r*.48,
+        r*(.62+random()*.26),r*(.33+random()*.27),r*.66,[0x4d6e37,0x657e44,0x85934b][k],a,.10);
+    }
+  }
+  function house(x,y,z,w){
+    const d=w*(.63+random()*.27),floors=random()<.48?1:2,h=floors*1.73+.35;
+    const walls=[0xf4dfbd,0xece4d6,0xd5c7b3,0xebd9c5,0xe7e5db];
+    const roofs=[0xa85a45,0x795e58,0x846e63,0x625d56,0xb77451];
+    const wall=walls[Math.floor(random()*walls.length)],top=roofs[Math.floor(random()*roofs.length)];
+    const modern=random()<.30;
+    put(box,x,y+h*.50,z,w,h,d,wall);
+    if(modern){
+      put(box,x,y+h+.12,z,w+.36,.24,d+.35,0x7c766d);
+      put(box,x+w*.11,y+h+.55,z-d*.06,w*.54,.82,d*.54,wall);
+      put(box,x+w*.11,y+h+1.0,z-d*.06,w*.61,.15,d*.61,top);
+    }else{
+      put(roof,x,y+h,z,w+.58,.82+random()*.55,d+.58,top);
+      if(random()<.38)put(box,x+w*.28,y+h+.67,z+d*.14,.43,1.2,.48,0xe5d5b9);
+    }
+    // Street- and sea-facing glazing, with reveal and contrasting trim.
+    for(let k=0;k<floors;k++){
+      for(let i=0;i<3;i++){
+        const zx=z+d*(i-1)/3.2, yy=y+.87+k*1.73;
+        put(box,x-w*.5-.026,yy,zx,.085,1.07,d*.214,0xece5d5);
+        put(box,x-w*.5-.079,yy,zx,.07,.91,d*.177,0x38556a);
+        put(box,x-w*.5-.127,yy,zx,.052,.91,.048,0xadb9b8);
       }
+      for(let i=0;i<3;i++){
+        const xx=x+w*(i-1)/3.2,yy=y+.87+k*1.73;
+        put(box,xx,yy,z-d*.5-.056,w*.19,.94,.12,0x40596a);
+      }
+    }
+    if(floors>1){
+      const by=y+1.8;
+      put(box,x-w*.5-.43,by,z,.98,.17,d*.78,0xe3d9c6);
+      put(box,x-w*.5-.91,by+.84,z,.05,.063,d*.78,0xf1ecdf);
+      for(let i=0;i<5;i++)put(box,x-w*.5-.91,by+.43,z+d*.78*(i/4-.5),.055,.84,.055,0xdedbd0);
+    }
   }
   for (let row = 0; row < 7; row++) {
     for (let z = -20; z < 220;) {
@@ -165,37 +211,78 @@ function coast(scene) {
       random() * 4,
     );
     put(box, 17.1, 5.28, z, 0.074, 1.25, 0.074, 0xf9e2bc);
-    if (random() < 0.25) tree(19 + random() * 4, 4, z, 4 + random() * 7);
-    put(rock, 20, 4.4, z, 2.3, 1.35, 2.65, 0x838343, random());
+    if (random() < 0.20) tree(20 + random() * 5, 4.4, z, 4.5 + random() * 6);
+    if(random()<.73)bush(19.3+random()*2,4.8,z,1.1+random()*.5);
+    put(leaf,21,4.2,z,3.2,1.65,3.1,0x6b7746,random());
   }
   for (let i = 0; i < 3; i++) put(box, 17.1, 5.06 + i * 0.41, 97, 0.076, 0.061, 235, 0xfde8bb);
-  for (let z = 8; z < 207; z += 13) house(25, 4, z, 7 + random() * 5);
-  for (let x = -120; x < 44; x += 4) {
-    const z = 183 + Math.sin(x * 0.059) * 9,
-      h = 9 + 4 * Math.sin(x * 0.08);
-    // Layered headland with broad bedding shelves and smaller weathered blocks.
-    for(let row=0;row<4;row++){
-      const y=h*(.09+.18*row),w=6.3+random()*2.0;
-      put(cliff,x+random()*.8,y,z-row*.35,w,h*.19+1.25,7.8,[0xb98763,0xcd9b6e,0xa67555,0xd2a27b][row],random()*.28);
+  for (let z=7; z<207; z+=10+random()*7) house(25+random()*3,4.4,z,6.0+random()*5);
+  // A continuous coastal headland, not individual boulders in rows.
+  // Cross sections share strip vertices; sandstone shelves rise out of
+  // a pale pocket beach into a green cap with neighbourhood behind.
+  const terrainHeight=x=>6.4+8.3*Math.exp(-(((x+49)/32)**2))+5.2*Math.exp(-(((x-26)/29)**2))+1.3*Math.sin(x*.16)+.8*Math.sin(x*.29+.9);
+  const coastline=x=>183+Math.sin(x*.031)*13+Math.sin(x*.081+1.4)*4;
+  function terrain(layer){
+    const near=layer===0,nx=near?121:81,nz=near?13:11,lo=-210,hi=105;
+    const pos=[],cols=[],uv=[],indices=[];
+    for(let i=0;i<nx;i++){
+      const x=lo+(hi-lo)*i/(nx-1);
+      const h=near?terrainHeight(x):16+6*Math.sin(x*.033+layer)+3*Math.sin(x*.081+layer*2)+2*Math.sin(x*.16);
+      const z=near?coastline(x):223+layer*39+Math.sin(x*.035+layer)*24+Math.sin(x*.08)*8;
+      for(let j=0;j<nz;j++){
+        const f=j/(nz-1);
+        let yy,zz,c;
+        if(near){
+          // Beach, stepped cliff faces, overhang colour, green shoulder.
+          const levels=[-.38,.03,.12,.24,.39,.405,.58,.596,.78,.80,1.0,1.06,.94];
+          const depths=[-12,-8,-5,-2.8,-2.86,-1.9,-1.96,-1.20,-1.28,-.42,.3,8,24];
+          const colors=[0xfce1ae,0xfce1ae,0xf1cd94,0xd69a66,0xc17e50,0xf0b97e,0xb7784f,0xe7ab73,0xb47648,0xe1a46e,0x72944e,0x4f803e,0x678c4b];
+          yy=h*levels[j];if(j<3)yy=levels[j]*2;
+          zz=z+depths[j]+Math.sin(x*.31+j*.65)*.53+Math.sin(x*.84+j*.21)*.31;
+          c=new THREE.Color(colors[j]).multiplyScalar(.91+.12*Math.sin(x*.49+j*.7)+.07*Math.sin(x*.92+j));
+        }else{
+          const ridge=Math.sin(Math.PI*Math.pow(f,.72));
+          yy=-1+h*ridge;zz=z+f*(55+layer*9);
+          c=new THREE.Color(layer===1?0x597b6c:0x6c8e9c).multiplyScalar(.88+.17*ridge+.07*Math.sin(x*.33+f*4));
+        }
+        pos.push(x,yy,-zz);cols.push(c.r,c.g,c.b);uv.push(x*.145,yy*.23+zz*.035);
+        if(i<nx-1&&j<nz-1){const k=i*nz+j;indices.push(k,k+1,k+nz,k+1,k+nz+1,k+nz);}
+      }
     }
-    put(rock, x, h * 0.96, z, 7, 2.4, 7, 0x72763d, random());
-    if (random() < 0.53) tree(x, h + 1, z, 5 + random() * 8);
-    else house(x, h, z, 5 + random() * 6);
-    put(rock, x, -0.15, z - 9, 7, 1.33, 9, 0xfdd695, 0);
+    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('color',new THREE.Float32BufferAttribute(cols,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(indices);g.computeVertexNormals();
+    const terrainMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1,side:THREE.DoubleSide,flatShading:false,emissive:near?0x3d2d1b:0x000000,emissiveIntensity:near?.25:0,map:near?stone.map:null,bumpMap:near?stone.bumpMap:null,bumpScale:.12});
+    const m=new THREE.Mesh(g,terrainMat);
+    m.name=near?'Continuous sandstone headland':'Atmospheric headland '+layer;scene.add(m);
   }
-  // Distant, layered headlands behind the near sandstone and beach.
-  for(let layer=0;layer<2;layer++){
-    for(let x=-180;x<95;x+=8){
-      const z=226+layer*52+Math.sin(x*.024+layer)*15;
-      const h=14+11*Math.sin(x*.034+layer*.8)+6*Math.sin(x*.082+layer);
-      put(rock,x,h*.4,z,15,h,19,layer?0x557b91:0x557c75,random()*.6);
+  terrain(2);terrain(1);terrain(0);
+  for(let x=-163;x<53;x+=3.9){
+    const z=coastline(x),h=terrainHeight(x);
+    if(random()<.36)put(rock,x,.45+random()*.25,z-5.4,1.4+random(),.65+random()*.44,1.1+random(),0xc39870,random()*.5);
+    bush(x,h*.98,z+1.5,1.05+random()*1.15);
+    if(random()<.52)tree(x+(random()-.5)*2,h*.99,z+5+random()*2,3.0+random()*5.5);
+    if(random()<.42&&x>-140)house(x+random()*1.4,h*.99,z+10+random()*5,4.9+random()*2.6);
+    if(random()<.66)bush(x,h*.99,z+9,1.5+random());
+  }
+  // A small repeatable leaf albedo, modulated by the varied instance
+  // tints, breaks up each stylized canopy with light and shadow foliage.
+  function foliageMap(){
+    const size=128,data=new Uint8Array(size*size*4);
+    for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+      const u=x/size*Math.PI*2,v=y/size*Math.PI*2;
+      const c=.50+.18*Math.sin(u*7+Math.cos(v*5)*2.8)+.12*Math.sin(v*13+Math.sin(u*9)*2)+.11*Math.sin(u*27+v*19)+.07*Math.cos(u*51-v*39);
+      const f=Math.max(0,Math.min(255,Math.round(172+80*c)));const i=(y*size+x)*4;
+      data[i]=f;data[i+1]=Math.min(255,f+7);data[i+2]=f*.92;data[i+3]=255;
     }
+    const t=new THREE.DataTexture(data,size,size,THREE.RGBAFormat);
+    t.wrapS=t.wrapT=THREE.RepeatWrapping;t.magFilter=THREE.LinearFilter;t.minFilter=THREE.LinearMipmapLinearFilter;
+    t.generateMipmaps=true;t.encoding=THREE.sRGBEncoding;t.needsUpdate=true;return t;
   }
+  const foliage=new THREE.MeshStandardMaterial({map:foliageMap(),roughness:.98,flatShading:false});
   // Keep all batching: the textured stone uses one material and two draws.
   for (const [g, items] of groups) {
     const m = new THREE.InstancedMesh(
       g,
-      (g===block||g===cliff)?stone:new THREE.MeshStandardMaterial({ roughness: 1, flatShading: g!==pine }),
+      (g===block||g===cliff)?stone:g===leaf?foliage:new THREE.MeshStandardMaterial({ roughness: 1, flatShading: g!==pine&&g!==leaf&&g!==roof }),
       items.length,
     );
     items.forEach(([matrix, c], i) => {

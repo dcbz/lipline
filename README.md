@@ -204,3 +204,6 @@ The rider's hands now align the anatomical palm and knuckle axes to the rail, th
 ### Breaking lip spray
 - Dynamic droplets are small in world space, are stretched along their projected motion, and slow under drag. A separate layered impact roller and rising whitewater packets follow the plunging trajectory. The old planar transparent curtain is retained only as diagnostic geometry, not drawn.
 - `node test-spray.cjs` checks particle size, finite ballistic coordinates, emission strength and restart reset for both quality modes. `node test-impact.cjs` checks both falling and impact packets along with the hollow air pocket. Visual QA still needs WebGL 2.
+
+### Coastal environment
+The shoreline now uses a continuous textured sandstone and beach mesh with stepped bedding, two distant terrain layers, varied hipped and modern roofs, sea-facing glazing and balconies, and separate batched Norfolk pine, gum and scrub canopy geometry. A softly shaded procedural cloud field and warm fill light give depth without extra texture downloads. The coast test checks connected terrain, actual roof geometry, textured foliage, and a 440k input triangle ceiling (current coast: about 406k, versus 396k before).

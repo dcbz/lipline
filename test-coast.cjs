@@ -7,3 +7,15 @@ assert.ok(stone.every(o=>o.material.map.image.width===256&&o.material.bumpMap.im
 assert.ok(stone[0].material.map.image.data.some(v=>v<180));
 for(const mesh of batch){assert.ok(mesh.instanceMatrix.array.every(Number.isFinite));assert.ok(mesh.geometry.attributes.position.array.every(Number.isFinite));}
 console.log('Textured sandstone blocks, weathered headland strata, finite instanced coast',batch.length,'batches');
+const terrain=scene.children.filter(o=>o.name.includes('headland'));
+assert.equal(terrain.length,3,'connected headland and two atmospheric layers');
+const near=terrain.find(m=>m.name==='Continuous sandstone headland');
+assert.ok(near.material.map&&near.material.bumpMap&&near.geometry.index.count>5000);
+assert.ok(near.geometry.attributes.normal.array.every(Number.isFinite));
+const roof=batch.find(m=>m.geometry.type==='BufferGeometry'&&m.geometry.attributes.position.count===6);
+assert.ok(roof&&roof.count>10,'sloping hipped roofs, not flat caps');
+const foliage=batch.find(m=>m.geometry.type==='IcosahedronGeometry');
+assert.ok(foliage&&foliage.material.map&&foliage.count>500,'batched textured foliage');
+const triangles=scene.children.reduce((n,m)=>n+(m.geometry.index?.count??m.geometry.attributes.position.count)/3*(m.count??1),0);
+assert.ok(triangles<440000&&batch.length<=8,'coast geometric cost remains near previous 396k triangle budget');
+console.log({triangles,coastalBatches:batch.length,terrains:terrain.length,hippedRoofs:roof.count,foliageClusters:foliage.count});

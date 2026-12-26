@@ -542,7 +542,7 @@ function buildSurfer(scene) {
     riderGrp.userData.human=human;
   }
   const v = (...a) => new THREE.Vector3(...a);
-  let previous, poseState={load:0,reach:0,arch:0,twist:0,legs:0,sway:0,compression:0,fore:0,fin:0,look:0,heave:0}, lastT=0;
+  let previous, poseState={load:0,reach:0,arch:0,twist:0,legs:0,sway:0,compression:0,fore:0,fin:0,look:0,heave:0,boardClearance:0}, lastT=0;
   const smooth=(a,b,x)=>{const u=Surf.clamp((x-a)/(b-a));return u*u*(3-2*u);};
   const mix=(a,b,t)=>a+(b-a)*t;
   const draw=(r,pitch,bank,yaw) => {
@@ -576,8 +576,38 @@ function buildSurfer(scene) {
     poseState.fin=mix(poseState.fin,air?0:Math.abs(load)*.75+drive*.4,f);
     const L=poseState.load, reach=poseState.reach, lift=poseState.legs, shift=poseState.sway, crouch=poseState.compression, fore=poseState.fore;
     riderGrp.position.set(r.x,r.y+.105-.68*r.duck,-r.z);
-    riderGrp.rotation.set(-pitch-(r.airPitch||0),Math.PI-yaw-(r.surfaceAngle||0)-(r.airYaw||0),bank+r.angle,'YXZ');
+    // Match the actual planing surface over the board footprint. The
+    // broader, eased camera pose can lag the steep lip; measuring a
+    // fore/aft contact chord keeps the nose and tail aligned to water.
+    let boardPitch=pitch,boardBank=bank;
+    if(!air&&!r.crash&&r.duck<.12){
+      const face=yaw+(r.surfaceAngle||0),sin=Math.sin(face),cos=Math.cos(face);
+      const h=(u,v)=>r.sea.height(r.x+u*sin+v*cos,r.z+u*cos-v*sin);
+      const chordPitch=Math.atan2(h(.49,0)-h(-.39,0),.88);
+      const chordBank=-Math.atan2(h(0,.24)-h(0,-.24),.48);
+      boardPitch=mix(pitch,chordPitch,.72);
+      // Retain the rider's commanded rail pressure rather than snapping
+      // the board completely flat across the curved water.
+      boardBank=mix(bank,chordBank,.46)+.12*L;
+    }
+    riderGrp.rotation.set(-boardPitch-(r.airPitch||0),Math.PI-yaw-(r.surfaceAngle||0)-(r.airYaw||0),boardBank+r.angle,'YXZ');
     if(r.crash)riderGrp.rotation.z+=r.crash*7;
+    // The planing board sits on a local curved surface, not merely the
+    // height sampled at its centre. Prevent the deck from visibly
+    // sinking through the face when rail/pitch lag on a steep transition.
+    // A loaded rail can still be submerged slightly; air/duck physics
+    // retain their exact original root.
+    let clearance=0;
+    if(!air&&!r.crash&&r.duck<.12){
+      for(const [x,z] of [[-.23,.41],[.23,.41],[-.21,-.29],[.21,-.29],[0,.49],[0,-.32]]){
+        const q=v(x,.032,z).applyQuaternion(riderGrp.quaternion).add(riderGrp.position);
+        const penetration=r.sea.height(q.x,-q.z)-q.y;
+        clearance=Math.max(clearance,penetration-.025);
+      }
+      clearance=Surf.clamp(clearance,0,.22);
+    }
+    poseState.boardClearance=mix(poseState.boardClearance,clearance,clearance>poseState.boardClearance?Math.min(1,dt*24):f);
+    if(!air&&!r.crash&&r.duck<.12)riderGrp.position.y+=poseState.boardClearance;
     const torso=riderGrp.userData.torso;
     torso.position.set(shift,-.027*crouch+.018*drive,-.24+fore);
     torso.rotation.set(-poseState.arch,poseState.twist,-L*.39,'YXZ');
@@ -628,6 +658,16 @@ function buildSurfer(scene) {
       const foot=v(s*(.123+invert*(s>0?.30:.22)+.03*lift-.035*aerialTuck)+shift*.33+s*.035*poseState.fin,
         .095+kick+.46*lift+(!air?.11*poseState.fin*(s*L>0?.10:1)+.10*drive*(s===1?1:0)+.075*cut*(s===-1?1:0):0)+(.19*(1-recover)+invert*(s>0?.34:-.15)+.25*aerialTuck)*(air?1:0),
         (human?-1.08:-.951)+.29*lift+.035*poseState.fin+.17*invert*(s>0?1:-.45)+.20*aerialTuck);
+      // Fins skim the moving face and knees flex when the rear foot would
+      // otherwise bury itself unrealistically. Keep a small natural dip,
+      // and never change deliberate fin lifts or aerial poses.
+      if(!air&&!r.crash&&r.duck<.12&&lift<.1){
+        const q=foot.clone().applyQuaternion(riderGrp.quaternion).add(riderGrp.position);
+        const deficit=r.sea.height(q.x,-q.z)+.045-q.y;
+        const adjust=Surf.clamp(deficit/Math.max(.45,v(0,1,0).applyQuaternion(riderGrp.quaternion).y),0,.26);
+        p.surfaceFlex=snap?adjust:mix(p.surfaceFlex||0,adjust,Math.min(1,dt*15));
+        foot.y+=p.surfaceFlex;
+      }else p.surfaceFlex=0;
       const legHint=v(s*(.105+invert*.10)+shift*.7,.125-.09*lift+.05*crouch+(air?.12:0)+kick*.5,-.59+fore*.4);
       const [knee,ankle]=riderGrp.userData.ik(hip,foot,legHint,human?human.rest['thigh_'+side].dir.length()*.94:.355,human?human.rest['calf_'+side].dir.length()*.94:.373);
       riderGrp.userData.pose(p.leg,hip,knee,ankle);

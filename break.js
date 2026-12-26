@@ -2,9 +2,9 @@
 // It searches the actual folded-water triangles for a clear line of sight.
 function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
   const V=(x,y,z)=>new THREE.Vector3(x,y,z),sea=r.sea,portrait=aspect<1;
-  const baseBack=2.13+(portrait?.17:0)+Math.min(.75,r.height*.23);
-  const baseSide=(r.inTube?.83:.59)-Surf.clamp(yaw,-.65,.65)*.19;
-  const baseHeight=(r.inTube?.76:1.04)+Math.min(.45,r.height*.20);
+  const baseBack=(r.inTube?2.37:2.17)+(portrait?.17:0)+Math.min(.75,r.height*.23);
+  const baseSide=(r.inTube?1.03:.67)-Surf.clamp(yaw,-.65,.65)*.19;
+  const baseHeight=(r.inTube?.87:1.04)+Math.min(.45,r.height*.20);
   const subject=V(r.x,r.y+.35,-r.z+.05);
   const points=anchors&&anchors.length?anchors:[subject,V(r.x,r.y+.28,-r.z-.50),V(r.x,r.y+.22,-r.z+.27),V(r.x-.18,r.y+.19,-r.z),V(r.x+.18,r.y+.19,-r.z)];
   const aheadZ=r.z+4.3,aheadX=r.x+Surf.clamp(r.vx*.16,-.5,.7);
@@ -12,61 +12,97 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
   // Readability of the next section, not just a single ray to the rider.
   // Look through the breaking mouth into a 3-D window down the line.
   const viewWindow=[];
-  for(const [dx,dy] of [[0,1.25],[.9,1.65],[1.8,.85]]){
+  for(const [dx,dy] of [[.4,1.25],[1.7,1.65],[3.1,.85]]){
     const z=r.z+7.0,x=Math.min(13.9,r.x+dx);
     viewWindow.push(V(x,sea.height(x,z)+dy,-z));
   }
+  // Collision checks are made against the folded mesh, not the heightmap
+  // alone. Additionally reject a camera if the first 0.32 m of its optical
+  // cone collides with the water (a close crest can otherwise fill the view).
   const legal=p=>p.x<14.35&&p.y>sea.height(p.x,-p.z)+.25&&surface.dry(p);
-  const blocks=p=>points.reduce((n,t)=>n+(surface.rayBlocked(p,t)?1:0),0);
-  const make=(back,side,lift)=>{
+  const coreIndices=anchors&&anchors.length>18?[0,1,2,3,8,9,10,11,12,13]:points.map((_,i)=>i);
+  const coreSet=new Set(coreIndices),airPoints=points.map(p=>surface.pointAir?surface.pointAir(p):true);
+  const blocks=p=>{
+    let total=0,core=0,visible=0,coreTotal=0;
+    for(let i=0;i<points.length;i++)if(surface.rayBlocked(p,points[i])){
+      total++;if(coreSet.has(i))coreTotal++;if(airPoints[i]){visible++;if(coreSet.has(i))core++;}
+    }
+    return {total,core,visible,coreTotal};
+  };
+  const nearAim=V(r.x,r.y+.58,-r.z-2.35);
+  function clearCone(p,aim=nearAim){
+    const dir=aim.clone().sub(p).normalize(),right=V(dir.z,0,-dir.x).normalize();
+    const up=right.clone().cross(dir).normalize();
+    const end=p.clone().addScaledVector(dir,.30);
+    const spread=portrait?.20:.245;
+    for(const [x,y] of [[0,0],[-spread,0],[spread,0],[0,.16],[0,-.16]])
+      if(surface.rayBlocked(p,end.clone().addScaledVector(right,x).addScaledVector(up,y),null,.008))return false;
+    return true;
+  }
+  const make=(back,side,lift,raise=true)=>{
     const z=r.z-back,shelf=surface.shelfAt(z);
     const x=Math.min(14.05,r.x+baseSide+side);
-    let y=Math.max(r.y+baseHeight+lift,sea.height(x,z)+.62);
+    let y=Math.max(r.y+baseHeight+lift,sea.height(x,z)+.48);
     const p=V(x,y,-z);
-    // Lift above a crest rather than moving the camera way out to the side.
-    // The entire player should remain large, centred and visible.
-    if(!legal(p)){p.y=Math.max(y,shelf.top+.55,sea.height(x,z)+.74);}
-    if(!legal(p))p.y+=.65;
+    if(raise&&!legal(p)){p.y=Math.max(y,shelf.top+.55,sea.height(x,z)+.65);}
+    if(raise&&!legal(p))p.y+=.65;
     return p;
   };
   const choices=[[baseBack,0,0],[baseBack-.40,.10,0],[baseBack+.22,.22,.10],[baseBack-.65,.40,.12],
     [baseBack,.27,.32],[baseBack+.35,.42,.50],[baseBack,.66,.62],[baseBack+.58,.36,.72],
     [baseBack,.85,.02],[baseBack,1.24,.04],[baseBack,1.65,.06],[baseBack,1.05,.45],[baseBack+.7,1.25,.85],[baseBack,1.7,1.35],[3.0,2.2,2.2]];
-  let desired=null,best=Infinity,bestOcclusion=1,bestAhead=true;
-  // GTA-like framing takes precedence over a far side-on solution.
-  // Dry camera volume is non-negotiable; partial rider occlusion is covered
-  // by the existing visibility assist. Prefer a readable next section.
-  function assess([back,side,lift]){
-    const p=make(back,side,lift);if(!legal(p))return;
-    const n=blocks(p),height=p.y-r.y,offset=p.x-r.x;
+  let desired=null,best=Infinity,bestOcclusion=1,bestCore=99,bestAhead=true,bestCone=false;
+  const anchor=V(r.x,r.y,-r.z);
+  const history=previous&&previous.r===r?previous.offset:null;
+  function assess([back,side,lift,raise=true]){
+    const p=make(back,side,lift,raise);if(!legal(p))return;
+    const height=p.y-r.y,offset=p.x-r.x;
+    const continuity=history?p.clone().sub(anchor).distanceTo(history)*.23:0;
+    const baseCost=Math.abs(back-baseBack)*.82+Math.abs(offset-baseSide)*.84+
+      Math.max(0,height-baseHeight)*.66+continuity;
+    // Cheap lower bound: all geometry penalties are nonnegative. Avoid
+    // tracing another camera's full rig on mobile if it cannot beat best.
+    if(baseCost>=best)return;
     const hidden=viewWindow.reduce((n,t)=>n+(surface.rayBlocked(p,t)?1:0),0);
-    const blockedAhead=surface.rayBlocked(p,ahead);
-    const score=Math.abs(back-baseBack)*.82+Math.abs(offset-baseSide)*1.05+
-      Math.max(0,height-baseHeight)*.62+n/points.length*3.45+(blockedAhead?2.0:0)+hidden/viewWindow.length*4.25;
-    if(score<best){best=score;desired=p;bestOcclusion=n/points.length;bestAhead=blockedAhead;}
+    const blockedAhead=surface.rayBlocked(p,ahead),cone=clearCone(p),n=blocks(p);
+    // A clear core and near lens matter more than holding an exact offset.
+    // Fins can dip into the water naturally; don't swing the camera for one
+    // submerged fin at the end of a long bodyboarder pose.
+    const score=baseCost+n.visible/points.length*8.3+n.total/points.length*1.2+
+      n.core/coreIndices.length*16+(blockedAhead?1.7:0)+hidden/viewWindow.length*2.9+(cone?0:10);
+    if(score<best){best=score;desired=p;bestOcclusion=n.visible/points.length;bestCore=n.core;bestAhead=blockedAhead;bestCone=cone;}
   }
   for(const choice of choices)assess(choice);
-  // Search a few alternate shoulders only when the normal close chase
-  // is genuinely obstructed. In a pitching section this can keep the
-  // player readable without lifting the view metres above the barrel.
-  if(bestOcclusion>.37||bestAhead){
-    for(const choice of [[baseBack-.5,-baseSide-.10,.68],[baseBack-.65,-baseSide+.06,.36],
-      [baseBack+.02,-.47,.32],[baseBack-.5,.38,.62],[baseBack-.85,.40,.55],
-      [baseBack-.58,-baseSide+.20,.12]])assess(choice);
+  // First try a lower shore-side camera inside the air pocket, with no
+  // automatic lift, or a shorter trailing distance when the lip peels.
+  if(bestCore>0||bestOcclusion>.1||bestAhead||!bestCone){
+    for(const choice of [[baseBack-.5,-baseSide-.10,.68,false],[baseBack-.65,-baseSide+.06,.36,false],
+      [baseBack+.02,-.47,.32,false],[baseBack-.5,.38,.62,false],[baseBack-.85,.40,.55,false],
+      [baseBack-.58,-baseSide+.20,.12,false],[baseBack,1.35,-.26,false],[baseBack-.75,1.1,-.20,false],
+      [baseBack-.45,1.75,-.15,false],[baseBack+.10,2.25,.30,false],[baseBack-.6,2.35,.55,false],
+      [baseBack+.4,2.6,1.1,true],[baseBack+.7,2.9,1.5,true],[baseBack,1.35,1.8,true]])assess(choice);
   }
   if(!desired)desired=make(2.8,1.65,3.1);
-  const anchor=V(r.x,r.y,-r.z),offset=desired.clone().sub(anchor);
-  let position=desired;
-  if(previous&&previous.r===r){
-    const p=previous.offset.clone().lerp(offset,1-Math.exp(-dt*7.2)).add(anchor);
-    if(legal(p)&&(!surface.rayBlocked(p,ahead)||surface.rayBlocked(desired,ahead)))position=p;
+  const offset=desired.clone().sub(anchor);
+  let position=desired,desiredBlocks=blocks(desired);
+  if(history){
+    // Never smooth through the water or through a more heavily occluded
+    // viewpoint just to preserve the old offset.
+    for(const f of [1-Math.exp(-dt*7.2),.75]){
+      const p=history.clone().lerp(offset,f).add(anchor);
+      if(!legal(p)||!clearCone(p))continue;
+      const n=blocks(p);
+      if(n.core>desiredBlocks.core||n.visible>desiredBlocks.visible)continue;
+      if(surface.rayBlocked(p,ahead)&&!surface.rayBlocked(desired,ahead))continue;
+      position=p;break;
+    }
   }
-  const obstructed=blocks(position),dry=legal(position);
+  const finalBlock=blocks(position),obstructed=finalBlock.total,dry=legal(position);
   // Centre the actual torso with enough space above it to read the lip.
   // Deeper lookahead is preserved by moving the target downline, not by
   // making the rider tiny at the far end of a side-on camera.
   const back=Math.max(1.4,position.z+r.z),lateral=position.x-r.x,dist=2.35+(portrait?.16:0);
-  const aimX=r.x-lateral*dist/back*(r.inTube?.62:1);
+  const aimX=r.x-lateral*dist/back*(r.inTube?.34:.84)+(r.inTube?.35:.08);
   const target=V(aimX,r.y+.56+Math.min(.18,r.height*.1),-r.z-dist);
   // Use the projected rig bounds to keep the feet and board in frame,
   // including when the camera raises over a pitching lip.
@@ -75,7 +111,7 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
   framingCamera.position.copy(position);
   for(let i=0;i<3;i++){
     framingCamera.lookAt(target);framingCamera.updateMatrixWorld(true);
-    const framingPoints=anchors&&anchors.length>18?[0,1,2,3,4,5,8,9,10,11,12,13].map(i=>anchors[i]).filter(Boolean):points.slice(0,Math.min(points.length,6));
+    const framingPoints=anchors&&anchors.length>18?[0,1,2,3,4,5,8,9,10,11,12,13,17,18].map(i=>anchors[i]).filter(Boolean):points.slice(0,Math.min(points.length,6));
     const projected=framingPoints.map(q=>q.clone().project(framingCamera));
     const minY=Math.min(...projected.map(p=>p.y)),maxY=Math.max(...projected.map(p=>p.y));
     const minX=Math.min(...projected.map(p=>p.x)),maxX=Math.max(...projected.map(p=>p.x));
@@ -91,7 +127,8 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
     if(minX<-.87)target.addScaledVector(right,-Math.min(.7,(-.87-minX)*scale*aspect));
     if(maxX>.87)target.addScaledVector(right,Math.min(.7,(maxX-.87)*scale*aspect));
   }
-  return {r,position,target,subject,ahead,fov,blocked:surface.rayBlocked(position,subject),obstructed,dry,fallback:obstructed>0,offset:position.clone().sub(anchor)};
+  const coneClear=clearCone(position,target);
+  return {r,position,target,subject,ahead,fov,blocked:surface.rayBlocked(position,subject),obstructed,coreOccluded:finalBlock.core,visibleOccluded:finalBlock.visible,coreTotal:finalBlock.coreTotal,coneClear,dry,fallback:finalBlock.visible>0||finalBlock.coreTotal>0||finalBlock.total>=2,offset:position.clone().sub(anchor)};
 }
 
 const BreakView = (() => {
@@ -284,11 +321,10 @@ const BreakView = (() => {
         camera.lookAt(r.x + 4, 1, -r.z - 5);
       }
       renderer.render(scene, camera);
-      // Playability failsafe: if ANY of the player/board anchors remain
-      // occluded, draw the rider alone with a fresh depth buffer. Self-
-      // occlusion remains correct; the breaking water cannot hide controls'
-      // subject. It runs only when no natural camera view can be found.
-      if(!r.wide&&chase.obstructed>0&&!r.crash){
+      // Playability failsafe: dry geometry, the core rig, or several
+      // hidden limbs require assist. An isolated dipping fin does not.
+      // Preserve rider visibility when no adequate natural view exists.
+      if(!r.wide&&chase.fallback&&!r.crash){
         renderer.autoClear=false;
         renderer.clearDepth();
         camera.layers.set(1);

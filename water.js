@@ -14,10 +14,10 @@ function makePlungingSection(sea,z,time){
   const bank=Math.max(ss(-14.8,-6.5,cx),wedge*.84,l.closeout*.88);
   const end=(1-ss(8.3,13.2,cx))*(1-l.endFoam*.82);
   const alpha0=strength*bank*end*ss(1.30,2.45,reach)*(coherent?1:.25);
-  const join=1.65,leftQ=-2.65,crestQ=-.60,tipQ=.63,endQ=join;
+  const join=1.20,leftQ=-2.65,crestQ=-.60,tipQ=.63,endQ=join;
   const plunge=ss(-11,0,cx)*(1-ss(8.8,13,cx));
-  const targetR=clamp(reach*.98+.18*plunge,2.55,4.45);
-  const crown=1.17+.39*wedge+.17*l.closeout+.10*Math.sin(z*.43-time*.78);
+  const targetR=clamp(reach*.99+.22*plunge,2.65,4.58);
+  const crown=1.34+.43*wedge+.17*l.closeout+.10*Math.sin(z*.43-time*.78);
   const base=x=>sea.height(cx+x,z);
   const available=h+crown*.56-base(targetR);
   // A crest projects outward and plunges down as the bank steepens it:
@@ -137,14 +137,28 @@ function buildWater(scene, mobile) {
  // Absorbing blue water, with sunlit turquoise transmission through the
  // thinning crest and a little back-lit subsurface scattering.
  float crest=smoothstep(.25,3.7,p.y),wall=1.-abs(norm.y);
- float translucency=clamp(crest*.48+wall*.26+vSurf.y*.42,0.,1.);
+ float translucency=clamp(crest*.58+wall*.32+vSurf.y*.42,0.,1.);
  float lightThrough=smoothstep(-.55,.6,dot(-N,sun));
- vec3 deep=vec3(.006,.085,.18),blue=vec3(.010,.225,.37),teal=vec3(.017,.54,.55);
+ vec3 deep=vec3(.006,.075,.14),blue=vec3(.009,.255,.39),teal=vec3(.012,.66,.62);
  vec3 water=mix(deep,blue,.48+.22*wide.x+.15*mid.x);
  water=mix(water,teal,translucency*(.50+.32*lightThrough+.12*mid.x));
  water*=.76+.27*wide.x+.20*mid.x+.13*small.x*nearFade;
- water*=mix(.66,1.08,smoothstep(-.65,.80,raw.y));
- vec3 color=mix(water,skyReflection(reflected),.027+.67*fres);
+ water*=mix(.73,1.12,smoothstep(-.65,.80,raw.y));
+ // World-space microstructure supplements curved flow coordinates so
+ // the view very close to a vertical face cannot stretch all detail
+ // into long parallel bands. Fade with distance to preserve mobile cost.
+ vec3 orient=pow(abs(norm),vec3(3.0));
+ orient/=max(.001,orient.x+orient.y+orient.z);
+ float mottling=.5,micro=.5;
+ if(nearFade>.04) mottling=brush(p.zy*3.6+vec2(time*.39,-time*.73))*orient.x+
+   brush(p.xz*3.6+vec2(-time*.53,time*.24))*orient.y+
+   brush(p.xy*3.6+vec2(-time*.74,time*.37))*orient.z;
+ if(fineFade>.10) micro=brush(p.zy*13.8+vec2(time*.93,-time*1.2))*orient.x+
+   brush(p.xz*13.8+vec2(-time*.82,time*.6))*orient.y+
+   brush(p.xy*13.8+vec2(-time*.71,time*.83))*orient.z;
+ water*=1.+nearFade*(.30*(mottling-.48)+.16*(micro-.48))*translucency;
+ water+=vec3(.013,.067,.059)*smoothstep(.49,.86,mottling)*nearFade*translucency;
+ vec3 color=mix(water,skyReflection(reflected),.027+.59*fres);
  // Rough microfacets give broken reflected sunlight and narrow flecks;
  // a small broad lobe still survives on the distant shoulder.
  float ndl=max(0.,dot(N,sun));
@@ -170,7 +184,7 @@ function buildWater(scene, mobile) {
  vec2 fuv=vFlow+vec2(-time*.55,time*.42);
  vec2 fwarp=vec2(brush(fuv*2.4),brush(fuv*2.1+13.))-.5;
  fuv+=fwarp*.23;
- float foamPatch=brush(fuv*3.9),clump=brush(fuv*12.6+foamPatch*.6);
+ float foamPatch=mix(brush(fuv*3.9),mottling,.22),clump=mix(brush(fuv*12.6+foamPatch*.6),micro,.26);
  float bubbles=brush(fuv*31.+clump*.5),grain=brush(fuv*78.);
  float aeration=clamp(froth+.46*(foamPatch-.5)+.34*(clump-.5)+.16*(bubbles-.5),0.,2.);
  float foam=smoothstep(.19,.74,aeration);
@@ -298,7 +312,7 @@ function buildWater(scene, mobile) {
         if(u<.24)x=-140+(centralLo+140)*(1-(1-u/.24)**2.1);
         else if(u<.86){
           const a=(u-.24)/.62;
-          const knots=[centralLo,Math.max(centralLo,Math.min(centralHi,cx-2.65)),Math.max(centralLo,Math.min(centralHi,cx-.60)),Math.max(centralLo,Math.min(centralHi,cx+.63)),Math.max(centralLo,Math.min(centralHi,cx+1.65)),centralHi];
+          const knots=[centralLo,Math.max(centralLo,Math.min(centralHi,cx-2.65)),Math.max(centralLo,Math.min(centralHi,cx-.60)),Math.max(centralLo,Math.min(centralHi,cx+.63)),Math.max(centralLo,Math.min(centralHi,cx+section.join)),centralHi];
           const v=a*5,i=Math.min(4,Math.floor(v)),f=v-i;
           // Allocate fixed cross-section resolution to the turn and the
           // returning underside instead of stretching triangles down the crest.
@@ -323,7 +337,13 @@ function buildWater(scene, mobile) {
         // Lip impact displaces aerated water into a low, lumpy shoreward roller.
         const lump=.52+.19*Math.sin(z*1.8+q*2.2-time*5.1)+.12*Math.sin(z*4.1-q*3.2+time*7.4)+.07*Math.cos(z*7+q*4-time*9);
         const heave=roller*.10*Math.sin(z*5.4+q*7-time*8)+jet*(impactShape*(.15+.50*lump)+spread*.09*lump);
-        const drawY=p.y+chop+heave;
+        // The impact roller is visual height displacement, not solved
+        // fluid. Under a planing board, preserve the actual contact surface
+        // so the added whitewater mesh cannot bury the player and fins.
+        // The raised roller and all foam/particles remain beyond the wake.
+        const contact=r.air||r.crash||q<section.join?1:
+          1-.94*Math.exp(-(((p.x-r.x)/.83)**2)-(((z-r.z+.40)/1.28)**2));
+        const drawY=p.y+(chop+heave)*contact;
         pos.setXYZ(k,p.x,drawY,-z);
         s.setXY(k,foam,alpha*Math.exp(-(((q-.3)/1.5)**2)));
         if(i)arc+=Math.hypot(p.x-previousX,drawY-previousY);
@@ -403,7 +423,7 @@ function buildWater(scene, mobile) {
   // Query the same triangulated surface used for drawing. Only visit the
   // z rows touched by the line segment, culling each cell by its bounds.
   const ray=new THREE.Ray(), A=new THREE.Vector3(),B=new THREE.Vector3(),C=new THREE.Vector3(),D=new THREE.Vector3(),hit=new THREE.Vector3();
-  update.rayBlocked=(from,to,allHits)=>{
+  update.rayBlocked=(from,to,allHits,endMargin=.055)=>{
     const dir=to.clone().sub(from),len=dir.length();
     if(len<.01)return false;
     ray.origin.copy(from);ray.direction.copy(dir).normalize();
@@ -425,10 +445,10 @@ function buildWater(scene, mobile) {
         const ay=pos.getY(k),by=pos.getY(k+1),cy=pos.getY(m),dy=pos.getY(m+1);
         if(Math.max(ay,by,cy,dy)<ymin||Math.min(ay,by,cy,dy)>ymax)continue;
         A.set(ax,ay,z0);B.set(bx,by,z0);C.set(cx,cy,z1);D.set(dx,dy,z1);
-        if(ray.intersectTriangle(A,B,C,false,hit)&&from.distanceTo(hit)<len-.055){
+        if(ray.intersectTriangle(A,B,C,false,hit)&&from.distanceTo(hit)<len-endMargin){
           if(!allHits)return true;allHits.push(hit.y);
         }
-        if(ray.intersectTriangle(C,B,D,false,hit)&&from.distanceTo(hit)<len-.055){
+        if(ray.intersectTriangle(C,B,D,false,hit)&&from.distanceTo(hit)<len-endMargin){
           if(!allHits)return true;allHits.push(hit.y);
         }
       }
@@ -440,16 +460,19 @@ function buildWater(scene, mobile) {
     const a=sections[i],b=sections[i+1]||a;
     return {front:Math.max(a.front,b.front),top:Math.max(a.top,b.top),alpha:Math.max(a.alpha,b.alpha)};
   };
+  // A folded barrel contains air under two surfaces: parity, not
+  // simply "roof overhead". Exact point query also identifies immersed
+  // fins/rails, which should not cause the entire rider to be drawn over water.
+  update.pointAir=p=>{
+    const hits=[];update.rayBlocked(p,p.clone().add(new THREE.Vector3(0,25,0)),hits,.008);
+    hits.sort((a,b)=>a-b);let crossings=0,last=-Infinity;
+    for(const y of hits)if(y-last>.014){crossings++;last=y;}
+    return crossings%2===0;
+  };
   update.dry=p=>{
-    // A barrel is an air pocket underneath two surfaces (underside and
-    // outer roof). Count vertical intersections, not simply 'roof overhead':
-    // odd = submerged, even = air. Deduplicate triangle-edge hits.
     for(const dx of [-.12,0,.12]){
       const q=p.clone();q.x+=dx;q.y-=.14;
-      const hits=[];update.rayBlocked(q,q.clone().add(new THREE.Vector3(0,25,0)),hits);
-      hits.sort((a,b)=>a-b);let crossings=0,last=-Infinity;
-      for(const y of hits)if(y-last>.014){crossings++;last=y;}
-      if(crossings%2)return false;
+      if(!update.pointAir(q))return false;
     }
     return true;
   };

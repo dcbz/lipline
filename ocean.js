@@ -19,6 +19,27 @@
     slab: { length: 10, height: 2.55, width: 3.03, depth: 3.95, periods: [5.55], side: 1.40, hollow: 1.50 },
     wedge: { length: 12, height: 2.48, width: 3.26, depth: 4.16, periods: [4.5, 8.9], side: 1.55, hollow: 1 },
   };
+  // Each ride is a new, deterministic swell realization on the same break.
+  // Perturb physical inputs, not scripted ramps: packet timing, direction,
+  // amplitude, packet width and shallow bank geometry all affect the solver.
+  function waveProfile(key, seed = 0) {
+    const base=spots[key],p={...base,periods:[...base.periods]};
+    if(key!=='wedge'||seed===0)return p; // canonical reference ride for regressions
+    let n=(Number(seed)>>>0)||1;
+    const rand=()=>((n=Math.imul(n,1664525)+1013904223>>>0)/4294967296);
+    const range=(a,b)=>a+(b-a)*rand();
+    p.height*=range(.95,1.07);p.width*=range(.95,1.07);
+    p.depth*=range(.985,1.015);p.side*=range(.92,1.08);p.hollow*=range(.94,1.06);
+    p.periods=[range(3.95,4.98),range(8.05,9.35)];
+    p.packetGain=[range(.90,1.09),range(.90,1.09)];
+    p.packetWidth=[range(2.60,3.08),range(2.60,3.08)];
+    p.packetBreadth=[range(27,34),range(27,34)];
+    p.packetAngle=[range(-.028,.028),range(-.028,.028)];
+    p.peel=range(.986,1.014);
+    p.bank=p.periods.map(t=>({z:t*9.36+range(-7,7),width:range(7,13),depth:range(.08,.24)}));
+    p.phase=range(0,Math.PI*2);p.mod=range(.055,.105);
+    return p;
+  }
   class Wave {
     constructor() {
       this.h = field();
@@ -52,7 +73,7 @@
   }
   class Ocean {
     constructor(key, seed = 0, wall = true) {
-      const p = (this.spot = spots[key]);
+      const p = (this.spot = waveProfile(key,seed));
       this.seed = seed;
       this.time = this.acc = 0;
       this.depth = field();
@@ -71,7 +92,7 @@
       this.crestSmooth = new Float32Array(M);
       this.wall = wall;
       const c = Math.sqrt(G * p.depth),
-        nz = c / 9.36 + 0.007 * Math.sin(seed * 7),
+        nz = c / (9.36*(p.peel||1)) + 0.007 * Math.sin(seed * 7),
         nx = Math.sqrt(1 - nz * nz);
       // Set the initial swell and finite, oblique side packets once. No timed
       // forces or replayed ramps: their subsequent paths follow the depth grid.
@@ -80,9 +101,9 @@
         // Incoming wave travels diagonally along the wall; reflection reverses
         // its normal component but retains the along-wall motion. It crosses
         // the main swell instead of running back directly against it.
-        const vz = 0.43 + 0.025 * Math.sin(seed * 1.3 + i),
+        const vz = 0.43 + 0.025 * Math.sin(seed * 1.3 + i) + (p.packetAngle?.[i]||0),
           vx = Math.sqrt(1 - vz * vz);
-        return { vx, vz, x: 2 * WALL + 2.8 - vx * c * t, z: (9.36 - vz * c) * t };
+        return { vx, vz, x: 2 * WALL + 2.8 - vx * c * t, z: (9.36 - vz * c) * t, gain:p.packetGain?.[i]||1, width:p.packetWidth?.[i]||2.85, breadth:p.packetBreadth?.[i]||31 };
       });
       for (let j = 0; j < M; j++) {
         const z = Z0 + j * DX;
@@ -93,7 +114,8 @@
           const channel = 0.5 + 0.5 * Math.sin(z * 0.19 + seed);
           this.depth[k] =
             p.depth - (key === 'slab' ? 1.46 : 0.84) * reef * channel + 0.23 * Math.sin(z * 0.075 + x * 0.09)
-            - .35 * gauss((z-(p.length-1.2)*9.36)/13) * gauss((x+5)/23);
+            - .35 * gauss((z-(p.length-1.2)*9.36)/13) * gauss((x+5)/23)
+            - (p.bank||[]).reduce((sum,b)=>sum+b.depth*gauss((z-b.z)/b.width)*gauss((x+5)/12),0);
           const edge = Math.min(i, j, M - 1 - j, wall ? N : N - 1 - i);
           this.damp[k] = 0.99986 - 0.13 * clamp(1 - edge / 16) ** 2;
           const phase = nx * x + nz * z + 3.65 + 0.38 * Math.sin(0.137 * z + seed);
@@ -106,7 +128,7 @@
             p.height *
             envelope *
             (gauss(phase / p.width) - 0.16 * gauss((phase + 8) / 6)) *
-            (1 + 0.09 * Math.sin(0.21 * z));
+            (1 + (p.mod??.09) * Math.sin(0.21 * z+(p.phase||0)));
           this.main.h[k] = h;
           this.main.u[k] = h * c * nx;
           this.main.v[k] = h * c * nz;
@@ -115,7 +137,7 @@
               b = z - q.z;
             const along = a * q.vx + b * q.vz,
               across = b * q.vx - a * q.vz;
-            const h = p.side * (gauss(along / 2.85) - 0.24 * gauss((along + 5) / 3.8)) * gauss(across / 31);
+            const h = p.side*q.gain * (gauss(along / q.width) - 0.24 * gauss((along + 5) / 3.8)) * gauss(across / q.breadth);
             this.side.h[k] += h;
             this.side.u[k] += h * q.vx * c;
             this.side.v[k] += h * q.vz * c;
@@ -125,7 +147,7 @@
             if(wall){
               const mirror=x-(2*WALL-q.x);
               const al=-mirror*q.vx+b*q.vz, ac=-b*q.vx-mirror*q.vz;
-              const reflected=p.side*(gauss(al/2.85)-.24*gauss((al+5)/3.8))*gauss(ac/31);
+              const reflected=p.side*q.gain*(gauss(al/q.width)-.24*gauss((al+5)/3.8))*gauss(ac/q.breadth);
               this.side.h[k]+=reflected;
               this.side.u[k]-=reflected*q.vx*c;
               this.side.v[k]+=reflected*q.vz*c;
@@ -305,7 +327,7 @@
       return { y, sx, sz, st, ux, uz, sideUx:this.at(q.u,x,z)/d, sideUz:this.at(q.v,x,z)/d, rebound, white: this.at(this.foam, x, z) };
     }
   }
-  const api = { Ocean, spots, clamp, DX, N, M, X0, Z0, WALL };
+  const api = { Ocean, spots, waveProfile, clamp, DX, N, M, X0, Z0, WALL };
   if (typeof module !== 'undefined') module.exports = api;
   else root.Surf = api;
 })(globalThis);

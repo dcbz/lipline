@@ -46,7 +46,7 @@ function start() {
   playing = true;
   clock = 40;
   total = waveEnd = 0;
-  state = Line.create('wedge');
+  state = Line.create('wedge',0,1+Math.floor(Math.random()*65534));
   el('startOverlay').hidden = true;
   el('hud').hidden = false;
   resetControls();
@@ -55,7 +55,7 @@ function nextWave() {
   total += state.points;
   const wide = state.wide;
   simAccumulator = 0;
-  state = Line.create('wedge', state.wave + 1);
+  state = Line.create('wedge', state.wave + 1,1+((state.seed??state.wave)%65534));
   state.wide = wide;
   waveEnd = 0;
   lip = legsTap = false;

@@ -255,6 +255,7 @@ function buildWater(scene, mobile) {
       void main(){
         vec4 view=viewMatrix*vec4(center,1.);
         vPuffUV=position.xy;seed=puff.w;alpha=puff.z*smoothstep(.7,2.75,-view.z);
+        if(alpha<.025){gl_Position=vec4(2.,2.,2.,1.);return;}
         view.xy+=position.xy*puff.xy;
         gl_Position=projectionMatrix*view;
       }`,
@@ -263,6 +264,7 @@ function buildWater(scene, mobile) {
       float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
         return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
       void main(){
+        if(alpha<.025)discard;
         vec2 p=vPuffUV;float n=noise(p*5.+seed*11.),f=noise(p*17.+seed*23.);
         float dist=length(p)+.19*(n-.5)+.08*(f-.5);
         float body=1.-smoothstep(.48,1.0,dist);

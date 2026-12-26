@@ -191,3 +191,8 @@ The wave mesher now resolves the crest/overturning/returning-face branches at fi
 
 ### Arched trim and open-mouth wedge
 The rider now maintains lumbar extension, elbow support and forward head lift in trim and the tube; the hips remain close to the deck. The lip peels earlier, has a rounded edge and retracts more at the advancing shoulder. A multi-probe downline camera visibility score favors readable exits. A layered, impact-driven whitewater cloud (instanced turbulent billows with dense base and fine mist) supplements the falling jet and ballistic droplets. The impact effect is procedural, while the wave crest and face remain driven by the fluid solver.
+
+### Unique wedges and textured coastline
+Each new heat selects a seed, and subsequent waves use the next seed. The seed changes incoming swell height/width, the timing, amplitude, direction and spread of each oblique side packet, peel rate, and the depth of two localized shallow banks. Those inputs evolve in the same shallow-water solver; launch sections and barrels are not scripted. The canonical seed 0 stays stable for regression tests. A moderate highline carve was tested against eight different seeded swells; every one reached a barrel and retained a launchable section.
+
+The coastal masonry now uses a beveled, chipped block mesh with tileable sedimentary albedo and bump detail, while cliff layers overlap in sandstone shelves. The shoreline still batches its objects for mobile performance. The foam cloud shader skips invisible instances.

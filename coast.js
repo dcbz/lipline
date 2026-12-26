@@ -25,10 +25,57 @@ function coast(scene) {
   scene.add(sky);
   let seed = 913;
   const random = () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296;
-  // Batch the sandstone strata, coastal houses, railings and foliage.
+  // Tileable sandstone albedo and height detail. A few different scales
+  // of sedimentary bands, grains and pitted erosion, not a flat block color.
+  function sandstoneMaterial(){
+    const size=256,albedo=new Uint8Array(size*size*4),heights=new Uint8Array(size*size*4);
+    const hash=(x,y)=>{let n=Math.imul(x+71,374761393)^Math.imul(y+53,668265263);n=Math.imul(n^(n>>>13),1274126177);return ((n^(n>>>16))>>>0)/4294967295;};
+    const mix=(a,b,t)=>a+(b-a)*t;
+    const noise=(u,v,px,py)=>{
+      let x=u*px,y=v*py,i=Math.floor(x),j=Math.floor(y),fx=x-i,fy=y-j;
+      fx=fx*fx*(3-2*fx);fy=fy*fy*(3-2*fy);
+      const h=(a,b)=>hash((a%px+px)%px,(b%py+py)%py);
+      return mix(mix(h(i,j),h(i+1,j),fx),mix(h(i,j+1),h(i+1,j+1),fx),fy);
+    };
+    const clamp=x=>Math.max(0,Math.min(255,Math.round(x)));
+    for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+      const u=x/size,v=y/size,k=4*(y*size+x);
+      const low=noise(u,v,4,5),weather=noise(u,v,12,10),grain=noise(u,v,104,96);
+      const bedding=noise(u,v,4,31),thin=noise(u,v,7,64);
+      const band=.52*bedding+.28*thin+.20*low;
+      const pit=Math.max(0,(.22-noise(u,v,43,37))*1.9);
+      const sediment=(band-.5)*58+(weather-.5)*31+(grain-.5)*19-pit*44;
+      albedo[k]=clamp(227+sediment);albedo[k+1]=clamp(219+sediment*.9);albedo[k+2]=clamp(205+sediment*.78);albedo[k+3]=255;
+      const h=clamp(139+(band-.5)*92+(grain-.5)*51+(weather-.5)*30-pit*98);
+      heights[k]=heights[k+1]=heights[k+2]=h;heights[k+3]=255;
+    }
+    function texture(data,color){
+      const t=new THREE.DataTexture(data,size,size,THREE.RGBAFormat);
+      t.wrapS=t.wrapT=THREE.RepeatWrapping;t.magFilter=THREE.LinearFilter;
+      t.minFilter=THREE.LinearMipmapLinearFilter;t.generateMipmaps=true;
+      if(color)t.encoding=THREE.sRGBEncoding;t.needsUpdate=true;return t;
+    }
+    return new THREE.MeshStandardMaterial({map:texture(albedo,true),bumpMap:texture(heights,false),bumpScale:.10,roughness:.91,metalness:0});
+  }
+  // Rounded and chipped sandstone masonry rather than rectangular LEGO.
+  function hewnBlock(){
+    const g=new THREE.BoxGeometry(1,1,1,6,4,6),a=g.attributes.position;
+    for(let i=0;i<a.count;i++){
+      const p=new THREE.Vector3().fromBufferAttribute(a,i),inner=p.clone().clampScalar(-.427,.427),n=p.clone().sub(inner);
+      p.copy(inner).add(n.normalize().multiplyScalar(.073));
+      const chip=.015*Math.sin(p.x*37+p.y*43+p.z*29)+.009*Math.sin(p.x*61-p.y*47+p.z*57);
+      p.addScaledVector(n,chip);a.setXYZ(i,p.x,p.y,p.z);
+    }
+    g.computeVertexNormals();return g;
+  }
+  // Batch sandstone strata, coastal houses, railings and foliage separately.
   const box = new THREE.BoxGeometry(),
+    block = hewnBlock(),
+    cliff = new THREE.DodecahedronGeometry(1,1),
     rock = new THREE.DodecahedronGeometry(1, 0),
     pine = new THREE.ConeGeometry(1, 1, 9);
+  const stone=sandstoneMaterial();
+
   const groups = new Map(),
     obj = new THREE.Object3D();
   function put(g, x, y, z, w, h, d, color, rotation = 0, tilt = 0) {
@@ -84,14 +131,14 @@ function coast(scene) {
     for (let z = -20; z < 220;) {
       const len = 1.3 + random() * 2.9;
       put(
-        box,
+        block,
         16.3 + row * 0.27 + random() * 0.31,
         row * 0.82 - 0.62,
         z + len * 0.5,
         3,
-        0.79,
-        len - 0.025,
-        [0x715140, 0x925e47, 0xb37953, 0xc88656][Math.floor(random() * 4)],
+        0.82,
+        len - 0.046,
+        (row===0?[0x685344,0x83664d,0x92704d]:[0xc18c5f,0xcda172,0xc88b56,0xd4aa7e])[Math.floor(random()*(row===0?3:4))],
         random() * 0.04,
         random() * 0.04,
       );
@@ -107,7 +154,7 @@ function coast(scene) {
   }
   for (let z = -20; z < 215; z += 1.7) {
     put(
-      rock,
+      cliff,
       14.8 + random() * 0.6,
       0.24 + random() * 0.33,
       z,
@@ -126,7 +173,11 @@ function coast(scene) {
   for (let x = -120; x < 44; x += 4) {
     const z = 183 + Math.sin(x * 0.059) * 9,
       h = 9 + 4 * Math.sin(x * 0.08);
-    put(rock, x, h * 0.34, z, 7, h * 0.72, 7, 0xa97b59, random());
+    // Layered headland with broad bedding shelves and smaller weathered blocks.
+    for(let row=0;row<4;row++){
+      const y=h*(.09+.18*row),w=6.3+random()*2.0;
+      put(cliff,x+random()*.8,y,z-row*.35,w,h*.19+1.25,7.8,[0xb98763,0xcd9b6e,0xa67555,0xd2a27b][row],random()*.28);
+    }
     put(rock, x, h * 0.96, z, 7, 2.4, 7, 0x72763d, random());
     if (random() < 0.53) tree(x, h + 1, z, 5 + random() * 8);
     else house(x, h, z, 5 + random() * 6);
@@ -140,10 +191,11 @@ function coast(scene) {
       put(rock,x,h*.4,z,15,h,19,layer?0x557b91:0x557c75,random()*.6);
     }
   }
+  // Keep all batching: the textured stone uses one material and two draws.
   for (const [g, items] of groups) {
     const m = new THREE.InstancedMesh(
       g,
-      new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true }),
+      (g===block||g===cliff)?stone:new THREE.MeshStandardMaterial({ roughness: 1, flatShading: g!==pine }),
       items.length,
     );
     items.forEach(([matrix, c], i) => {

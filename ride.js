@@ -1,12 +1,13 @@
 (function (root) {
   const { Ocean, spots, clamp, WALL } = typeof module === 'undefined' ? root.Surf : require('./ocean.js');
-  function create(key, wave = 0) {
-    const sea = new Ocean(key, wave);
+  function create(key, wave = 0, seed = wave) {
+    const sea = new Ocean(key, seed);
     return {
       key,
       wave,
+      seed,
       sea,
-      spot: spots[key],
+      spot: sea.spot,
       x: 0,
       z: 0,
       t: 0,

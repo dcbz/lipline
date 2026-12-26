@@ -461,7 +461,11 @@ function score(ev, pts) {
   rider.rideScore += p; session.riding += p;
   if (!HEADLESS) showEvent(ev + ' +' + p);
 }
-const session = { riding: 0, total: 0, best: (HEADLESS ? 0 : (parseInt(localStorage.getItem('lipline-best') || '0', 10) || 0)), waves: 0, tubes: 0, tubeSpawns: 0 };
+const session = { riding: 0, total: 0, best: 0, waves: 0, tubes: 0, tubeSpawns: 0 };
+// Some embedded browsers block storage. Scores still work for this session.
+if (!HEADLESS) {
+  try { session.best = parseInt(localStorage.getItem('lipline-best'), 10) || 0; } catch {}
+}
 
 function riderReset() {
   rider.x = clamp(swell.peakX * 0.4, -350, 350); rider.z = 430;
@@ -484,7 +488,12 @@ function endRide(reason) {
   if (rider.rideScore > 0) {
     session.total += rider.rideScore;
     if (!HEADLESS) showRideSummary(rider.rideScore, reason);
-    if (session.total > session.best) { session.best = session.total; if (!HEADLESS) localStorage.setItem('lipline-best', String(session.best)); }
+    if (session.total > session.best) {
+      session.best = session.total;
+      if (!HEADLESS) {
+        try { localStorage.setItem('lipline-best', String(session.best)); } catch {}
+      }
+    }
   }
   rider.engaged = false; rider.rideScore = 0;
   if (rider.mode !== 'wipeout') rider.mode = 'paddle';
@@ -549,7 +558,7 @@ function riderStep(dt) {
   }
 
   // steering (analog: keyboard, touch stick, or recent mouse, smoothed)
-  const kbd = (input.lf - input.rt);
+  const kbd = input.rt - input.lf; // Chase view: positive heading turns screen-right.
   const mAct = (!HEADLESS && performance.now() - mouseSteer.at < 400) ? mouseSteer.v : 0;
   let steerT = kbd !== 0 ? kbd : mAct;
   if (kbd === 0 && tg.active) steerT = tg.x;
@@ -1274,7 +1283,7 @@ function updateRiderMesh(dt) {
 
 /* ---- scene ---- */
 function initThree(canvas) {
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: !MOBILE, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, MOBILE ? 1.3 : 1.75));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
@@ -1612,7 +1621,7 @@ function updateHUD() {
   if (r.mode === 'tube') msg = '🌊 BARREL';
   else if (r.mode === 'air') msg = '✈ AIR';
   else if (r.mode === 'wipeout') msg = 'WIPED OUT';
-  else if (r.mode === 'ride') msg = 'RIDING' + (r.lipNear ? ' — [E] HIT LIP' : (spd > 10 ? ' · ' + (spd * 3.6).toFixed(0) + ' km/h' : ''));
+  else if (r.mode === 'ride') msg = 'RIDING' + (r.lipNear ? (MOBILE ? ' — TAP LIP' : ' — [E] HIT LIP') : (spd > 10 ? ' · ' + (spd * 3.6).toFixed(0) + ' km/h' : ''));
   else if (r.duck > 0.4) msg = 'DUCK DIVING';
   else msg = 'PADDLE — find the peak';
   H.centerMsg && (H.centerMsg.textContent = msg);
@@ -1758,7 +1767,11 @@ function bindInput() {
     mouseSteer.v = clamp((e.clientX / window.innerWidth - 0.5) * 2.6, -1, 1);
     mouseSteer.at = performance.now();
   });
-  bindTouch();
+  window.addEventListener('blur', () => {
+    rawK.up = rawK.dn = rawK.duck = rawK.boost = 0;
+    input.lf = input.rt = input.trick = 0;
+    mouseSteer.at = -9999;
+  });
   // no pinch-zoom / double-tap-zoom on phones
   ['gesturestart', 'gesturechange', 'gestureend'].forEach(ev =>
     document.addEventListener(ev, e => e.preventDefault(), { passive: false }));
@@ -1800,7 +1813,6 @@ function bindTouch() {
     for (const t of e.changedTouches) {
       if (t.identifier === tg.id) { tg.id = -1; tg.active = false; tg.x = tg.up = tg.dn = 0; joy.style.display = 'none'; }
     }
-    if (e.cancelable) e.preventDefault();
   };
   window.addEventListener('touchstart', onDown, { passive: false });
   window.addEventListener('touchmove', onMove, { passive: false });
@@ -1819,6 +1831,16 @@ function bindTouch() {
   btn('btnGo', () => { tg.boost = 1; tg.go = 1; }, () => { tg.boost = 0; tg.go = 0; });
   btn('btnLip', () => { input.trick = 1; }, null);
   btn('btnR', () => { endRide('reset'); riderReset(); }, null);
+  const releaseTouch = () => {
+    tg.id = -1;
+    tg.active = false;
+    tg.x = tg.up = tg.dn = tg.go = tg.boost = 0;
+    joy.style.display = 'none';
+    document.querySelectorAll('.tbtn.dn').forEach(el => el.classList.remove('dn'));
+  };
+  window.addEventListener('blur', releaseTouch);
+  window.addEventListener('orientationchange', releaseTouch);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) releaseTouch(); });
 }
 
 /* ---- post-processing: grade, vignette, speed smear, lens water, wipeout flash ---- */
@@ -2058,7 +2080,10 @@ function gameLoop(now) {
 }
 
 /* ============================ 16. boot =============================== */
+let loading = false;
 function startGame(spotKey) {
+  if (loading || started || !Object.prototype.hasOwnProperty.call(SPOTS, spotKey)) return;
+  loading = true;
   const spot = SPOTS[spotKey];
   if (!HEADLESS && H.spotName) H.spotName.textContent = spot.name;
   swell.ang1 = spot.ang1 * Math.PI / 180;
@@ -2079,25 +2104,40 @@ function startGame(spotKey) {
   refreshSand();
   riderReset();
   if (HEADLESS) { finishStartGame(); return; }
-  // paint the loading card first — the warm-up below blocks the main thread for a second
   document.getElementById('startOverlay').style.display = 'none';
   const lov = document.getElementById('loadOverlay');
   if (lov) lov.style.display = 'flex';
-  setTimeout(finishStartGame, 90);
+  requestAnimationFrame(() => finishStartGame());
 }
-function finishStartGame() {
-  // warm up: fill the 2400 m domain with the swell train (big dt to save real time)
-  for (let s = 0; s < (MOBILE ? 440 : 620); s++) { etaPrev.set(eta); simStep(0.16); simStep(0.16); updateFields(0.32); updateSwellEnvelope(0.32); }
+function finishStartGame(step = 0) {
+  // Yield between batches so the browser can paint progress and respond to rotation.
+  const total = MOBILE ? 440 : 620;
+  const deadline = HEADLESS ? Infinity : performance.now() + 32;
+  do {
+    etaPrev.set(eta);
+    simStep(0.16); simStep(0.16);
+    updateFields(0.32); updateSwellEnvelope(0.32);
+    step++;
+  } while (step < total && (HEADLESS || performance.now() < deadline));
+  if (!HEADLESS) {
+    document.getElementById('loadBar').style.width = (100 * step / total) + '%';
+    if (step < total) {
+      setTimeout(() => finishStartGame(step), 0);
+      return;
+    }
+  }
   simT0 = simT;
+  loading = false;
   started = true;
   if (!HEADLESS) {
-    audio.init();
+    // Bind only once the menu is gone. Cancelling touchend there suppresses the spot click.
+    bindInput();
+    bindTouch();
     document.getElementById('startOverlay').style.display = 'none';
     const lov = document.getElementById('loadOverlay'); if (lov) lov.style.display = 'none';
     document.getElementById('hud').style.display = 'block';
     rafLast = performance.now();
-    const q = new URLSearchParams(location.search);
-    introT = 0; chaseReady=false; chaseHeading=rider.heading;   // rigs with ?auto skip the opening pan
+    introT = 0; chaseReady=false; chaseHeading=rider.heading;
   }
 }
 function buildSponge() {
@@ -2116,12 +2156,14 @@ if (!HEADLESS) {
       document.querySelector('.spots').style.display='none';
       return;
     }
-    bindInput();
     buildSponge(); buildBathymetry();
     requestAnimationFrame(gameLoop);
     for (const btn of document.querySelectorAll('[data-spot]'))
       btn.addEventListener('click', () => {
-        try { audio.init(); } catch (e) { /* iOS needs the gesture-time unlock; audio.update guards the rest */ }
+        try { audio.init(); } catch (e) {
+          audio.ctx = null;
+          console.warn('Starting without audio', e);
+        }
         startGame(btn.dataset.spot);
       });
     // headless/render-test hook: index.html?auto=wedge[&secs=8]

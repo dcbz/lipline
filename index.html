@@ -84,9 +84,7 @@
     background: radial-gradient(ellipse at 50% 120%, #0a3348 0%, #06131c 65%); z-index: 40; text-align: center; }
   #loadOverlay .lt { font-size: 15px; letter-spacing: 6px; margin-bottom: 24px; color: #bfe8f2; }
   #loadBarWrap { width: 300px; height: 4px; background: rgba(255,255,255,.12); border-radius: 2px; overflow: hidden; }
-  #loadBar { height: 100%; width: 40%; border-radius: 2px; background: linear-gradient(90deg, transparent, #57d9ff, #ffe9a8, transparent);
-    animation: loadslide 1.15s ease-in-out infinite; }
-  @keyframes loadslide { 0% { transform: translateX(-110%); } 100% { transform: translateX(360%); } }
+  #loadBar { height: 100%; width: 0; border-radius: 2px; background: linear-gradient(90deg, #57d9ff, #ffe9a8); }
   #loadOverlay .ls { margin-top: 18px; font-size: 11.5px; opacity: .5; letter-spacing: 2px; }
   /* ---------- touch controls ---------- */
   #touchUI { display: none; }
@@ -116,9 +114,6 @@
     #waveTag { top: 112px; left: calc(16px + env(safe-area-inset-left)); }
     #centerMsg { font-size: 21px; top: 82px; letter-spacing: 2px; }
     #feed { top: 116px; }
-  }
-  @media (pointer: coarse) and (orientation: portrait) {
-    #rotHint { display: block; }
   }
 
   /* Art direction: coastal comic-book sports identity, warm paper and ocean ink. */
@@ -176,6 +171,31 @@
     #startOverlay{justify-content:flex-end;padding:28px 6vw;background-image:linear-gradient(0deg,rgba(4,22,32,.98),rgba(4,22,32,.85) 42%,rgba(4,22,32,.14) 80%),url("cover.webp");background-position:65% center;}
     .spots{width:100%;max-width:420px;}
   }
+  @media (pointer:coarse) and (orientation:portrait) {
+    #rotHint {display:block; font-size:11px; letter-spacing:0; padding:5px 10px;}
+    #tlCap {padding:5px 8px;gap:5px;}
+    #tlCap #score,#tlCap .hudLogo,#timerCap {font-size:18px;}
+    #btnR {right:calc(100px + env(safe-area-inset-right));top:calc(8px + env(safe-area-inset-top));}
+    #btnGo {width:78px;height:78px;right:calc(12px + env(safe-area-inset-right));}
+    #btnLip {width:60px;height:60px;right:calc(100px + env(safe-area-inset-right));bottom:calc(35px + env(safe-area-inset-bottom));}
+    #goSub {right:calc(4px + env(safe-area-inset-right));bottom:calc(110px + env(safe-area-inset-bottom));}
+    #speedBig {bottom:calc(142px + env(safe-area-inset-bottom));padding:3px 6px;}
+    #speedBig #speed {font-size:20px;}
+    #speedBig .cmb {display:none;}
+    #boostCap .bl {display:none;}
+    #breath {bottom:calc(180px + env(safe-area-inset-bottom));}
+    #waveTag {top:calc(56px + env(safe-area-inset-top));}
+    #centerMsg {top:calc(84px + env(safe-area-inset-top));}
+    #feed {top:calc(110px + env(safe-area-inset-top));}
+    #mmWrap {display:none;}
+  }
+  @media (max-height:360px) and (orientation:landscape) {
+    #startOverlay {padding:8px max(5vw,env(safe-area-inset-left));}
+    #startOverlay h1 {font-size:36px;}
+    #startOverlay .tag,.spot p {display:none;}
+    .spot {min-height:44px;}
+    #mmWrap {display:none;}
+  }
 </style>
 </head>
 <body>
@@ -194,6 +214,7 @@
     Catch the shoulder of a set to drop in — trim down the fall line, use the ramp sections, and find the barrel where the lip pitches over the bar.
   </div>
   <div id="touchLine">📱 <b>Drag the left half of the screen</b> to steer &amp; lean — stick up paddles / drives down the face, stick down duck-dives / runs back to the lip · <b>GO</b> = paddle + sprint · <b>LIP</b> = slash / hit the lip</div>
+  <div id="rotHint">↻ LIPLINE plays best in landscape</div>
 </div>
 
 <div id="loadOverlay">
@@ -221,10 +242,9 @@
   <div class="panel" id="mmWrap"><canvas id="minimap" width="152" height="152"></canvas><div id="mmLabel">N ▲ · RIP CHANNELS LIVE</div></div>
   <div id="summary"><div id="summaryTxt"></div></div>
 </div>
-<div id="rotHint">↻ turn your phone sideways — LIPLINE rides best in landscape</div>
 
 <script src="three.min.js"></script>
 <script>if (typeof THREE === 'undefined') document.write('<script src="https://cdn.jsdelivr.net/npm/three@0.150.1/build/three.min.js"><\/script>');</script>
-<script src="game.js"></script>
+<script src="game.js?v=touch-start-1"></script>
 </body>
 </html>

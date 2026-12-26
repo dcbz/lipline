@@ -30,11 +30,11 @@ install):
 - **Drag the left half** = analog stick: side-to-side steers and carves; push up to
   paddle / commit down the face; pull down to duck-dive / run back up to the lip
 - **GO** = paddle + sprint · **LIP** = slash / hit the lip · **⟲** = respawn
-- touch devices auto-select a lighter render tier (no MSAA, one solver substep/frame,
-  lower pixel ratio) so big-wave mode still holds 60 fps
+- phones auto-select a lighter render tier (no MSAA, one solver substep/frame,
+  lower pixel ratio)
 
-The same fore/aft steering and the sea-facing camera that make desktop play work also
-drive the touch path, so it's the identical physics — just thumbs.
+Tap any spot and let the ocean loading bar fill. Touch and desktop use the same
+chase camera and physics. You can steer with one thumb while holding GO with the other.
 
 ## Big-wave scaling
 
@@ -68,3 +68,10 @@ stability, breaking statistics and tube/ride events (expect max|η| 30-50 m,
 
 `node test-geometry.cjs` additionally checks that the rider geometry and transforms
 remain finite in every gameplay mode.
+
+For browser startup tests, serve the checkout with `python3 -m http.server 8765`.
+With `playwright-core` and its matching browsers available, run
+`node test-start.cjs desktop right`, `node test-start.cjs phone slab`, and
+`node test-start.cjs webkit wedge`. Use `node test-start.cjs small wedge` to
+test a small phone with storage blocked. These tests click or tap the menu and
+wait for the game clock to advance. Set `TEST_URL` to test a deployed build.

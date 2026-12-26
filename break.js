@@ -3,7 +3,10 @@
 function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
   const V=(x,y,z)=>new THREE.Vector3(x,y,z),sea=r.sea,portrait=aspect<1;
   const invertExtent=r.air&&r.airTrick==='invert'?(r.airStyle||0):0;
-  const baseBack=(r.inTube?2.37:2.17)+(portrait?.17:0)+Math.min(.75,r.height*.23)+.55*invertExtent;
+  const recoveryExtent=r.backflipRecovery?.8*Math.min(1,r.backflipRecovery/.25):0;
+  const flipExtent=r.air&&r.airTrick==='backflip'?.45*Math.sin(Math.PI*Surf.clamp(r.trickProgress||0)):0;
+  const framingExtent=Math.max(invertExtent,recoveryExtent,flipExtent);
+  const baseBack=(r.inTube?2.37:2.17)+(portrait?.17:0)+Math.min(.75,r.height*.23)+.55*framingExtent;
   const baseSide=(r.inTube?1.03:.67)-Surf.clamp(yaw,-.65,.65)*.19;
   const baseHeight=(r.inTube?.87:1.04)+Math.min(.45,r.height*.20);
   const subject=V(r.x,r.y+.35,-r.z+.05);
@@ -30,7 +33,7 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
     }
     return {total,core,visible,coreTotal};
   };
-  const nearAim=V(r.x,r.y+.58-.40*invertExtent,-r.z-2.35+1.04*invertExtent);
+  const nearAim=V(r.x,r.y+.58-.40*framingExtent,-r.z-2.35+1.04*framingExtent);
   function clearCone(p,aim=nearAim){
     const dir=aim.clone().sub(p).normalize(),right=V(dir.z,0,-dir.x).normalize();
     const up=right.clone().cross(dir).normalize();
@@ -70,7 +73,7 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
     // Fins can dip into the water naturally; don't swing the camera for one
     // submerged fin at the end of a long bodyboarder pose.
     const score=baseCost+n.visible/points.length*8.3+n.total/points.length*1.2+
-      n.core/coreIndices.length*16+(blockedAhead?1.7:0)+hidden/viewWindow.length*2.9+(cone?0:10);
+      n.core/coreIndices.length*(r.air?25:16)+(blockedAhead?1.7:0)+hidden/viewWindow.length*2.9+(cone?0:10);
     if(score<best){best=score;desired=p;bestOcclusion=n.visible/points.length;bestCore=n.core;bestAhead=blockedAhead;bestCone=cone;}
   }
   for(const choice of choices)assess(choice);
@@ -81,7 +84,9 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
       [baseBack+.02,-.47,.32,false],[baseBack-.5,.38,.62,false],[baseBack-.85,.40,.55,false],
       [baseBack-.58,-baseSide+.20,.12,false],[baseBack,1.35,-.26,false],[baseBack-.75,1.1,-.20,false],
       [baseBack-.45,1.75,-.15,false],[baseBack+.10,2.25,.30,false],[baseBack-.6,2.35,.55,false],
-      [baseBack+.4,2.6,1.1,true],[baseBack+.7,2.9,1.5,true],[baseBack,1.35,1.8,true]])assess(choice);
+      [baseBack+.4,2.6,1.1,true],[baseBack+.7,2.9,1.5,true],[baseBack,1.35,1.8,true],
+      [baseBack+.85,3.5,.85,true],[baseBack+.5,4.1,1.55,true],[baseBack-1.0,3.7,.4,false],
+      [baseBack+1.0,2.05,2.6,true]])assess(choice);
   }
   if(!desired)desired=make(2.8,1.65,3.1);
   const offset=desired.clone().sub(anchor);
@@ -102,9 +107,9 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
   // Centre the actual torso with enough space above it to read the lip.
   // Deeper lookahead is preserved by moving the target downline, not by
   // making the rider tiny at the far end of a side-on camera.
-  const back=Math.max(1.4,position.z+r.z),lateral=position.x-r.x,dist=2.35+(portrait?.16:0)-1.04*invertExtent;
+  const back=Math.max(1.4,position.z+r.z),lateral=position.x-r.x,dist=2.35+(portrait?.16:0)-1.04*framingExtent;
   const aimX=r.x-lateral*dist/back*(r.inTube?.34:.84)+(r.inTube?.35:.08);
-  const target=V(aimX,r.y+.56+Math.min(.18,r.height*.1)-.40*invertExtent,-r.z-dist);
+  const target=V(aimX,r.y+.56+Math.min(.18,r.height*.1)-.40*framingExtent,-r.z-dist);
   // Use the projected rig bounds to keep the feet and board in frame,
   // including when the camera raises over a pitching lip.
   let fov=portrait?68:59;
@@ -116,14 +121,14 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
     const projected=framingPoints.map(q=>q.clone().project(framingCamera));
     const minY=Math.min(...projected.map(p=>p.y)),maxY=Math.max(...projected.map(p=>p.y));
     const minX=Math.min(...projected.map(p=>p.x)),maxX=Math.max(...projected.map(p=>p.x));
-    const bottomMargin=.90-.16*invertExtent;
+    const bottomMargin=.90-.16*framingExtent;
     const need=Math.max(Math.abs(minY)/bottomMargin,Math.abs(maxY)/.78,Math.abs(minX)/.88,Math.abs(maxX)/.88);
     if(need>1.01&&fov<(portrait?78:70)){
       fov=Math.min(portrait?78:70,Math.atan(Math.tan(fov*Math.PI/360)*need)*360/Math.PI);
       framingCamera.fov=fov;framingCamera.updateProjectionMatrix();continue;
     }
     const scale=position.distanceTo(target)*Math.tan(framingCamera.fov*Math.PI/360);
-    if(minY<-bottomMargin)target.y-=Math.min(.35+.07*invertExtent,(-bottomMargin-minY)*scale*(.66+.17*invertExtent));
+    if(minY<-bottomMargin)target.y-=Math.min(.35+.07*framingExtent,(-bottomMargin-minY)*scale*(.66+.17*framingExtent));
     if(maxY>.77)target.y+=Math.min(.7,(maxY-.77)*scale*.82);
     const right=V(1,0,0).applyQuaternion(framingCamera.quaternion);
     if(minX<-.87)target.addScaledVector(right,-Math.min(.7,(-.87-minX)*scale*aspect));

@@ -177,16 +177,18 @@ function hud(r) {
   msg.textContent = waveEnd ? 'NEXT WAVE' : r.crash ? r.cue||'WIPEOUT' : r.flash ? r.event : r.cue;
   msg.classList.toggle('ready', r.ramp >= 0 && !r.air);
   const lipButton=el('btnLip');
-  lipButton.classList.toggle('ready',r.ramp>=0||(r.air>0&&!r.airTrick));
+  lipButton.classList.toggle('ready',r.ramp>=0||(r.air>0&&(!r.airTrick||r.airTrick==='roll'&&!r.trickDone)));
   lipButton.classList.toggle('air',r.air>0);
   lipButton.setAttribute('aria-pressed',String(input.lipHeld));
-  lipButton.textContent=r.air&&r.airTrick==='invert'&&!r.invertReleased?'RELEASE':r.air?(input.downFace?'ROLL':input.steer<-.32?'FWD 360':input.steer>.32?'REV 360':'INVERT'):'LIP';
+  lipButton.textContent=r.air&&r.airTrick==='invert'&&!r.invertReleased?'RELEASE':
+    r.air&&r.airTrick==='roll'&&!r.trickDone?'ARS':
+    r.air?(input.downFace?'ROLL':input.back?'BACKFLIP':input.steer<-.32?'FWD 360':input.steer>.32?'REV 360':'INVERT'):'LIP';
   el('btnGo').textContent=r.phase==='paddle'?'PADDLE':'GO';
   const available=!r.crash&&(!r.phase||r.phase==='ride');
   const legButton=el('btnLegs');
-  legButton.textContent=r.air?'ROLL':'FINS';
-  legButton.setAttribute('aria-label',r.air?'Barrel roll':'Lift fins');
-  legButton.classList.toggle('ready', available&&((r.air&&!r.airTrick)||(!r.air && !r.surfaceSpinning && !r.spinCooldown && Math.abs(r.carveEnergy)>.29)));
+  legButton.textContent=r.air?(r.airTrick==='roll'&&!r.trickDone?'ARS':'ROLL'):'FINS';
+  legButton.setAttribute('aria-label',r.air?(r.airTrick==='roll'&&!r.trickDone?'Add ARS spin':'Barrel roll'):'Lift fins');
+  legButton.classList.toggle('ready', available&&((r.air&&(!r.airTrick||r.airTrick==='roll'&&!r.trickDone))||(!r.air && !r.surfaceSpinning && !r.spinCooldown && Math.abs(r.carveEnergy)>.29)));
   legButton.classList.toggle('lifted',r.legs>.45);
   legButton.setAttribute('aria-pressed',String(r.legs>.45));
 }

@@ -274,7 +274,7 @@
     terminalFoam(x,z){
       if(!this.terminalWall)return 0;
       const terminal=(this.spot.length-2.1)*9.36;
-      if(z<=terminal+6||z>=terminal+30)return 0;
+      if(z<=terminal+6||z>=terminal+38)return 0;
       const age=this.terminalAge(z);
       const collapse=this.terminalProgress(z);
       if(collapse<.001)return 0;
@@ -282,7 +282,7 @@
       // not a pre-existing white strip waiting at a fixed down-line point.
       const origin=this.ridge(z)+3.2,spread=2.8+27*ss(-2,6,age);
       const cross=ss(-30,-13,x)*(1-ss(spread,spread+3.5,Math.abs(x-origin)));
-      return collapse*cross*ss(terminal+6,terminal+11.5,z)*(1-ss(terminal+17,terminal+30,z));
+      return collapse*cross*ss(terminal+6,terminal+11.5,z)*(1-ss(terminal+22,terminal+38,z));
     }
     terminalRoller(x,z){
       const foam=this.terminalFoam(x,z);

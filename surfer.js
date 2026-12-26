@@ -556,7 +556,8 @@ function buildSurfer(scene) {
     // fan out later. Smooth the two articulations independently of roll.
     const extension=smooth(.08,.88,invert),scissor=smooth(.25,.96,invert);
     const aerialTuck=air&&(r.airTrick==='roll'||r.airTrick==='forward'||r.airTrick==='reverse')?(r.airStyle||0):0;
-    const spinTuck=air&&['forward','reverse'].includes(r.airTrick)?Math.pow(Math.sin(Math.PI*Surf.clamp(r.trickProgress||0)),.78):0;
+    const spinPhase=r.airTrick==='ars'?(r.arsSpinPhase||0):r.trickProgress||0;
+    const spinTuck=air&&['forward','reverse','backflip','ars'].includes(r.airTrick)?Math.pow(Math.sin(Math.PI*Surf.clamp(spinPhase)),.78):0;
     const release=wiped?1:r.surfaceSpinning?0:air? (r.airTrick==='invert'?0:r.airTrick?.08:(1-recover)*.28) : smooth(.22,.84,Math.abs(load))*.61*(1-.86*(r.cutback||0));
     poseState.legs=mix(poseState.legs,r.legs||0,f);
     poseState.load=mix(poseState.load,load,f);
@@ -704,7 +705,7 @@ function buildSurfer(scene) {
         foot.y+=p.surfaceFlex;
       }else p.surfaceFlex=0;
       const legHint=v(s*(.105+invert*.10)+shift*.7,.125-.09*lift+.05*crouch+(air?.12:0)+kick*.5,-.59+fore*.4);
-      if(air&&['forward','reverse'].includes(r.airTrick))legHint.copy(hip.clone().add(v(s*.09,-.62,-.16)));
+      if(air&&['forward','reverse','backflip','ars'].includes(r.airTrick))legHint.copy(hip.clone().add(v(s*.09,-.62,-.16)));
       if(wiped)legHint.copy(hip.clone().add(v(s*.26,-.10,-.29)));
       if(air&&r.airTrick==='invert'){
         // A constant non-collinear anatomical pole avoids a knee flipping

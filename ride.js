@@ -33,7 +33,7 @@
       railLoad: 0,
       legs: 0, legTap: 0, legHeld: false,
       carveEnergy: 0, surfaceAngle: 0, surfaceOmega: 0,
-      surfaceSpinning: false, spinCooldown: 0, spinDirection: 0,
+      surfaceSpinning: false, spinCooldown: 0, spinDirection: 0, backflipRecovery: 0,
       tube: 0,
       danger: 0,
       duck: 0,
@@ -166,7 +166,7 @@
       if(r.phase==='wash'){runout(r,dt);return;}
       r.rideTime+=dt;
       const end=sea.lip(r.z).endFoam;
-      if(!r.air&&(end>.63||r.rideTime>r.spot.length+2.4)){
+      if(!r.air&&!r.backflipRecovery&&(r.closeoutLanded||end>.63||r.rideTime>r.spot.length+2.4)){
         r.phase='wash';r.phaseTime=0;r.surfaceSpinning=false;r.surfaceAngle=0;r.airStyle=0;r.lip=0;r.inTube=false;
         runout(r,dt);return;
       }
@@ -194,6 +194,7 @@
     const lift = pressed || r.legTap > 0 || r.surfaceSpinning;
     r.legs += ((lift ? 1 : 0) - r.legs) * Math.min(1, dt * 14);
     if (!r.air) {
+      const backwardRecovery=r.backflipRecovery>0;
       const drive = c.up && !c.dive,
         boost = drive && c.boost && r.boost > 0.005;
       r.boost = clamp(r.boost + dt * (boost ? -0.29 : c.boost ? 0 : 0.13));
@@ -216,7 +217,17 @@
         r.carveEnergy = 0;
         r.legTap = .4;
       }
-      if (r.surfaceSpinning) {
+      if(r.backflipRecovery>0){
+        // The backward landing continues sliding on the rail. Rotate the
+        // remaining 180 degrees on the water, not by teleporting the yaw.
+        r.backflipRecovery=Math.max(0,r.backflipRecovery-dt);
+        const p=clamp(1-r.backflipRecovery/.48),ease=p*p*(3-2*p);
+        r.surfaceAngle=Math.PI*(1-ease);r.cue='180 RECOVERY';r.lip=0;
+        if(r.backflipRecovery<=0){
+          r.surfaceAngle=0;r.surfaceSpinning=false;r.spinCooldown=.38;
+          award('BACKFLIP 180',180);
+        }
+      }else if (r.surfaceSpinning) {
         // Heading rotates while the board slides down the line; do not
         // abruptly swing the velocity vector or the chase camera around.
         const drag = .20 + (1-r.legs)*.72;
@@ -287,6 +298,13 @@
       const desiredVx=crestV+relativeV;
       const ax = (desiredVx - r.vx) * (7.4+4.0*r.bottomDrive+2*r.cutback) - g * water.sx * 0.12 + 0.07 * water.ux;
       r.vx = clamp(r.vx + ax * dt, -10.0, 7.3);
+      if(backwardRecovery){
+        // Landing backwards bleeds speed and slides with the foam instead
+        // of forcing the normal high-speed rail target through the crest.
+        r.vx+=(Math.max(.8,water.ux*.22+1.6)-r.vx)*Math.min(1,dt*12);
+        r.vz+=((r.closeoutLanded?4.4:7.6)-r.vz)*Math.min(1,dt*7);
+        r.speed=Math.hypot(r.vx,r.vz);r.lip=0;
+      }
       // Read the approaching water at board and nose, including the opposing current.
       const nose = sea.sample(r.x + r.vx * 0.17, r.z + r.vz * 0.17);
       const impulse = Math.max(nose.rebound, water.rebound);
@@ -332,7 +350,11 @@
           const y=touchingLip?Math.max(water.y,sea.height(lip.x+lipLine,r.z)):water.y;
           r.y=y+.045;
           r.launchOff=off;r.fromLip=touchingLip;
-          r.launch=r.vy=clamp(r.speed*ramp+Math.max(0,rise)*.25+Math.max(0,climbing)*.85,3.0,touchingLip?8.45:endRamp?8.35:8.15);
+          // Give a committed reflected peak a more useful vertical impulse;
+          // the wave's measured power, not the trick button, creates airtime.
+          const popLift=r.fullRide?(endRamp?.70:sideRamp?.54+.65*power:touchingLip?.55:0):0;
+          r.launch=r.vy=clamp(r.speed*ramp+Math.max(0,rise)*.25+Math.max(0,climbing)*.85+popLift,3.0,
+            r.fullRide?(touchingLip?9.0:endRamp?8.9:8.7):(touchingLip?8.45:endRamp?8.35:8.15));
           r.air=.001;
           r.vz=Math.max(5.8,r.vz);
           r.vx=clamp(1.05+power*1.5+r.bottomDrive*.65+Math.max(0,r.vx)*.16,1.05,2.95);
@@ -351,7 +373,7 @@
         r.lineTarget = clamp(r.lineTarget + (off > 5 ? -0.65 : 0.65), 0.65, 10.3);
         if (Math.abs(r.lean) > 0.38) award('SLASH', 120);
       }
-      const lost = (r.closeout<.8&&(off < lipLine-.18 || off > (r.fullRide?8.85:10))) || r.speed < 4.6 || r.x > WALL - 1;
+      const lost = ((!r.backflipRecovery&&!r.closeoutLanded&&r.closeout<(r.fullRide?.63:.8))&&(off < lipLine-.18 || off > (r.fullRide?8.85:10))) || r.speed < 4.6 || r.x > WALL - 1;
       r.danger = clamp(r.danger + dt * (lost ? 1.65 : -2.3));
       if (!r.cue && r.washDrive>.26) r.cue='SIDEWASH DRIVE';
       if (!r.cue && r.bottomTurn) r.cue='BOTTOM TURN';
@@ -370,28 +392,38 @@
       // Shoreward release is not overwritten with an up-face correction.
       // The stick can trim the trajectory but most motion is ballistic.
       r.vx += (r.lean*.80-r.vx*.43)*dt;
+      // A second LIP press during a roll queues the air spin. It may
+      // be committed before the roll is complete, but the roll must
+      // finish first; both rotations have physically limited airtime.
+      if(r.airTrick==='roll'&&!r.trickDone&&(c.lip||legEdge)){
+        r.arsDirection=(Number(c.steer)||0)>.32?1:-1;
+        r.arsStart=r.air;r.arsRollFrom=r.angle;r.arsYawFrom=r.airYaw;r.arsPitchFrom=r.airPitch;
+        r.arsRollDuration=clamp(.51*(1-r.trickProgress),.12,.51);
+        r.arsSpinDuration=.51;
+        r.airTrick='ars';r.trickProgress=0;r.trickDone=false;r.lip=0;
+      }
       if((r.lip||legEdge||c.airTrick) && r.air>.045 && !r.airTrick){
         const remaining=(r.vy+Math.sqrt(Math.max(0,r.vy*r.vy+19.62*Math.max(0,r.height))))/9.81;
         if((r.fullRide?remaining>.19&&r.vy>-6.4:remaining>.53&&r.vy>-.9)){
           // Neutral LIP: invert. Horizontal LIP: yaw 360. Up+LIP or FINS:
           // true longitudinal barrel roll. Explicit buttons may choose too.
           const steerInput=Number(c.steer)||0;
-          const trick=c.airTrick || (legEdge||c.downFace?'roll':steerInput<-.32?'forward':steerInput>.32?'reverse':'invert');
-          if(['invert','forward','reverse','roll'].includes(trick)){
+          const trick=c.airTrick || (legEdge||c.downFace?'roll':c.back?'backflip':steerInput<-.32?'forward':steerInput>.32?'reverse':'invert');
+          if(['invert','forward','reverse','roll','backflip'].includes(trick)){
             r.airTrick=trick;
             r.roll=r.trickStart=r.air;
-            const desired=trick==='invert'?.85:trick==='roll'?.79:.84;
+            const desired=trick==='invert'?(r.fullRide?.60:.85):trick==='roll'?.79:trick==='backflip'?.87:.84;
             r.trickDuration=r.fullRide?desired:Math.min(desired,remaining*.83);
             r.trickDone=false;r.trickProgress=0;r.lip=0;
             r.entryRoll=r.angle;r.entryYaw=r.airYaw;r.entryPitch=r.airPitch;
             if(trick==='invert'){
-              r.invertStage='enter';r.invertElapsed=0;r.invertReleased=!c.lipHeld;
+              r.invertStage='enter';r.invertElapsed=0;r.invertReleased=!c.lipHeld;r.invertReturnDuration=0;
             }
           }
         } else {r.lip=0;}
       }
       if(r.airTrick){
-        r.cue=({invert:'INVERT',forward:'AIR FORWARD 360',reverse:'AIR REVERSE 360',roll:'BARREL ROLL'})[r.airTrick];
+        r.cue=({invert:'INVERT',forward:'AIR FORWARD 360',reverse:'AIR REVERSE 360',roll:'BARREL ROLL',backflip:'BACKFLIP',ars:'ARS — ROLL + SPIN'})[r.airTrick];
         if(r.airTrick==='invert'&&!r.invertReleased&&r.invertStage==='hold'){
           const remaining=(r.vy+Math.sqrt(Math.max(0,r.vy*r.vy+19.62*Math.max(0,r.height))))/9.81;
           r.cue=remaining<r.trickDuration*.47+.14?'RELEASE TO LAND':'HOLD INVERT';
@@ -429,11 +461,33 @@
       r.airYaw=pop*.22;r.airPitch=pop*.22;r.airStyle=pop*.32;
       if(r.airTrick){
         let p=clamp((r.air-r.trickStart)/r.trickDuration),arc=Math.pow(Math.sin(Math.PI*p),.82);
+        if(r.airTrick==='ars'){
+          const elapsed=r.air-r.arsStart;
+          p=clamp(elapsed/(r.arsRollDuration+r.arsSpinDuration));
+          // Phase one: finish the longitudinal roll from the actual
+          // orientation at second press. Phase two: a full horizontal
+          // air spin. No pose discontinuity at the roll-to-spin seam.
+          const smooth=x=>{const u=clamp(x);return u*u*(3-2*u);};
+          if(elapsed<r.arsRollDuration){
+            const u=smooth(elapsed/r.arsRollDuration);
+            r.angle=r.arsRollFrom+(2*Math.PI-r.arsRollFrom)*u;
+            r.airYaw=r.arsYawFrom*(1-u);r.airPitch=r.arsPitchFrom*(1-u);
+            r.airStyle=.35+.20*Math.sin(Math.PI*u);r.arsSpinPhase=0;
+          }else{
+            const u=clamp((elapsed-r.arsRollDuration)/r.arsSpinDuration);
+            r.arsSpinPhase=u;r.angle=2*Math.PI+.34*Math.sin(Math.PI*u);
+            r.airYaw=r.arsDirection*2*Math.PI*smooth(u);r.airPitch=.13*Math.sin(Math.PI*u);
+            r.airStyle=.34+.25*Math.sin(Math.PI*u);
+          }
+          r.trickProgress=p;r.trickDone=p>=1;
+          if(r.trickDone){r.angle=r.airYaw=r.airPitch=r.airStyle=0;}
+        }else{
         if(r.airTrick==='invert'&&r.invertStage){
           // Enter, hold and return have independent clocks. A quick tap
           // still performs an invert, but holding LIP freezes its apex
           // pose; release starts recovery even if the rider has passed apex.
-          const dur=r.trickDuration,entryDur=dur*.43,minimumHold=dur*.10,returnDur=dur*.47;
+          const dur=r.trickDuration,entryDur=dur*.43,minimumHold=dur*.10;
+          let returnDur=r.invertReturnDuration||dur*.47;
           const smooth=x=>{const q=clamp(x);return q*q*(3-2*q);};
           r.invertElapsed+=dt;
           if(!c.lipHeld)r.invertReleased=true;
@@ -443,6 +497,10 @@
           if(r.invertStage==='hold'&&r.invertReleased&&r.invertElapsed>=minimumHold){
             // Do not subtract an arbitrary long hold from the return clock.
             r.invertElapsed=0;r.invertStage='return';
+            if(r.fullRide){
+              const remaining=(r.vy+Math.sqrt(Math.max(0,r.vy*r.vy+19.62*Math.max(0,r.height))))/9.81;
+              returnDur=r.invertReturnDuration=clamp(remaining*.86,.17,dur*.47);
+            }
           }
           if(r.invertStage==='return'&&r.invertElapsed>=returnDur){
             r.invertStage='done';r.invertElapsed=returnDur;
@@ -461,6 +519,13 @@
           r.angle=2.77*arc + pop*.16*(1-arc);
           r.airYaw=.32*arc;r.airPitch=.28*arc;
           r.airStyle=arc;
+        }else if(r.airTrick==='backflip'){
+          // Pitch nose up through a full backflip; half-yaw toward the
+          // end to touch down with the tail forward.
+          r.airPitch=2*Math.PI*eased;
+          const late=clamp((p-.26)/.74);
+          r.airYaw=Math.PI*late*late*(3-2*late);
+          r.angle=.32*arc;r.airStyle=arc;
         }else if(r.airTrick==='roll'){
           r.angle=2*Math.PI*eased;
           r.airYaw=.12*arc;r.airPitch=.16*arc;r.airStyle=.27+.35*arc;
@@ -474,7 +539,8 @@
         r.angle=r.angle*(1-entryWeight)+(r.entryRoll||0)*entryWeight;
         r.airYaw=r.airYaw*(1-entryWeight)+(r.entryYaw||0)*entryWeight;
         r.airPitch=r.airPitch*(1-entryWeight)+(r.entryPitch||0)*entryWeight;
-        if(r.trickDone){r.angle=0;r.airYaw=0;r.airPitch=0;r.airStyle=0;}
+        if(r.trickDone){r.angle=0;r.airYaw=r.airTrick==='backflip'?Math.PI:0;r.airPitch=0;r.airStyle=0;}
+        }
       }
       if (r.y <= surface) {
         const landing = sea.sample(r.x, r.z);
@@ -491,19 +557,25 @@
           return;
         }
         const foamLanding=r.airType==='closeout'&&sea.lip(r.z).endFoam>.45&&r.x<WALL-.8;
-        if ((r.fullRide&&r.airTrick&&!r.trickDone&&r.trickProgress<.88) || impact > 14.0 || (Math.cos(r.angle) < .25 || Math.cos(r.airYaw)<.30 || Math.cos(r.airPitch)<.30) || (!foamLanding&&(landingOff < sea.lip(r.z).contact-.18 || landingOff > 11))) {
+        const backwardLanding=r.airTrick==='backflip'&&r.trickDone&&Math.cos(r.airYaw)<-.80;
+        if ((r.fullRide&&r.airTrick&&!r.trickDone&&r.trickProgress<.88) || impact > 14.0 || (Math.cos(r.angle) < .25 || (!backwardLanding&&Math.cos(r.airYaw)<.30) || Math.cos(r.airPitch)<.30) || (!foamLanding&&(landingOff < sea.lip(r.z).contact-.18 || landingOff > 11))) {
           beginWipeout(r,'BAD LANDING');
           return;
         }
         const completed=r.airTrick&&r.trickDone;
-        const name=completed?({invert:'INVERT',forward:'AIR FORWARD 360',reverse:'AIR REVERSE 360',roll:'BARREL ROLL'})[r.airTrick]:(r.airType==='closeout'?'AIR':r.airType==='lip'?'LIP AIR':'WEDGE AIR');
-        const points=completed?({invert:440,forward:460,reverse:480,roll:410})[r.airTrick]:0;
+        const name=completed?({invert:'INVERT',forward:'AIR FORWARD 360',reverse:'AIR REVERSE 360',roll:'BARREL ROLL',backflip:'BACKFLIP',ars:'ARS'})[r.airTrick]:(r.airType==='closeout'?'AIR':r.airType==='lip'?'LIP AIR':'WEDGE AIR');
+        const points=completed?({invert:440,forward:460,reverse:480,roll:410,backflip:650,ars:780})[r.airTrick]:0;
         award((r.airType==='closeout'?'CLOSEOUT ':'')+name,Math.round(r.air*410)+points);
         r.y = surface;
         r.lineTarget = clamp(landingOff,sea.lip(r.z).contact,foamLanding?9.7:6.05);
-        r.vx*=.45;
+        r.vx*=.45;r.danger=0;
         r.height = r.air = r.roll = r.angle = r.vy = r.airPitch = r.airYaw = r.airStyle = r.airPop = 0;
           r.airTrick='';r.invertStage='';r.trickDone=false;
+        if(r.fullRide&&r.airType==='closeout')r.closeoutLanded=true;
+        if(backwardLanding){
+          r.surfaceAngle=Math.PI;r.surfaceSpinning=true;r.surfaceOmega=0;
+          r.backflipRecovery=.48;r.legTap=.48;
+        }
         r.cool = 0.5;
         r.land = 0.52;
         r.boost = clamp(r.boost + 0.26);

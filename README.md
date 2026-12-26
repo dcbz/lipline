@@ -243,3 +243,13 @@ The forward and reverse air 360s now retain the thighs trailing the board and fl
 The terminal roller no longer exists as a whitewater bank before the wave arrives. At each row, the advancing measured crest gates the onset of aeration, which starts ahead of that lip and expands laterally; as the roller develops, the overhanging lip retracts rather than continuing through the whitewater. The physical contact height and render share this roller closure. At a representative closeout row, five seeds reach 2.07–3.21 m curl projection, then collapse to 0.63 m as the row becomes fully aerated. The same seven seeded waves still catch and reach terminal runout, and a closeout invert remains possible.
 
 Run `node test-hold-invert.cjs`, `node test-air-spin-pose.cjs`, and `node test-terminal-collapse.cjs` for the dedicated regressions; live-game WebGL frames were inspected before and after collapse, at the held apex, and at the corrected reverse 360 pose.
+
+
+### Wider hollow, longer invert window, backflip and ARS
+The curved lip throws farther and higher before falling. Overhang reach increased from 4.58 m to 5.42 m; the maximum hollow width rose from 3.38 m to 4.22 m and the average actual cross-sectional air area rose from 3.96 to 5.82 square metres across five deterministic swells (about 47% more room). The solved riding floor and continuous crest-profile filter remain intact. The whitewater still develops as the same lip collapses; it is not pre-existing.
+
+A slightly stronger measured reflected-lip impulse gives committed wedge airs more time. Invert entry and recovery are quicker; release near the surface adapts smoothly to available airtime rather than requiring an overly long return. A held apex for 75 ticks (0.83 seconds) then release and safe closeout landing is regression-tested. Landing while still held inverted remains a wipeout.
+
+- **Backflip:** after launching, hold S/down-climb and tap E/LIP in the air. Execute a backward pitch flip with a late half-yaw, land tail-first, and slide through a continuous surface 180 to recover downline. The recovery carries existing momentum and ends in foam if the jump was the closeout.
+- **ARS:** launch, tap F/ROLL, then tap E/LIP or F/ARS a second time during the roll. The current roll finishes before the added air 360; steer at the second input to choose spin direction. A late/incomplete trick can wipe out.
+- `node test-combo-airs.cjs` checks both inputs, reverse ARS, backward touchdown, smooth 180 recovery and both tricks on four ordinary seeded wedges and the terminal launch. `node test-combo-camera.cjs` checks both screen orientations, and `node test-hollow-volume.cjs` integrates the actual air pocket beneath the lip.

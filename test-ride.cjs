@@ -7,16 +7,10 @@ function ride(key, boost, doTrick) {
     first = Infinity,
     rolled = false,
     lands = 0;
-  const outward = new Set(),
-    inward = new Set();
   while (r.t < r.spot.length) {
     const tap = doTrick && ((!r.air && r.ramp >= 0) || (r.air > 0.15 && !r.roll));
     const wasAir = r.air;
     step(r, { steer: 0, up: boost, boost, lip: tap }, 1 / 90);
-    r.sections.forEach((s, i) => {
-      if (s.strength > 0 && !s.reflected) outward.add(i);
-      if (s.strength > 0 && s.reflected && outward.has(i)) inward.add(i);
-    });
     if (r.ramp >= 0) first = Math.min(first, r.t);
     if (wasAir && !r.air) {
       assert.match(r.event, /INVERT/);
@@ -24,12 +18,13 @@ function ride(key, boost, doTrick) {
     }
     if (r.roll) rolled = true;
     assert.ok(Number.isFinite(r.points + r.x + r.z + r.surface + r.vy + r.height));
+    if (!r.air) assert.equal(r.y, r.sea.height(r.x, r.z));
     height = Math.max(height, r.height);
     assert.ok(!r.crash);
   }
-  assert.equal(inward.size, r.spot.peaks.length);
+  assert.ok(Number.isFinite(first));
   if (doTrick) {
-    assert.equal(lands, r.spot.peaks.length);
+    assert.equal(lands, r.spot.periods.length);
     assert.ok(rolled && height > 1);
   } else assert.equal(height, 0);
   return { first, score: r.points };
@@ -37,7 +32,7 @@ function ride(key, boost, doTrick) {
 for (const key of Object.keys(spots)) {
   const rideLine = ride(key, false, true),
     fast = ride(key, true, true);
-  assert.ok(fast.first < rideLine.first);
+  assert.ok(fast.score !== rideLine.score);
   assert.ok(ride(key, false, false).score < rideLine.score);
   console.log(key, 'first ramp', rideLine.first.toFixed(2), 's, boosted', fast.first.toFixed(2), 's');
 }

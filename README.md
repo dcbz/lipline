@@ -10,25 +10,41 @@ when it lights up. Hit it again on the way up to invert. Land inside the face
 to bank the trick. New waves arrive automatically.
 
 - Phone — drag on the left to steer, push up to drive or pull down to climb and
-  dive. Hold GO to boost. Use ↻ to skip a wave.
+  dive. Hold GO to boost. Use ↻ to skip a wave and ◩ to switch cameras.
 - PC — A/D, arrows or mouse to carve, W to drive, S to climb, Shift to boost,
-  Space to dive and E or click for LIP. R skips a wave, M mutes, Esc ends a heat.
+  Space to dive and E or click for LIP. C toggles the wide camera, R skips a wave, M mutes, Esc ends a heat.
 
 Serve the directory with `python3 -m http.server 8765` and open
 <http://127.0.0.1:8765/>. WebGL is required.
 
-The default mode uses a fixed chase view with illustrated textures. `ride.js`
-models the incident and reflected pulse, peak, rider, ballistic flight and
-scoring. `break.js` samples the same wave field on a perspective grid and
-animates the rider, wakes and spindrift. The surface is an arcade model.
-`keyframe.webp` provides the original rider and foam art. `point.webp` was
-made with the built-in imagegen tool using the following edit prompt.
+## Breakwall engine
 
-> Precise object edit. Image 1 is the target. Make a clean 16:9 widescreen background painting for the playable surf game. Remove ONLY the bodyboarder, board, fins, their wake, and all four corner HUD graphics and text including their dark panels. Fill their places with matching continuous open ocean water, blue sky and wave. Keep the exact camera, positions, turquoise curling barrel at left, foaming lip, golden sunlight on the right, coastal sandstone breakwall, pines and illustrated ink-brush texture unchanged. Preserve the original scale and composition, no crop, no lettering, no humans. The lower center should be unbroken flowing teal water with long elegant ink strokes running towards the viewer, no trail.
+The main game draws a perspective scene built from geometry. It does not load a
+reference frame or background painting. The original artwork remains in the repo
+as design reference.
 
-Run `node test-ride.cjs` to check the arcade physics. See the browser tests
-below to check touch and desktop gameplay. Set `TEST_AIR=1` to play through
-an invert and the transition to the next wave.
+- `ocean.js` solves the linearized shallow-water equations on a 209 × 425
+  staggered grid with 0.625 m cells and a 30 Hz fixed step. It evolves elevation
+  and depth-integrated horizontal flux over a reef with variable depth. A finite
+  oblique swell and side packets start as separate fields so we can measure
+  returned energy. The stone wall has zero normal flux. Other edges absorb waves.
+- `ride.js` samples the combined height, slopes and current at the board. The
+  rail has trim assistance to hold a playable line. Launch depends on the
+  measured shore-opposing flow, speed and position on the face. Air follows
+  gravity until the board meets the moving surface.
+- `water.js` samples the field on a surface mesh. Foam, a swept lip on steep
+  crests, wind chop and spray approximate breaking. The height solver cannot
+  resolve overturning, entrained air or turbulent impacts. This is a game-scale
+  simulation and is not calibrated for predicting real surf.
+- `surfer.js` builds the articulated rider and board. `coast.js` builds the
+  breakwall and headland. `break.js` handles particles and both cameras.
+- `heat.js` handles the controls, score and 40-second heat.
+
+`node test-ocean.cjs` compares the same swell against reflecting and absorbing
+boundaries, checks rest and stability, and measures sidewash at the riding line.
+`node test-ride.cjs` checks takeoff, inverts, surface contact, misses and wipeouts.
+See the browser tests below to check touch and desktop gameplay. Set
+`TEST_AIR=1` to play through an invert and the transition to the next wave.
 
 ## Open ocean simulator
 

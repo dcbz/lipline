@@ -50,6 +50,17 @@ async function check(mode, spot) {
         { timeout: 30000 },
       );
       assert.equal(await page.locator('#btnGo').isVisible(), mobile);
+      assert.equal(
+        await page.evaluate(() =>
+          performance.getEntriesByType('resource').some((e) => /\.webp/.test(e.name)),
+        ),
+        false,
+      );
+      const switchView = () => (mobile ? page.locator('#btnCam').tap() : page.keyboard.press('c'));
+      await switchView();
+      await page.waitForFunction(() => state.wide);
+      await switchView();
+      await page.waitForFunction(() => !state.wide);
       if (!mobile) {
         await page.keyboard.down('w');
         await page.keyboard.down('ArrowRight');

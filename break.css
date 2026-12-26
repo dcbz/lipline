@@ -396,3 +396,15 @@ a {
     font-size: 10px;
   }
 }
+#btnCam {
+  right: calc(var(--right) + 8.7em);
+  top: var(--top);
+  width: 44px;
+  height: 44px;
+}
+@media (orientation: portrait) {
+  #btnCam {
+    right: var(--right);
+    top: calc(var(--top) + 90px);
+  }
+}

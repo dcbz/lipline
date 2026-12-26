@@ -52,7 +52,9 @@ function start(key) {
 }
 function nextWave() {
   total += state.points;
+  const wide = state.wide;
   state = Line.create(state.key, state.wave + 1);
+  state.wide = wide;
   waveEnd = 0;
   lip = false;
 }
@@ -89,6 +91,7 @@ addEventListener('keydown', (e) => {
   if (e.repeat) return;
   if (e.code === 'KeyE') lip = true;
   if (e.code === 'KeyR') nextWave();
+  if (e.code === 'KeyC') state.wide = !state.wide;
   if (e.code === 'KeyM') muted = !muted;
   if (e.code === 'Escape') finish();
 });
@@ -102,6 +105,7 @@ addEventListener('pointerdown', (e) => {
     if (button.id === 'btnGo') go = true;
     if (button.id === 'btnLip') lip = true;
     if (button.id === 'btnR') nextWave();
+    if (button.id === 'btnCam') state.wide = !state.wide;
   } else if (e.pointerType === 'mouse') lip = true;
   else if (e.clientX < innerWidth * 0.55 && !tg.active) {
     Object.assign(tg, { id: e.pointerId, active: true, ox: e.clientX, oy: e.clientY, x: 0, y: 0 });

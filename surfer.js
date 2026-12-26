@@ -552,8 +552,11 @@ function buildSurfer(scene) {
     const load=r.railLoad??r.lean??0;
     const recover=air?Surf.clamp(-r.vy/7):0;
     const invert=air&&r.airTrick==='invert'?(r.airStyle||0):0;
+    // The board leads the move; the body unfolds beneath it and the fins
+    // fan out later. Smooth the two articulations independently of roll.
+    const extension=smooth(.08,.88,invert),scissor=smooth(.25,.96,invert);
     const aerialTuck=air&&(r.airTrick==='roll'||r.airTrick==='forward'||r.airTrick==='reverse')?(r.airStyle||0):0;
-    const release=r.surfaceSpinning?0:air? (r.airTrick==='invert'?Math.max(invert,(1-recover)*.32):r.airTrick?.08:(1-recover)*.28) : smooth(.22,.84,Math.abs(load))*.61*(1-.86*(r.cutback||0));
+    const release=r.surfaceSpinning?0:air? (r.airTrick==='invert'?0:r.airTrick?.08:(1-recover)*.28) : smooth(.22,.84,Math.abs(load))*.61*(1-.86*(r.cutback||0));
     poseState.legs=mix(poseState.legs,r.legs||0,f);
     poseState.load=mix(poseState.load,load,f);
     poseState.reach=mix(poseState.reach,release,f);
@@ -609,8 +612,10 @@ function buildSurfer(scene) {
     poseState.boardClearance=mix(poseState.boardClearance,clearance,clearance>poseState.boardClearance?Math.min(1,dt*24):f);
     if(!air&&!r.crash&&r.duck<.12)riderGrp.position.y+=poseState.boardClearance;
     const torso=riderGrp.userData.torso;
-    torso.position.set(shift,-.027*crouch+.018*drive,-.24+fore);
-    torso.rotation.set(-poseState.arch,poseState.twist,-L*.39,'YXZ');
+    // Reference invert: hips separate from the deck; chest reaches back
+    // toward the held nose. The arm IK maintains fixed bone lengths.
+    torso.position.set(shift+.065*extension,-.027*crouch+.018*drive+.245*extension,-.24+fore-.085*extension);
+    torso.rotation.set(mix(-poseState.arch,.14,extension),mix(poseState.twist,.30,extension),mix(-L*.39,.18,extension),'YXZ');
     torso.updateMatrix();
     if(human)human.body(torso,L,crouch,fore);
     for(const p of riderGrp.userData.pairs){
@@ -624,11 +629,16 @@ function buildSurfer(scene) {
       const railGrip=v(s*(.248-.016*Math.abs(L)),.056-.012*cut,.17-.18*L-.045*pressure+.09*cut);
       const free=v(s*(.38+.19*reach),.12+.18*invert+.12*Math.max(0,-L),-.07+.29*invert+.10*cut);
       let target=leading?noseGrip:railGrip.lerp(free,reach);
-      if(leading && air)target.lerp(v(s*.15,.08,.60),invert*.70);
+      if(r.airTrick==='invert'){
+        // Both hands stay on the board as the rider extends away. Move
+        // the trailing grip up the rail before the full layback.
+        target.lerp(leading?v(.17,.065,.54):v(-.245,.061,.35),extension);
+      }
       if(r.duck)target.y+=.015*r.duck;
       if(!p.grip||snap)p.grip=target.clone();else p.grip.lerp(target,1-Math.exp(-dt*(leading?15:10)));
       const hint=leading?v(s*(.19+.065*crouch),.065+.04*drive,.13-.045*L):
         v(s*(.25+.045*crouch),.055+.07*L,-.055-.08*cut);
+      hint.lerp(v(s*.36,.18,.36),extension);
       const [elbow,handEnd]=riderGrp.userData.ik(shoulder,p.grip,hint,human?human.rest['upperarm_'+side].dir.length():.285,human?human.rest['lowerarm_'+side].dir.length():.268);
       riderGrp.userData.pose(p.arm,shoulder,elbow,handEnd);
       p.hand.position.z=handEnd.distanceTo(elbow);
@@ -643,7 +653,7 @@ function buildSurfer(scene) {
       }
       const armQ=p.arm.group.quaternion.clone().multiply(p.arm.lower.quaternion).invert();
       p.hand.quaternion.setFromUnitVectors(v(0,0,1),wanted.applyQuaternion(armQ));
-      const curl=leading?.79:mix(.86,.10,reach);
+      const curl=leading?.79:mix(.86,.10,reach*(1-extension));
       if(human)human.fingers(side,curl);
       for(let i=0;i<p.fingers.length;i++){
         const {finger,tip}=p.fingers[i];
@@ -658,6 +668,11 @@ function buildSurfer(scene) {
       const foot=v(s*(.123+invert*(s>0?.30:.22)+.03*lift-.035*aerialTuck)+shift*.33+s*.035*poseState.fin,
         .095+kick+.46*lift+(!air?.11*poseState.fin*(s*L>0?.10:1)+.10*drive*(s===1?1:0)+.075*cut*(s===-1?1:0):0)+(.19*(1-recover)+invert*(s>0?.34:-.15)+.25*aerialTuck)*(air?1:0),
         (human?-1.08:-.951)+.29*lift+.035*poseState.fin+.17*invert*(s>0?1:-.45)+.20*aerialTuck);
+      // At the peak of the invert use hip-relative leg extension. One
+      // leg reaches up/out, the other down/out, as in a real scissor;
+      // do not simply rotate an otherwise rigid prone body with the board.
+      const extended=hip.clone().add(s>0?v(.32,.66,-.42):v(-.38,-.60,-.44));
+      foot.lerp(extended,scissor);
       // Fins skim the moving face and knees flex when the rear foot would
       // otherwise bury itself unrealistically. Keep a small natural dip,
       // and never change deliberate fin lifts or aerial poses.
@@ -669,12 +684,29 @@ function buildSurfer(scene) {
         foot.y+=p.surfaceFlex;
       }else p.surfaceFlex=0;
       const legHint=v(s*(.105+invert*.10)+shift*.7,.125-.09*lift+.05*crouch+(air?.12:0)+kick*.5,-.59+fore*.4);
+      if(air&&r.airTrick==='invert'){
+        // A constant non-collinear anatomical pole avoids a knee flipping
+        // to the opposite solution while recovering from the wide scissor.
+        legHint.copy(hip.clone().add(v(s*.53,.68,.12)));
+      }
       const [knee,ankle]=riderGrp.userData.ik(hip,foot,legHint,human?human.rest['thigh_'+side].dir.length()*.94:.355,human?human.rest['calf_'+side].dir.length()*.94:.373);
       riderGrp.userData.pose(p.leg,hip,knee,ankle);
       p.finGroup.position.z=ankle.distanceTo(knee);
       p.finGroup.quaternion.copy(p.leg.group.quaternion).multiply(p.leg.lower.quaternion).invert();
       p.finGroup.rotateY(Math.PI+s*.08+invert*s*.36);
       p.finGroup.rotateX(kick*2.1+.026+invert*s*.28-.72*lift-.22*aerialTuck+s*L*.11);
+      if(scissor>.001){
+        // Point the real fin down the extended shin, with its blade plane
+        // following the leg instead of staying fixed to the board.
+        const shin=ankle.clone().sub(knee).normalize(),normal=v(0,1,0);
+        normal.addScaledVector(shin,-normal.dot(shin)).normalize();
+        if(normal.lengthSq()>.001){
+          const right=normal.clone().cross(shin).normalize();
+          const desired=new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(right,normal,shin));
+          const parentQ=p.leg.group.quaternion.clone().multiply(p.leg.lower.quaternion);
+          p.finGroup.quaternion.slerp(parentQ.invert().multiply(desired),scissor);
+        }
+      }
       if(human){
         human.segment('thigh_'+side,hip,knee);
         human.segment('calf_'+side,knee,ankle);
@@ -708,9 +740,13 @@ function buildSurfer(scene) {
     // Visible chest/head, hips, both arms and the nose of the board.
     // Using the transformed rig rather than a high point makes camera
     // tests sensitive to the lower player and board during a roll.
-    for(const p of [[0,.34,.54],[0,.28,.23],[0,.22,-.19],[-.17,.16,.12],[.17,.16,.12],[0,.10,.56],[0,.16,-.48],[-.13,.15,-.72],[.13,.15,-.72]])
+    if(human&&previous?.airTrick==='invert'&&previous.airStyle>.05){
+      for(const name of ['head','spine_03','pelvis','lowerarm_l','lowerarm_r'])out.push(human.rest[name].bone.getWorldPosition(new THREE.Vector3()));
+      out.push(riderGrp.localToWorld(new THREE.Vector3(0,.10,.56)));
+      for(const name of ['thigh_l','calf_l','calf_r'])out.push(human.rest[name].bone.getWorldPosition(new THREE.Vector3()));
+    }else for(const p of [[0,.34,.54],[0,.28,.23],[0,.22,-.19],[-.17,.16,.12],[.17,.16,.12],[0,.10,.56],[0,.16,-.48],[-.13,.15,-.72],[.13,.15,-.72]])
       out.push(riderGrp.localToWorld(new THREE.Vector3(...p)));
-    for(const pair of riderGrp.userData.pairs)out.push(pair.finGroup.localToWorld(new THREE.Vector3(0,.025,.16)));
+    for(const pair of riderGrp.userData.pairs)out.push(pair.finGroup.localToWorld(new THREE.Vector3(0,.025,previous?.airTrick==='invert'?.30:.16)));
     const board=riderGrp.userData.board;
     for(const side of [-1,1])out.push(board.localToWorld(new THREE.Vector3(side*.24,.065,-.60)));
     return out;

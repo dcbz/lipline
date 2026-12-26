@@ -1072,54 +1072,98 @@ function addOutlines(root) {   // inverted-hull ink outline on every solid part
 function buildRiderMesh() {
   riderGrp = new THREE.Group();
   riderGrp.rotation.order = 'YXZ';
-  const skin = toonMat(0xe6b177);
-  const suit = toonMat(0xff5a36);          // bold coral rash guard
-  const suit2 = toonMat(0x223052);         // ink-blue boardshorts
+  const skin = toonMat(0xd8a06b);
+  const suit = toonMat(0xff5a36);          // coral rash guard
+  const suit2 = toonMat(0x223052);         // ink boardshorts
   const dark = toonMat(0x171d29);
   const white = toonMat(0xf2efe4);
-  const boardMat = toonMat(0xffd23f);      // punchy sunflower deck
+  const hair = toonMat(0x4a3320);
+  const deck = toonMat(0xffcf3f);          // sunflower deck
+  const railc = toonMat(0x1b2436);         // dark rails
+  const slick = toonMat(0xe8ece6);         // white PE slick
+  const fin = toonMat(0x2e6fd6);           // blue swim fins
 
-  boardMesh = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.06, 2.0), boardMat);
-  const nose = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.05, 0.44), boardMat);
-  nose.position.set(0, 0.03, 1.12); nose.rotation.x = 0.16;
-  const noseGuard = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.065, 0.1), dark);
-  noseGuard.position.set(0, 0.03, 1.32);
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.07, 2.02), suit);
-  stripe.position.set(0, 0.005, 0);
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.02, 1.1), white);
-  deck.position.set(0, 0.045, -0.28);
-  const tailPad = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.07, 0.4), dark);
-  tailPad.position.set(0, 0.01, -0.82);
-  riderGrp.add(boardMesh, nose, noseGuard, stripe, deck, tailPad);
+  // ---------- the board: bodyboard plan-form — wide rounded nose, rail taper, swallow tail ----------
+  const mkBoardShape = () => {
+    const s = new THREE.Shape();
+    s.moveTo(0, 0.98);
+    s.quadraticCurveTo(0.235, 0.965, 0.33, 0.66);                 // nose round
+    s.bezierCurveTo(0.365, 0.42, 0.345, 0.05, 0.315, -0.3);       // rail to the waist
+    s.bezierCurveTo(0.30, -0.58, 0.325, -0.82, 0.295, -0.965);    // flare into the tail wings
+    s.lineTo(0.105, -0.9);
+    s.quadraticCurveTo(0.045, -0.84, 0.035, -0.72);               // right lobe of the swallow notch
+    s.lineTo(0, -0.685);                                          // notch apex (center)
+    s.lineTo(-0.035, -0.72);
+    s.quadraticCurveTo(-0.045, -0.84, -0.105, -0.9);
+    s.lineTo(-0.295, -0.965);
+    s.bezierCurveTo(-0.325, -0.82, -0.30, -0.58, -0.315, -0.3);
+    s.bezierCurveTo(-0.345, 0.05, -0.365, 0.42, -0.33, 0.66);
+    s.quadraticCurveTo(-0.235, 0.965, 0, 0.98);
+    return s;
+  };
+  const mkBoard = (th, bv, sc) => {
+    const geo = new THREE.ExtrudeGeometry(mkBoardShape(), { depth: th, bevelEnabled: true, bevelThickness: bv, bevelSize: bv * sc, bevelSegments: 3, steps: 1, curveSegments: 14 });
+    geo.rotateX(Math.PI / 2);                       // shape plane → horizontal, thickness up
+    geo.scale(sc, 1, sc);
+    const pa = geo.attributes.position;
+    for (let i = 0; i < pa.count; i++) {            // nose + tail rocker (tips UP)
+      const z = pa.getZ(i);
+      pa.setY(i, pa.getY(i) + (0.10 * sstep(0.5, 1.0, z) + 0.045 * sstep(0.48, 0.98, -z)));
+    }
+    geo.computeVertexNormals();
+    return geo;
+  };
+  boardMesh = new THREE.Mesh(mkBoard(0.03, 0.016, 1), [deck, railc]);
+  boardMesh.position.y = 0.02; boardMesh.userData.nool = true;
+  const boardSlick = new THREE.Mesh(mkBoard(0.01, 0.007, 0.968), [slick, slick]);
+  boardSlick.position.y = -0.016; boardSlick.userData.nool = true;
+  const noseBump = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 8), white);
+  noseBump.scale.set(1.9, 0.32, 1.7); noseBump.position.set(0, 0.068, 0.6); noseBump.userData.nool = true;
+  const logo = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.012, 14), railc);
+  logo.position.set(0, 0.052, -0.05); logo.userData.nool = true;
+  const boardLine = new THREE.Mesh(mkBoard(0.004, 0.002, 1.03), new THREE.MeshBasicMaterial({ color: 0x121a26 }));
+  boardLine.position.y = -0.004; boardLine.userData.nool = true;   // ink under the rails: silhouette from above
+  const boardGrp = new THREE.Group();
+  boardGrp.add(boardLine, boardMesh, boardSlick, noseBump, logo);
+  boardGrp.scale.set(0.85, 0.9, 0.92);                              // chest-length board, nose at the chin
+  boardGrp.position.z = 0.04;
+  riderGrp.add(boardGrp);
 
-  // body: hips → chest → shoulders → head (all overlapping into one solid line)
-  const hips = new THREE.Mesh(new THREE.CapsuleGeometry(0.115, 0.26, 4, 10), suit2);
-  hips.rotation.x = Math.PI / 2; hips.position.set(0, 0.13, -0.28);
-  const chest = new THREE.Mesh(new THREE.CapsuleGeometry(0.125, 0.36, 4, 10), suit);
-  chest.rotation.x = Math.PI / 2; chest.position.set(0, 0.15, 0.16);
-  const shoul = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.4, 3, 8), suit);
-  shoul.rotation.z = Math.PI / 2; shoul.position.set(0, 0.19, 0.4);
-  const neck = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.08, 3, 8), skin);
-  neck.rotation.x = Math.PI / 2 - 0.5; neck.position.set(0, 0.24, 0.5);
-  riderGrp.add(hips, chest, shoul, neck);
+  // ---------- torso: pelvis → one long chest sweep → pecs → deltoids (no balloon chain) ----------
+  const ellip = (mat, sx, sy, sz, x, y, z, seg = 14) => {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(0.5, seg, Math.max(8, seg - 2)), mat);
+    m.scale.set(sx, sy, sz); m.position.set(x, y, z); riderGrp.add(m); return m;
+  };
+  ellip(suit2, 0.235, 0.145, 0.27, 0, 0.13, -0.22);               // hips (boardshorts)
+  ellip(suit, 0.24, 0.155, 0.56, 0, 0.15, 0.14);                  // back + chest in one sweep
+  ellip(suit, 0.24, 0.12, 0.18, 0, 0.185, 0.36);                  // pecs
+  ellip(suit, 0.105, 0.088, 0.1, -0.175, 0.19, 0.42);             // deltoids
+  ellip(suit, 0.105, 0.088, 0.1, 0.175, 0.19, 0.42);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.046, 0.13, 10), skin);
+  neck.rotation.x = -0.5; neck.position.set(0, 0.235, 0.49);     // arched neck, chin up
+  riderGrp.add(neck);
 
-  // ---- head: a group so it can look around, blink, get dizzy — chin UP like a real prone rider ----
+  // ---------- head: proportional (1:7.5), small features, sun-bleached brown hair ----------
   headGrp = new THREE.Group();
-  const HX = 0, HY = 0.26, HZ = 0.55;                       // neck pivot
+  const HX = 0, HY = 0.26, HZ = 0.55;
   headGrp.position.set(HX, HY, HZ);
   const headPart = (mesh, x, y, z) => { mesh.position.set(x - HX, y - HY, z - HZ); headGrp.add(mesh); return mesh; };
-  headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.115, 14, 12), skin);
-  headPart(headMesh, 0, 0.33, 0.6);
-  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.119, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.4), white);
-  headPart(cap, 0, 0.332, 0.6);
-  const capStripe = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.022, 0.16), suit);
-  headPart(capStripe, 0, 0.44, 0.62); capStripe.rotation.x = -0.2;
+  headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.07, 16, 14), skin);
+  headMesh.scale.set(0.96, 1.0, 1.1);
+  headPart(headMesh, 0, 0.30, 0.585);
+  const hairTop = new THREE.Mesh(new THREE.SphereGeometry(0.0715, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.46), hair);
+  hairTop.rotation.x = -0.18;                                     // high hairline, wet-look
+  headPart(hairTop, 0, 0.302, 0.582);
+  const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 8), hair);
+  hairBack.scale.set(0.95, 0.75, 0.66);
+  headPart(hairBack, 0, 0.283, 0.535);
   const mkEye = (side) => {
     const g = new THREE.Group();
-    g.position.set(0.047 * side, 0.354 - HY, 0.7 - HZ);
-    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), white);
-    const pup = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), dark);
-    pup.position.set(0.012 * side, 0.005, 0.026); pup.userData.nool = true;
+    g.position.set(0.028 * side, 0.303 - HY, 0.645 - HZ);
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.012, 10, 8), white);
+    ball.scale.set(0.85, 1.0, 0.5);
+    const pup = new THREE.Mesh(new THREE.SphereGeometry(0.0065, 8, 6), dark);
+    pup.position.set(0.005 * side, 0.001, 0.0105); pup.userData.nool = true;
     g.add(ball, pup);
     g.userData.pup = pup;
     return g;
@@ -1127,60 +1171,65 @@ function buildRiderMesh() {
   eyeLg = mkEye(-1); eyeRg = mkEye(1);
   headGrp.add(eyeLg, eyeRg);
   const brow = (side) => {
-    const b = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.011, 0.014), dark);
-    b.position.set(0.049 * side, 0.398 - HY, 0.664 - HZ); b.rotation.z = -0.16 * side;   // set, slightly cocky
-    b.userData.nool = true;
-    headGrp.add(b);
+    const b = new THREE.Mesh(new THREE.BoxGeometry(0.033, 0.006, 0.009), hair);
+    b.position.set(0.029 * side, 0.326 - HY, 0.633 - HZ); b.rotation.z = -0.09 * side;
+    b.userData.nool = true; headGrp.add(b);
   };
   brow(-1); brow(1);
-  const noseTip = new THREE.Mesh(new THREE.SphereGeometry(0.015, 8, 6), skin);
-  headPart(noseTip, 0, 0.322, 0.71);
-  const smile = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.0062, 6, 14, Math.PI * 0.9), dark);
-  smile.position.set(0, 0.292 - HY, 0.69 - HZ); smile.rotation.z = Math.PI;
-  smile.userData.nool = true; headGrp.add(smile);
-  // goggles parked on the forehead: a snug band + two tinted lenses
-  const band = new THREE.Mesh(new THREE.TorusGeometry(0.094, 0.013, 8, 22), dark);
-  headPart(band, 0, 0.404, 0.6); band.rotation.x = Math.PI / 2 - 0.25;
-  const lens = (side) => {
-    const l = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.016, 12), toonMat(0x2f7f8c));
-    l.position.set(0.042 * side, 0.416 - HY, 0.676 - HZ); l.rotation.x = Math.PI / 2 - 0.35;
-    l.userData.nool = true; headGrp.add(l);
+  const noseTip = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 6), skin);
+  noseTip.scale.set(0.85, 0.9, 1.2);
+  headPart(noseTip, 0, 0.289, 0.655);
+  const mouth = new THREE.Mesh(new THREE.TorusGeometry(0.014, 0.0032, 5, 12, Math.PI * 0.85), toonMat(0x8a5a45));
+  mouth.position.set(0, 0.265 - HY, 0.638 - HZ); mouth.rotation.z = Math.PI + 0.1;
+  mouth.userData.nool = true; headGrp.add(mouth);
+  const ear = (side) => {
+    const e = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), skin);
+    e.position.set(0.066 * side, 0.293 - HY, 0.565 - HZ); e.userData.nool = true; headGrp.add(e);
   };
-  lens(-1); lens(1);
+  ear(-1); ear(1);
   riderGrp.add(headGrp);
   pupL = eyeLg.userData.pup; pupR = eyeRg.userData.pup;
 
-  // arms: shoulder pivot → upper arm → elbow group → forearm
+  // ---------- arms: deltoid → upper arm → elbow → forearm → hand ----------
   const mkArm = (side) => {
     const g = new THREE.Group();
-    g.position.set(0.21 * side, 0.17, 0.44);
-    const up = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.3, 3, 8), suit);
-    up.position.set(0.05 * side, 0, 0.05); up.rotation.x = Math.PI / 2;
-    const fg = new THREE.Group(); fg.position.set(0.09 * side, 0, 0.2);
-    const fore = new THREE.Mesh(new THREE.CapsuleGeometry(0.034, 0.28, 3, 8), skin);
-    fore.rotation.x = Math.PI / 2; fore.position.z = 0.14;
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.034, 8, 6), skin);
-    hand.scale.set(0.9, 0.55, 1.35);
-    hand.position.z = 0.3;
-    fg.add(fore, hand); g.add(up, fg);
+    g.position.set(0.185 * side, 0.185, 0.44);
+    const up = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.043, 0.28, 10), suit);
+    up.rotation.x = Math.PI / 2; up.position.z = 0.14;
+    const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), suit);
+    elbow.position.z = 0.28;
+    const fg = new THREE.Group(); fg.position.z = 0.28;
+    const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.029, 0.26, 10), skin);
+    fore.rotation.x = Math.PI / 2; fore.position.z = 0.13;
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 6), skin);
+    hand.scale.set(0.75, 0.45, 1.5); hand.position.z = 0.3;
+    fg.add(fore, hand); g.add(up, elbow, fg);
     g.userData.fg = fg;
     return g;
   };
   armLG = mkArm(-1); armRG = mkArm(1);
   riderGrp.add(armLG, armRG);
 
-  // legs: hip pivot → thigh → knee group → calf + bare foot
+  // ---------- legs: hip → thigh (quads) → knee → calf → ankle → foot → swim FIN ----------
   const mkLeg = (side) => {
     const g = new THREE.Group();
-    g.position.set(0.09 * side, 0.1, -0.42);
-    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.28, 3, 8), suit2);
-    thigh.rotation.x = Math.PI / 2; thigh.position.z = -0.16;
-    const kg = new THREE.Group(); kg.position.z = -0.33;
-    const calf = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.3, 3, 8), skin);
+    g.position.set(0.085 * side, 0.105, -0.36);
+    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.062, 0.24, 10), suit2);
+    thigh.rotation.x = Math.PI / 2; thigh.position.z = -0.12;
+    const quad = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.18, 10), skin);   // bare lower thigh
+    quad.rotation.x = Math.PI / 2; quad.position.z = -0.31;
+    const kg = new THREE.Group(); kg.position.z = -0.4;
+    const calf = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.044, 0.34, 10), skin);
     calf.rotation.x = Math.PI / 2; calf.position.z = -0.17;
-    const foot = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), skin);
-    foot.scale.set(0.8, 0.6, 1.5); foot.position.set(0, -0.012, -0.33);
-    kg.add(calf, foot); g.add(thigh, kg);
+    const ankle = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), skin);
+    ankle.position.z = -0.34;
+    const finPocket = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.055, 0.16), dark);
+    finPocket.position.set(0, -0.008, -0.42);
+    const finP = new THREE.Mesh(new THREE.BoxGeometry(0.175, 0.016, 0.33), fin);
+    finP.position.set(0, -0.028, -0.58); finP.rotation.x = -0.3;
+    const finTip = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.012, 0.05), white);
+    finTip.position.set(0, -0.075, -0.72); finTip.rotation.x = -0.3; finTip.userData.nool = true;
+    kg.add(calf, ankle, finPocket, finP, finTip); g.add(thigh, quad, kg);
     g.userData.kg = kg;
     return g;
   };
@@ -1191,10 +1240,11 @@ function buildRiderMesh() {
   riderGrp.scale.setScalar(2.6);   // scaled world: keep the rider readable against 40 m walls
   scene.add(riderGrp);
 }
+
 function updateRiderMesh(dt) {
   if (!riderGrp) return;
   const r = rider;
-  riderGrp.position.set(r.x, (r.mode === 'air' ? r.y : smp(eta, r.x, r.z)) + (r.diveOff || 0) * 0.9 + (r.engaged ? 0.6 : 0.4), r.z);
+  riderGrp.position.set(r.x, (r.mode === 'air' ? r.y : smp(eta, r.x, r.z)) + (r.diveOff || 0) * 0.9 + (r.engaged ? 0.48 : 0.4), r.z);
   if (r.mode === 'wipeout') {
     riderGrp.rotation.set(Math.sin(r.spin) * 1.2, r.spin, Math.cos(r.spin * 0.7) * 1.4);
   } else {
@@ -1211,21 +1261,21 @@ function updateRiderMesh(dt) {
   const sw = paddling ? 1 : 0;
   let aL, aR;
   if (paddling) {
-    aL = Math.sin(ph) * 0.9 - 0.35;
-    aR = Math.sin(ph + Math.PI) * 0.9 - 0.35;
+    aL = Math.sin(ph) * 0.95 - 0.15;                 // windmill: reach over, spear in, pull under
+    aR = Math.sin(ph + Math.PI) * 0.95 - 0.15;
   } else {
-    // rail-hug: elbows in, hands gripping the board rails
-    aL = 0.45 + Math.sin(simT * 1.6) * 0.05; aR = 0.45 + Math.sin(simT * 1.6 + 2) * 0.05;
+    // rail-hug: arms forward along the deck, fists on the nose rails
+    aL = 0.25 + Math.sin(simT * 1.6) * 0.04; aR = 0.25 + Math.sin(simT * 1.6 + 2) * 0.04;
     armLG.rotation.z = 0.3; armRG.rotation.z = -0.3;
   }
-  if (paddling) { armLG.rotation.z = 0.5; armRG.rotation.z = -0.5; }
+  if (paddling) { armLG.rotation.z = 0.45; armRG.rotation.z = -0.45; }
   armLG.rotation.x = aL; armRG.rotation.x = aR;
-  armLG.userData.fg.rotation.x = sw ? -0.5 + Math.max(0, Math.sin(ph)) * 1.15 : -1.05;
-  armRG.userData.fg.rotation.x = sw ? -0.5 + Math.max(0, Math.sin(ph + Math.PI)) * 1.15 : -1.05;
+  armLG.userData.fg.rotation.x = sw ? 0.42 + 0.35 * Math.sin(ph) : 0.28;
+  armRG.userData.fg.rotation.x = sw ? 0.42 + 0.35 * Math.sin(ph + Math.PI) : 0.28;
   const kick = (r.engaged ? 0.22 : 0.07) + (paddling && input.up ? 0.1 : 0);
   const k1 = Math.sin(simT * 5.2) * kick, k2 = Math.sin(simT * 5.2 + Math.PI) * kick;
   legLG.rotation.x = -0.05 + k1 * 0.35; legRG.rotation.x = -0.05 + k2 * 0.35;
-  legLG.userData.kg.rotation.x = -0.22 + k1; legRG.userData.kg.rotation.x = -0.22 + k2;
+  legLG.userData.kg.rotation.x = 0.62 + k1 * 0.5; legRG.userData.kg.rotation.x = 0.62 + k2 * 0.5;   // knees bent, fins churning
   // ---- face: look lines, blink, wipeout googly eyes ----
   if (headGrp) {
     const bp = headGrp.userData.bpitch || 0;
@@ -1237,12 +1287,12 @@ function updateRiderMesh(dt) {
     const blink = (simT % 4.3) < 0.11 ? 0.12 : 1;
     eyeLg.scale.y = blink; eyeRg.scale.y = blink;
     if (r.mode === 'wipeout') {                    // X_X — swimming
-      pupL.position.x = -0.013 + Math.sin(r.spin * 7) * 0.009;
-      pupR.position.x = 0.013 + Math.sin(r.spin * 7 + 2.1) * 0.009;
-      pupL.position.y = Math.cos(r.spin * 6) * 0.006; pupR.position.y = Math.cos(r.spin * 6 + 1.4) * 0.006;
+      pupL.position.x = -0.005 + Math.sin(r.spin * 7) * 0.005;
+      pupR.position.x = 0.005 + Math.sin(r.spin * 7 + 2.1) * 0.005;
+      pupL.position.y = Math.cos(r.spin * 6) * 0.004; pupR.position.y = Math.cos(r.spin * 6 + 1.4) * 0.004;
     } else {
-      pupL.position.x = -0.013; pupL.position.y = 0.0065;
-      pupR.position.x = 0.013; pupR.position.y = 0.0065;
+      pupL.position.x = -0.005; pupL.position.y = 0.001;
+      pupR.position.x = 0.005; pupR.position.y = 0.001;
     }
   }
 }
@@ -1529,7 +1579,7 @@ function updateCamera(dt) {
   // all cams look AT the rider from an inside/up-line position: the sight line then
   // continues out to sea, so the wall always towers behind them (never between us and them)
   lx = r.x; lz = r.z;
-  ly = surfY + 7 + envC * 0.2;                              // near-flat: the wall's own height fills the frame
+  ly = surfY + 2.2 + envC * 0.15;                       // look at the body; the wall towers behind it anyway
   tx = r.x + shx * 22 - Math.cos(a) * 6; tz = r.z + shz * 22 - Math.sin(a) * 6;
   ty = sfc + 9 + spd * 0.18 + envC * 0.6;
   if (tube && r.curTube) {

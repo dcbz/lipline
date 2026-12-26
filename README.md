@@ -304,3 +304,7 @@ LIP now **arms** the takeoff for a short window. On a flat or high trim line the
 - `node test-ramp-contact.cjs`: 383 neutral LIP presses during ordinary trim produce zero aerials; six matched input approaches launch with measured vertical rise, five from the distinct outer ramp and one from main-lip contact, and all land a roll. Disabling the reflecting wall removes the outer kicker. The final closeout and held invert, backflip/180 recovery, ARS, wipeout and rail tests remain active. Old neutral-jump test inputs were changed to explicit bottom-turn approaches via `test-ramp-pilot.cjs`; the pilot is test-only and not used in the game.
 
 The actual WebGL ramp approach, airborne departure, and later sustained barrel were inspected on seeded rides. The exact photo-like oval entrance and more detailed, opaque, organic whitewater remain visual refinements; the current closure is not a resolved 3D fluid solver.
+
+## Experimental volumetric wave
+
+Try [the opt-in volume test](https://dcbz.github.io/lipline/?volume=1). The default game remains unchanged. This prototype uses an offline simulated 3D free-surface liquid shell and the existing solved board-contact surface. See [VOLUME-WAVE.md](VOLUME-WAVE.md) for the two bake generators, asset format, limitations and tests.

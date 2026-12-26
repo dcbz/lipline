@@ -1,0 +1,5 @@
+<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}canvas{display:block;width:100vw;height:100vh}</style></head><body><canvas id="c"></canvas>
+<script src="three.min.js"></script><script src="ocean.js"></script><script src="ride.js"></script><script src="rider-human.js"></script><script src="surfer.js"></script><script src="volume-wave.js"></script><script src="water.js"></script><script src="coast.js"></script><script src="lighting.js"></script><script src="gpu-spray.js"></script><script src="break.js"></script>
+<script>window.addEventListener('load',async()=>{const q=new URLSearchParams(location.search),render=await BreakView.create(document.getElementById('c')),r=Line.startRide('wedge',0,+q.get('seed')||0);
+for(let i=0;i<90*(+q.get('t')||4.2);i++)Line.step(r,{steer:!q.has('neutral')&&r.phase==='ride'&&r.rideTime<.8?-.43:0},1/90);
+r.wide=q.has('wide');for(let i=0;i<5;i++)render(r,1/15,false);document.title='Volume rendered '+r.t.toFixed(2);});</script></body></html>

@@ -327,7 +327,9 @@ const BreakView = (() => {
     scene.add(rim);
     await coast(scene);
     const lighting=buildDaylight(renderer,mobile);
-    const surface = buildWater(scene, mobile);
+    const experimental=new URLSearchParams(location.search).has('volume');
+    const volume=experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
+    const surface = buildWater(scene, mobile, volume);
     const pose = buildSurfer(scene);
     pose.root.traverse(o=>o.layers.set(1));
     scene.traverse(o=>{if(o.isLight)o.layers.enable(1);});

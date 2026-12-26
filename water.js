@@ -188,7 +188,7 @@ function lipImpact(sea,section,z){
   const power=section.alpha*ss(.32,.76,section.alpha)*(.11+.89*ss(.06,.74,fallAge))*fallEnergy*(1-.57*rampEnergy);
   return {tip,hitX,hitY,gap,power,rampEnergy};
 }
-function buildWater(scene, mobile) {
+function buildWater(scene, mobile, volumeFrames=null) {
   const stride=2,flowW=Math.ceil(Surf.N/stride),flowH=Math.ceil(Surf.M/stride);
   const flowData=new Uint8Array(flowW*flowH*4);
   const currentMap=new THREE.DataTexture(flowData,flowW,flowH,THREE.RGBAFormat);
@@ -409,6 +409,7 @@ function buildWater(scene, mobile) {
     };
   }
   const face=grid(mobile?137:193,mobile?144:205),spray=[],sections=[];
+  const volume=volumeFrames&&typeof VolumeWave!=='undefined'?VolumeWave.create(scene,shader,volumeFrames):null;
   // A separate plunging jet. A heightfield can't represent an aerated
   // curtain falling through air; this skin bridges lip to impact only in
   // sections actually breaking, leaving the advancing tube mouth clear.
@@ -517,11 +518,12 @@ function buildWater(scene, mobile) {
     const {pos,s,flowUV,inner,ground,nx,nz}=face;
     const start=r.z-(r.wide?27:12);
     spray.length=0;sections.length=0;
+    if(volume)spray.push(...volume.update(r,time));
     for(let j=0;j<nz;j++){
       const v=j/(nz-1),z=start+v*(r.wide?68:41)+v**6*150;
       const section=makePlungingSection(sea,z,time),{l,cx,h,alpha,front,top,wedge}=section;
       sections.push({z,front,top,alpha,cx,pocketX:section.pocketX,pocketFloor:section.pocketFloor,pocketRoof:section.pocketRoof,pocketWidth:section.pocketWidth});
-      const impact=lipImpact(sea,section,z),tip=impact.tip;
+      const impact=volume?.impactAt(z,sea,section)||lipImpact(sea,section,z),tip=impact.tip;
       const ramp=sea.launchRamp(cx+6.35,z,cx);
       const centralLo=Math.max(-112,Math.min(5,cx-6.5));
       const centralHi=Math.min(14.7,Math.max(centralLo+2,cx+10.0));
@@ -540,7 +542,7 @@ function buildWater(scene, mobile) {
           x=knots[i]+(knots[i+1]-knots[i])*f;
         }
         else x=centralHi+(15-centralHi)*(u-.86)/.14;
-        const q=x-cx,base=sea.height(x,z),p=section.point(q,base);
+        const q=x-cx,base=sea.height(x,z),p=volume?{x,y:base}:section.point(q,base);
         const spilling=Math.max(alpha,smooth(-11,-4,cx)*l.b*.62)*(1-smooth(10,14,cx));
         const lipBand=Math.exp(-((p.x-tip.x)**2+(p.y-tip.y)**2)/.15)*spilling;
         const roller=spilling*(rear+.37*wedge+.77*l.closeout)*Math.exp(-(((q-section.R-1.4)/2.15)**2))*smooth(section.R-.55,section.R+.25,q);
@@ -584,7 +586,7 @@ function buildWater(scene, mobile) {
         previousX=p.x;previousY=drawY;
         flowUV.setXY(k,arc,z);
       }
-      if(z<r.z+38&&z>r.z-13&&alpha>.34){
+      if(!volume&&z<r.z+38&&z>r.z-13&&alpha>.34){
         for(const q of [.43,.63,.83]){
           const p=section.point(q,sea.height(cx+q,z));spray.push([p.x,p.y,-z,alpha,q]);
         }
@@ -622,7 +624,7 @@ function buildWater(scene, mobile) {
     for(let j=0;j<jetRows;j++){
       const rowStep=50/(jetRows-1);
       const z=Math.floor((r.z-12)/rowStep)*rowStep+j*rowStep,section=makePlungingSection(sea,z,time);
-      const {cx,R,alpha,wedge,l}=section,impact=lipImpact(sea,section,z);
+      const {cx,R,alpha,wedge,l}=section,impact=volume?.impactAt(z,sea,section)||lipImpact(sea,section,z);
       const {tip,hitX,hitY,gap}=impact,strength=impact.power;
       const mass=smooth(.15,.83,strength);
       const flicker=.74+.26*Math.sin(z*2.3-time*4.2);
@@ -727,7 +729,7 @@ function buildWater(scene, mobile) {
         }
       }
     }
-    return false;
+    return volume?volume.hit(from,to,allHits,endMargin):false;
   };
   update.shelfAt=z=>{
     let i=0;while(i<sections.length-2&&sections[i+1].z<z)i++;

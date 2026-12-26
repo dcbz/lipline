@@ -1,3 +1,66 @@
+// Continuous anatomical skin from CC0 MakeHuman body and game weights.
+function buildHumanSkin(parent){
+  const data=globalThis.LipHumanAsset;
+  if(!data)return null;
+  const b64='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/',lut=new Int16Array(128).fill(-1);
+  for(let i=0;i<64;i++)lut[b64.charCodeAt(i)]=i;
+  function decode(str,Type){
+    const length=(str.length*3>>2)-(str.endsWith('==')?2:str.endsWith('=')?1:0),bytes=new Uint8Array(length);
+    let n=0,v=0,k=0;for(let i=0;i<str.length;i++){const c=lut[str.charCodeAt(i)];if(c<0)continue;v=(v<<6)|c;n+=6;if(n>=8){n-=8;bytes[k++]=(v>>n)&255;}}
+    return new Type(bytes.buffer);
+  }
+  const geo=new THREE.BufferGeometry();
+  geo.setAttribute('position',new THREE.BufferAttribute(decode(data.position,Float32Array),3));
+  geo.setAttribute('color',new THREE.BufferAttribute(decode(data.color,Uint8Array),3,true));
+  geo.setAttribute('skinIndex',new THREE.BufferAttribute(decode(data.indices,Uint8Array),4));
+  geo.setAttribute('skinWeight',new THREE.BufferAttribute(decode(data.weights,Uint8Array),4,true));
+  geo.setIndex(new THREE.BufferAttribute(decode(data.index,Uint16Array),1));
+  geo.computeVertexNormals();
+  const mat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.73,metalness:0});
+  const mesh=new THREE.SkinnedMesh(geo,mat),rest={},bones=[];
+  for(const item of data.boneInfo){
+    const bone=new THREE.Bone(),head=new THREE.Vector3(...item.head),tail=new THREE.Vector3(...item.tail);
+    bone.name=item.name;bone.position.copy(head);mesh.add(bone);bones.push(bone);
+    rest[item.name]={head,tail,dir:tail.clone().sub(head),bone};
+  }
+  parent.add(mesh);mesh.updateMatrixWorld(true);
+  mesh.bind(new THREE.Skeleton(bones));mesh.frustumCulled=false;
+  const rigid=(name,p,q,scale=1)=>{const b=rest[name].bone;b.position.copy(p);b.quaternion.copy(q);b.scale.setScalar(scale);};
+  const segment=(name,a,b)=>{const info=rest[name],delta=b.clone().sub(a),len=delta.length();
+    const q=new THREE.Quaternion().setFromUnitVectors(info.dir.clone().normalize(),delta.clone().normalize());
+    rigid(name,a,q,THREE.MathUtils.clamp(len/info.dir.length(),.72,1.32));
+  };
+  const torsoMap=(name,torso)=>rest[name].head.clone().add(new THREE.Vector3(0,0,.24)).applyMatrix4(torso.matrix);
+  function body(torso,load,compress,fore){
+    // Pelvis stays low on the deck; ribcage and clavicles articulate
+    // progressively while the shoulders steer. Blend rotations along spine.
+    const names=['pelvis','spine_01','spine_02','spine_03','clavicle_l','clavicle_r'];
+    for(let i=0;i<names.length;i++){
+      const n=names[i],k=Math.min(1,i/3),p=torsoMap(n,torso);
+      p.x+=load*.035*(1-k);p.y-=compress*.035*(1-k);p.z-=fore*.28*(1-k);
+      const q=new THREE.Quaternion().slerp(torso.quaternion,.30+.70*k);
+      rigid(n,p,q);
+    }
+  }
+  function fingers(side,curl){
+    const wrist=rest['hand_'+side],scale=wrist.bone.scale.x;
+    for(const digit of ['thumb','index','middle','ring','pinky']){
+      let p=wrist.bone.position.clone(),a=wrist.head,q=wrist.bone.quaternion.clone();
+      for(let j=1;j<=3;j++){
+        const name=digit+'_0'+j+'_'+side,info=rest[name];if(!info)continue;
+        const origin=info.head.clone().sub(a).multiplyScalar(scale).applyQuaternion(q).add(p);
+        const dir=info.dir.clone().normalize().applyQuaternion(q);
+        const axis=dir.clone().cross(new THREE.Vector3(0,-1,0)).normalize();
+        if(axis.lengthSq()>.01){
+          const angle=curl*(digit==='thumb'?.28:j===1?.45:.62);
+          q.premultiply(new THREE.Quaternion().setFromAxisAngle(axis,angle));
+        }
+        rigid(name,origin,q,scale);p=origin;a=info.head;
+      }
+    }
+  }
+  return {mesh,rest,rigid,segment,torsoMap,body,fingers};
+}
 // Metric rig adapted from the original open-ocean character.
 function buildSurfer(scene) {
   let headGrp, boardMesh, riderGrp;
@@ -17,7 +80,7 @@ function buildSurfer(scene) {
       toonGrad.magFilter = toonGrad.minFilter = THREE.NearestFilter;
       toonGrad.needsUpdate = true;
     }
-    return new THREE.MeshToonMaterial({ color, gradientMap: toonGrad });
+    return new THREE.MeshStandardMaterial({color, roughness: .83, metalness: 0});
   }
   function addOutlines(root) {
     // inverted-hull ink outline on every solid part
@@ -35,33 +98,33 @@ function buildSurfer(scene) {
   function buildRiderMesh() {
     riderGrp = new THREE.Group();
     riderGrp.rotation.order = 'YXZ';
-    const skin = toonMat(0xdf8960);
-    const suit = toonMat(0x262530); // charcoal neoprene
-    const suit2 = toonMat(0x24222b); // ink boardshorts
+    const skin = toonMat(0xc88967);
+    const suit = toonMat(0x23313b); // charcoal neoprene
+    const suit2 = toonMat(0x24333e); // ink boardshorts
     const dark = toonMat(0x171d29);
     const white = toonMat(0xf2efe4);
     const hair = toonMat(0x4a3320);
     const deck = toonMat(0xffdb52); // sunflower deck
     const railc = toonMat(0xf64636); // dark rails
-    const slick = toonMat(0xe8ece6); // white PE slick
+    const slick = toonMat(0xff8732); // orange PE slick: visible at the apex of an invert
     const fin = toonMat(0x29bcc3); // blue swim fins
 
     // ---------- the board: bodyboard plan-form — wide rounded nose, rail taper, swallow tail ----------
     const mkBoardShape = () => {
       const s = new THREE.Shape();
-      s.moveTo(0, 0.98);
-      s.quadraticCurveTo(0.235, 0.965, 0.33, 0.66); // nose round
-      s.bezierCurveTo(0.365, 0.42, 0.345, 0.05, 0.315, -0.3); // rail to the waist
-      s.bezierCurveTo(0.3, -0.58, 0.325, -0.82, 0.295, -0.965); // flare into the tail wings
-      s.lineTo(0.105, -0.9);
-      s.quadraticCurveTo(0.045, -0.84, 0.035, -0.72); // right lobe of the swallow notch
-      s.lineTo(0, -0.685); // notch apex (center)
-      s.lineTo(-0.035, -0.72);
-      s.quadraticCurveTo(-0.045, -0.84, -0.105, -0.9);
-      s.lineTo(-0.295, -0.965);
-      s.bezierCurveTo(-0.325, -0.82, -0.3, -0.58, -0.315, -0.3);
-      s.bezierCurveTo(-0.345, 0.05, -0.365, 0.42, -0.33, 0.66);
-      s.quadraticCurveTo(-0.235, 0.965, 0, 0.98);
+      // Broad, nearly square nose, rounded corners, parallel upper rails,
+      // tapered lower rails and shallow continuous crescent (not a swallow fin).
+      s.moveTo(-.175,.97);
+      s.quadraticCurveTo(0,1.005,.175,.97);
+      s.bezierCurveTo(.315,.96,.345,.84,.355,.68);
+      s.bezierCurveTo(.376,.45,.365,.20,.349,-.10);
+      s.bezierCurveTo(.335,-.38,.310,-.73,.285,-.935);
+      s.quadraticCurveTo(.272,-.99,.228,-.989);
+      s.quadraticCurveTo(0,-.775,-.228,-.989);
+      s.quadraticCurveTo(-.272,-.99,-.285,-.935);
+      s.bezierCurveTo(-.310,-.73,-.335,-.38,-.349,-.10);
+      s.bezierCurveTo(-.365,.20,-.376,.45,-.355,.68);
+      s.bezierCurveTo(-.345,.84,-.315,.96,-.175,.97);
       return s;
     };
     const mkBoard = (th, bv, sc) => {
@@ -80,7 +143,7 @@ function buildSurfer(scene) {
       for (let i = 0; i < pa.count; i++) {
         // nose + tail rocker (tips UP)
         const z = pa.getZ(i);
-        pa.setY(i, pa.getY(i) + (0.055 * sstep(0.5, 1.0, z) + 0.022 * sstep(0.48, 0.98, -z)));
+        pa.setY(i, pa.getY(i) + (0.035 * sstep(0.5, 1.0, z) + 0.011 * sstep(0.48, 0.98, -z)));
       }
       geo.computeVertexNormals();
       return geo;
@@ -106,8 +169,9 @@ function buildSurfer(scene) {
     boardLine.userData.nool = true; // ink under the rails: silhouette from above
     const boardGrp = new THREE.Group();
     boardGrp.add(boardLine, boardMesh, boardSlick);
-    boardGrp.scale.set(1.02, 1.2, 0.58); // chest-length board, nose at the chin
-    boardGrp.position.z = 0.15;
+    boardGrp.scale.set(.76, .80, .53); // compact ~1.06 m by .58 m bodyboard
+    boardGrp.position.z = .14;
+    riderGrp.userData.board=boardGrp;
     riderGrp.add(boardGrp);
 
     // Anatomical lofts: connected elliptical cross-sections for each muscle group.
@@ -117,10 +181,23 @@ function buildSurfer(scene) {
       hairMat = toonMat(0x30261f);
     const v = (x, y, z) => new THREE.Vector3(x, y, z);
     function loft(rings, mat, parent = riderGrp, panel = false) {
+      if(panel){
+        const source=rings;
+        rings=[];
+        for(let j=0;j<source.length-1;j++){
+          const p0=source[Math.max(0,j-1)],p1=source[j],p2=source[j+1],p3=source[Math.min(source.length-1,j+2)];
+          for(let i=0;i<4;i++){
+            const t=i/4;
+            rings.push(p1.map((v,k)=>k===0?v+(p2[k]-v)*t:
+              .5*((2*v)+(-p0[k]+p2[k])*t+(2*p0[k]-5*v+4*p2[k]-p3[k])*t*t+(-p0[k]+3*v-3*p2[k]+p3[k])*t*t*t)));
+          }
+        }
+        rings.push(source[source.length-1]);
+      }
       const points = [],
         inds = [],
         colors = [],
-        seg = 24;
+        seg = panel ? 36 : 24;
       for (let j = 0; j < rings.length; j++) {
         const [z, y, rx, ry] = rings[j];
         for (let i = 0; i < seg; i++) {
@@ -154,7 +231,7 @@ function buildSurfer(scene) {
       g.computeVertexNormals();
       if (panel) {
         g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-        mat = new THREE.MeshToonMaterial({ color: 0xffffff, vertexColors: true, gradientMap: toonGrad });
+        mat = new THREE.MeshStandardMaterial({color: 0xffffff, vertexColors: true, roughness: 0.88});
       }
       const m = new THREE.Mesh(g, mat);
       parent.add(m);
@@ -174,6 +251,9 @@ function buildSurfer(scene) {
       parent.add(m);
       return m;
     }
+    const torso = new THREE.Group();
+    torso.position.set(0,0,-.24);
+    const torsoStart = riderGrp.children.length;
     // Smooth, tapered waist and broad upper back with contrast wetsuit panels.
     loft(
       [
@@ -230,6 +310,20 @@ function buildSurfer(scene) {
     }
     for (let side of [-1, 1]) ball(skin, [0.014, 0.025, 0.015], [side * 0.071, 0.022, 0.031], headGrp);
     ball(skin, [0.014, 0.018, 0.019], [0, 0.02, 0.118], headGrp);
+    // Face details stay subtle in a rear-facing chase view.
+    const brow=toonMat(0x493629), lipMat=toonMat(0xa75f50);
+    for(const side of [-1,1]){
+      ball(skin,[.016,.024,.017],[side*.072,.02,.034],headGrp);
+      ball(brow,[.018,.004,.008],[side*.026,.043,.105],headGrp);
+      ball(white,[.012,.007,.004],[side*.026,.034,.108],headGrp);
+      ball(dark,[.005,.005,.003],[side*.026,.034,.112],headGrp);
+    }
+    ball(lipMat,[.024,.004,.008],[0,-.008,.105],headGrp);
+    const bodyParts=riderGrp.children.slice(torsoStart);
+    riderGrp.add(torso);
+    torso.updateMatrixWorld(true);
+    for(const part of bodyParts)torso.attach(part);
+    riderGrp.userData.torso=torso;
     // Each limb is a joined pair of organic tapered segments. Local +Z points to its end.
     function segment(parent, mat, profile) {
       return loft(
@@ -238,28 +332,71 @@ function buildSurfer(scene) {
         parent,
       );
     }
+    // A deforming tube with a smooth elbow/knee instead of two separate blocks.
+    // The attachment groups remain for the articulated hands and fins.
     function limb(matA, matB, profA, profB) {
-      const group = new THREE.Group(),
-        lower = new THREE.Group();
-      const upperMesh = segment(group, matA, profA),
-        lowerMesh = segment(lower, matB, profB);
-      group.add(lower);
-      riderGrp.add(group);
-      return { group, lower, upperMesh, lowerMesh };
+      const group=new THREE.Group(), lower=new THREE.Group();
+      group.add(lower); riderGrp.add(group);
+      const rows=25, cols=18, positions=new Float32Array(rows*cols*3), colors=new Float32Array(rows*cols*3), indices=[];
+      const a=matA.color, b=matB.color;
+      for(let j=0;j<rows;j++){
+        const u=j/(rows-1), c=a.clone().lerp(b,sstep(.43,.51,u));
+        for(let k=0;k<cols;k++){
+          const i=j*cols+k;colors.set([c.r,c.g,c.b],i*3);
+          if(j<rows-1){const next=j*cols+(k+1)%cols; indices.push(i,next,i+cols,next,next+cols,i+cols);}
+        }
+      }
+      const geo=new THREE.BufferGeometry();
+      geo.setAttribute('position',new THREE.BufferAttribute(positions,3).setUsage(THREE.DynamicDrawUsage));
+      geo.setAttribute('color',new THREE.BufferAttribute(colors,3));
+      geo.setIndex(indices);
+      const mesh=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({vertexColors:true,roughness:.84,side:THREE.DoubleSide}));
+      mesh.frustumCulled=false; riderGrp.add(mesh);
+      return {group,lower,mesh,profA,profB,rows,cols};
     }
-    function pose(pair, origin, joint, end) {
-      const d = joint.clone().sub(origin),
-        e = end.clone().sub(joint);
+    const sampleProfile=(p,u)=>{
+      let i=0;while(i<p.length-2&&p[i+1][0]<u)i++;
+      const f=Surf.clamp((u-p[i][0])/(p[i+1][0]-p[i][0]));
+      return [p[i][1]*(1-f)+p[i+1][1]*f,p[i][2]*(1-f)+p[i+1][2]*f];
+    };
+    function pose(pair,origin,joint,end){
+      const d=joint.clone().sub(origin), e=end.clone().sub(joint);
       pair.group.position.copy(origin);
-      pair.group.quaternion.setFromUnitVectors(v(0, 0, 1), d.clone().normalize());
-      pair.upperMesh.scale.z = d.length();
-      pair.lower.position.copy(
-        joint.clone().sub(origin).applyQuaternion(pair.group.quaternion.clone().invert()),
-      );
-      const local = e.clone().normalize().applyQuaternion(pair.group.quaternion.clone().invert());
-      pair.lower.quaternion.setFromUnitVectors(v(0, 0, 1), local);
-      pair.lowerMesh.scale.z = e.length();
+      pair.group.quaternion.setFromUnitVectors(v(0,0,1),d.clone().normalize());
+      pair.lower.position.copy(d.clone().applyQuaternion(pair.group.quaternion.clone().invert()));
+      pair.lower.quaternion.setFromUnitVectors(v(0,0,1),e.clone().normalize().applyQuaternion(pair.group.quaternion.clone().invert()));
+      const a=pair.mesh.geometry.attributes.position;
+      const center=u=>{
+        if(u<.40)return origin.clone().lerp(joint,u*2);
+        if(u>.60)return joint.clone().lerp(end,(u-.5)*2);
+        // Rounded elbow: a quadratic blend between the two straight sections.
+        const f=(u-.40)/.20, p=origin.clone().lerp(joint,.8), q=joint.clone().lerp(end,.2);
+        return p.multiplyScalar((1-f)**2).addScaledVector(joint,2*f*(1-f)).addScaledVector(q,f*f);
+      };
+      for(let j=0;j<pair.rows;j++){
+        const u=j/(pair.rows-1), c=center(u), tangent=center(Math.min(1,u+.015)).sub(center(Math.max(0,u-.015))).normalize();
+        let radial=v(0,1,0).cross(tangent).normalize();
+        if(radial.lengthSq()<.01)radial=v(1,0,0);
+        const vertical=tangent.clone().cross(radial).normalize();
+        const p=u<.5?sampleProfile(pair.profA,u*2):sampleProfile(pair.profB,(u-.5)*2);
+        for(let k=0;k<pair.cols;k++){
+          const angle=k/pair.cols*Math.PI*2, pt=c.clone().addScaledVector(radial,p[0]*Math.cos(angle)).addScaledVector(vertical,p[1]*Math.sin(angle));
+          a.setXYZ(j*pair.cols+k,pt.x,pt.y,pt.z);
+        }
+      }
+      a.needsUpdate=true;pair.mesh.geometry.computeVertexNormals();
     }
+    // Two-bone inverse kinematics holds actual anatomical lengths as hands
+    // slide, release, re-grip and reach; shoulders and elbows no longer stretch.
+    function ik(origin,target,elbowHint,l1,l2){
+      const dir=target.clone().sub(origin), distance=Surf.clamp(dir.length(),Math.abs(l1-l2)+.01,l1+l2-.005);
+      dir.normalize();const end=origin.clone().addScaledVector(dir,distance);
+      const pole=elbowHint.clone().sub(origin);pole.addScaledVector(dir,-pole.dot(dir)).normalize();
+      if(pole.lengthSq()<.01)pole.set(1,0,0);
+      const along=(l1*l1-l2*l2+distance*distance)/(2*distance), bend=Math.sqrt(Math.max(0,l1*l1-along*along));
+      return [origin.clone().addScaledVector(dir,along).addScaledVector(pole,bend),end];
+    }
+    riderGrp.userData.ik=ik;
     const pairs = [];
     const armProfile = [
       [0, 0.043, 0.043],
@@ -288,24 +425,22 @@ function buildSurfer(scene) {
       [1, 0.025, 0.025],
     ];
     for (let side of [-1, 1]) {
-      const arm = limb(skin, skin, armProfile, foreProfile);
-      const sleeve = segment(arm.group, suit, [
-        [0, 0.045, 0.046],
-        [0.045, 0.056, 0.055],
-        [0.126, 0.053, 0.05],
-      ]);
-      sleeve.scale.setScalar(1.04);
-      const hand = ball(skin, [0.028, 0.019, 0.047], [0, 0, 0], arm.lower);
-      for (let i = 0; i < 3; i++)
-        tubeLine(
-          [
-            [-0.015 + i * 0.012, 0.014, -0.013],
-            [-0.015 + i * 0.012, 0.016, 0.023],
-          ],
-          0.0016,
-          dark,
-          hand,
-        );
+      const arm = limb(suit,skin,armProfile,foreProfile);
+      const hand = new THREE.Group();
+      arm.lower.add(hand);
+      ball(skin,[.027,.013,.038],[0,0,.027],hand);
+      const fingers=[];
+      for(let i=0;i<4;i++){
+        const finger=new THREE.Group(), length=[.040,.047,.044,.034][i];
+        finger.position.set((i-1.5)*.014,0,.055);
+        ball(skin,[.007,.007,length*.32],[0,0,length*.25],finger);
+        const tip=new THREE.Group();tip.position.z=length*.51;
+        ball(skin,[.0065,.0065,length*.27],[0,0,length*.24],tip);
+        finger.add(tip);hand.add(finger);fingers.push({finger,tip});
+      }
+      const thumb=new THREE.Group();thumb.position.set(-side*.025,-.003,.016);
+      thumb.rotation.y=-side*.72;
+      ball(skin,[.009,.008,.022],[0,0,.018],thumb);hand.add(thumb);
       const leg = limb(suit2, skin, thighProfile, calfProfile);
       // Short bodyboarding fin, not a dive fin: asymmetrical rounded trapezoid, rubber ribs.
       const finGroup = new THREE.Group();
@@ -343,18 +478,18 @@ function buildSurfer(scene) {
           finGroup,
         );
       ball(dark, [0.049, 0.033, 0.076], [0, 0.008, 0.061], finGroup);
-      pairs.push({ side, arm, hand, leg, finGroup });
+      pairs.push({ side, arm, hand, fingers, thumb, leg, finGroup, grip:null });
     }
     riderGrp.userData.pairs = pairs;
     riderGrp.userData.pose = pose;
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 12; i++) {
       const a = i * 2.399,
         u = Math.sin(a),
         w = Math.cos(a);
       const lock = ball(
         hairMat,
-        [0.022, 0.019, 0.048],
-        [u * 0.059, 0.055 + 0.028 * Math.cos(i * 6.7), 0.02 + w * 0.054],
+        [0.014, 0.010, 0.035],
+        [u * 0.056, 0.061 + 0.018 * Math.cos(i * 6.7), 0.02 + w * 0.050],
         headGrp,
       );
       lock.rotation.set(0.4 * Math.sin(i), a, 0.4 * w);
@@ -369,44 +504,153 @@ function buildSurfer(scene) {
         headGrp,
       );
     }
-    headGrp.scale.setScalar(1.14);
+    headGrp.scale.setScalar(1.06);
     for (const pair of pairs) {
-      pair.finGroup.scale.set(0.95, 1.1, 1.17);
-      pair.leg.upperMesh.scale.x = 1.09;
-      pair.leg.upperMesh.scale.y = 1.14;
-      ball(suit2, [0.089, 0.078, 0.124], [pair.side * 0.069, 0.145, -0.252]);
-      ball(skin, [0.044, 0.042, 0.044], [0, 0, 0], pair.leg.lower);
-      ball(skin, [0.038, 0.036, 0.036], [0, 0, 0], pair.arm.lower);
-      ball(suit, [0.051, 0.056, 0.066], [pair.side * 0.173, 0.205, 0.342]);
+      pair.finGroup.scale.set(.98,1.05,1.10);
+      pair.hipMesh=ball(suit2,[.087,.073,.113],[pair.side*.068,.14,-.25]);
     }
-    addOutlines(riderGrp);
-
+    // Natural continuous materials rather than separate ink outlines around
+    // every joint (which made the human look like an action figure).
     scene.add(riderGrp);
   }
   buildRiderMesh();
+  const human=buildHumanSkin(riderGrp);
+  if(human){
+    const keep=new Set();
+    riderGrp.userData.board.traverse(o=>keep.add(o));
+    for(const pair of riderGrp.userData.pairs)pair.finGroup.traverse(o=>keep.add(o));
+    keep.add(human.mesh);
+    riderGrp.traverse(o=>{if(o.isMesh&&!keep.has(o))o.visible=false;});
+    riderGrp.userData.human=human;
+  }
   const v = (...a) => new THREE.Vector3(...a);
-  return (r, pitch, bank, yaw) => {
-    const air = r.air > 0,
-      t = r.t;
-    riderGrp.position.set(r.x, r.y + 0.105 - 0.68 * r.duck, -r.z);
-    riderGrp.rotation.set(-pitch, Math.PI - yaw, bank + r.angle, 'YXZ');
-    if (r.crash) riderGrp.rotation.z += r.crash * 7;
-    for (const p of riderGrp.userData.pairs) {
-      const s = p.side,
-        kick = Math.sin(t * 8 + s * 1.57) * (0.032 + (r.boost < 0.65 ? 0.03 : 0));
-      const grip = v(s * 0.307, 0.08, 0.492),
-        elbow = v(s * 0.326, 0.159 + bank * s * 0.036, 0.125);
-      riderGrp.userData.pose(p.arm, v(s * 0.175, 0.21, 0.35), elbow, grip);
-      p.hand.position.z = grip.distanceTo(elbow);
-      const hip = v(s * 0.073, 0.126, -0.24);
-      const knee = v(s * 0.103, 0.103 + (air ? 0.09 : 0) + kick * 0.4, -0.576);
-      const ankle = v(s * 0.121, 0.128 + (air ? 0.28 : 0.033) - kick, -0.934);
-      riderGrp.userData.pose(p.leg, hip, knee, ankle);
-      p.finGroup.position.z = ankle.distanceTo(knee);
+  let previous, poseState={load:0,reach:0,arch:0,twist:0,legs:0,sway:0,compression:0,fore:0,fin:0}, lastT=0;
+  const smooth=(a,b,x)=>{const u=Surf.clamp((x-a)/(b-a));return u*u*(3-2*u);};
+  const mix=(a,b,t)=>a+(b-a)*t;
+  const draw=(r,pitch,bank,yaw) => {
+    const air=r.air>0,t=r.t, snap=previous!==r;previous=r;
+    const dt=snap?1:Math.max(0,Math.min(.1,t-lastT));lastT=t;
+    const f=snap?1:1-Math.exp(-dt*8.5);
+    const load=r.railLoad??r.lean??0;
+    const recover=air?Surf.clamp(-r.vy/7):0;
+    const invert=air&&r.airTrick==='invert'?(r.airStyle||0):0;
+    const aerialTuck=air&&(r.airTrick==='roll'||r.airTrick==='forward'||r.airTrick==='reverse')?(r.airStyle||0):0;
+    const release=r.surfaceSpinning?0:air? (r.airTrick==='invert'?Math.max(invert,(1-recover)*.32):r.airTrick?.08:(1-recover)*.28) : smooth(.22,.84,Math.abs(load))*.61*(1-.86*(r.cutback||0));
+    poseState.legs=mix(poseState.legs,r.legs||0,f);
+    poseState.load=mix(poseState.load,load,f);
+    poseState.reach=mix(poseState.reach,release,f);
+    // Independent upper-body mass shifts: compress into a loaded rail,
+    // extend from the bottom turn, and absorb the moving water beneath.
+    const drive=air?0:(r.bottomDrive||0),cut=air?0:(r.cutback||0),wash=air?0:(r.washDrive||0);
+    const compress=(r.inTube?.27:0)+Math.abs(load)*.38+(r.land||0)*.65+cut*.25;
+    poseState.compression=mix(poseState.compression,Surf.clamp(compress),f);
+    poseState.sway=mix(poseState.sway,air?0:-load*.108, f);
+    poseState.fore=mix(poseState.fore,air?-.018:.083*drive+.038*wash-.055*cut,f);
+    const supportedArch=r.inTube?.34+.06*drive-.10*poseState.compression:.44+.12*drive-.16*poseState.compression;
+    const desiredArch=air?.26+.19*invert-.12*aerialTuck:Math.max(.10,supportedArch-.48*(r.duck||0));
+    poseState.arch=mix(poseState.arch,desiredArch,f);
+    poseState.twist=mix(poseState.twist,-load*.52-.35*cut+.18*invert,f);
+    poseState.fin=mix(poseState.fin,air?0:Math.abs(load)*.75+drive*.4,f);
+    const L=poseState.load, reach=poseState.reach, lift=poseState.legs, shift=poseState.sway, crouch=poseState.compression, fore=poseState.fore;
+    riderGrp.position.set(r.x,r.y+.105-.68*r.duck,-r.z);
+    riderGrp.rotation.set(-pitch-(r.airPitch||0),Math.PI-yaw-(r.surfaceAngle||0)-(r.airYaw||0),bank+r.angle,'YXZ');
+    if(r.crash)riderGrp.rotation.z+=r.crash*7;
+    const torso=riderGrp.userData.torso;
+    torso.position.set(shift,-.027*crouch+.018*drive,-.24+fore);
+    torso.rotation.set(-poseState.arch,poseState.twist,-L*.39,'YXZ');
+    torso.updateMatrix();
+    if(human)human.body(torso,L,crouch,fore);
+    for(const p of riderGrp.userData.pairs){
+      const s=p.side, leading=s===1,side=s===1?'l':'r';
+      const shoulder=human?human.torsoMap('upperarm_'+side,torso):v(s*.174,.21,.35+.24).applyMatrix4(torso.matrix);
+      const pressure=Surf.clamp(-L);
+      // Lead hand rides the rounded nose and slides inboard/outboard as
+      // elbow and shoulder load the rail. Trailing hand slides along its
+      // rail, then reaches free to counterbalance a carve or an invert.
+      const noseGrip=v(s*(.171+.034*pressure-.025*L),.066+.026*pressure+.045*cut,.52-.067*pressure+.04*invert);
+      const railGrip=v(s*(.259-.018*Math.abs(L)),.048-.012*cut,.075-.21*L-.065*pressure+.13*cut);
+      const free=v(s*(.38+.19*reach),.12+.18*invert+.12*Math.max(0,-L),-.07+.29*invert+.10*cut);
+      let target=leading?noseGrip:railGrip.lerp(free,reach);
+      if(leading && air)target.lerp(v(s*.15,.08,.60),invert*.70);
+      if(r.duck)target.y+=.015*r.duck;
+      if(!p.grip||snap)p.grip=target.clone();else p.grip.lerp(target,1-Math.exp(-dt*(leading?15:10)));
+      const hint=leading?v(s*(.19+.065*crouch),.065+.04*drive,.13-.045*L):
+        v(s*(.285+.05*crouch),.06+.09*L,-.02-.09*cut);
+      const [elbow,handEnd]=riderGrp.userData.ik(shoulder,p.grip,hint,human?human.rest['upperarm_'+side].dir.length():.285,human?human.rest['lowerarm_'+side].dir.length():.268);
+      riderGrp.userData.pose(p.arm,shoulder,elbow,handEnd);
+      p.hand.position.z=handEnd.distanceTo(elbow);
+      // Wrists orient fingers towards the rail while fingers curl around it,
+      // then open and fan out during a release. Palm is no longer a fist.
+      const wanted=leading? v(s*.30,-.22,.95):v(s*.9,-.24,.26);
+      wanted.lerp(v(s*.6,-.05,.8),leading?0:reach).normalize();
+      if(human){
+        human.segment('upperarm_'+side,shoulder,elbow);
+        human.segment('lowerarm_'+side,elbow,handEnd);
+        human.segment('hand_'+side,handEnd,handEnd.clone().addScaledVector(wanted,human.rest['hand_'+side].dir.length()));
+      }
+      const armQ=p.arm.group.quaternion.clone().multiply(p.arm.lower.quaternion).invert();
+      p.hand.quaternion.setFromUnitVectors(v(0,0,1),wanted.applyQuaternion(armQ));
+      const curl=leading?.79:mix(.86,.10,reach);
+      if(human)human.fingers(side,curl);
+      for(let i=0;i<p.fingers.length;i++){
+        const {finger,tip}=p.fingers[i];
+        finger.rotation.x=curl*.69;finger.rotation.y=(i-1.5)*.13*(leading?.22:reach);
+        tip.rotation.x=curl*.9;
+      }
+      const kick=!air&&!r.inTube&&lift<.1?Math.sin(t*(r.speed<5.7?9:5.6)+s*1.57)*(r.speed<5.7?.08:.028+.044*poseState.fin):0;
+      const hip=human?human.torsoMap('thigh_'+side,torso):v(s*.077+shift*.72,.123-.021*crouch,-.255+fore*.65);
+      if(p.hipMesh)p.hipMesh.position.set(s*.068+shift*.72,.14-.021*crouch,-.25+fore*.65);
+      // Photo-reference invert: a pronounced asymmetric scissor of the fins;
+      // yaw spins and barrel rolls tuck both knees instead.
+      const foot=v(s*(.123+invert*(s>0?.30:.22)+.03*lift-.035*aerialTuck)+shift*.33+s*.084*poseState.fin,
+        .105+kick+.46*lift+(!air?.14*poseState.fin*(s*L>0?.18:1)+.10*drive*(s===1?1:0)+.075*cut*(s===-1?1:0):0)+(.19*(1-recover)+invert*(s>0?.34:-.15)+.25*aerialTuck)*(air?1:0),
+        (human?-1.02:-.951)+.29*lift+.053*poseState.fin+.17*invert*(s>0?1:-.45)+.20*aerialTuck);
+      const legHint=v(s*(.14+invert*.10)+shift,.155-.09*lift+.05*crouch+(air?.12:0)+kick*.5,-.59+fore*.4);
+      const [knee,ankle]=riderGrp.userData.ik(hip,foot,legHint,human?human.rest['thigh_'+side].dir.length()*.94:.355,human?human.rest['calf_'+side].dir.length()*.94:.373);
+      riderGrp.userData.pose(p.leg,hip,knee,ankle);
+      p.finGroup.position.z=ankle.distanceTo(knee);
       p.finGroup.quaternion.copy(p.leg.group.quaternion).multiply(p.leg.lower.quaternion).invert();
-      p.finGroup.rotateY(Math.PI + s * 0.075);
-      p.finGroup.rotateX(kick + 0.026);
+      p.finGroup.rotateY(Math.PI+s*.08+invert*s*.36);
+      p.finGroup.rotateX(kick*2.1+.026+invert*s*.28-.72*lift-.22*aerialTuck+s*L*.11);
+      if(human){
+        human.segment('thigh_'+side,hip,knee);
+        human.segment('calf_'+side,knee,ankle);
+        const finQ=p.leg.group.quaternion.clone().multiply(p.leg.lower.quaternion).multiply(p.finGroup.quaternion);
+        const footDir=v(0,0,1).applyQuaternion(finQ);
+        human.segment('foot_'+side,ankle,ankle.clone().addScaledVector(footDir,human.rest['foot_'+side].dir.length()));
+      }
     }
-    headGrp.rotation.set(pitch * 0.6, -r.lean * 0.27, -bank * 0.46);
+    headGrp.position.y=.285+(r.inTube?-.022:air?-.01:.03);
+    headGrp.rotation.set(pitch*.40-.09+recover*.12+.06*crouch,-L*.62-.45*cut-.065*Math.sin(t*1.7),-bank*.38-L*.09);
+    if(human){
+      // Human neck/head extends from prone into forward gaze. The neck
+      // raises first, then the head articulates separately to read the lip.
+      const qNeck=torso.quaternion.clone().multiply(new THREE.Quaternion().setFromAxisAngle(v(1,0,0),(-.42-.10*drive+.10*crouch)));
+      const origin=human.torsoMap('neck_01',torso),end=origin.clone().add(human.rest.neck_01.dir.clone().applyQuaternion(qNeck));
+      human.rigid('neck_01',origin,qNeck);
+      const qHead=torso.quaternion.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-.91+poseState.arch*.27+pitch*.18,-L*.61-.38*cut,-bank*.31,'YXZ')));
+      human.rigid('head',end,qHead);
+      human.mesh.updateMatrixWorld(true);
+    }
   };
+  draw.root=riderGrp;
+  draw.anchors=()=>{
+    riderGrp.updateMatrixWorld(true);
+    const out=[];
+    if(human){
+      for(const n of ['head','neck_01','spine_03','pelvis','upperarm_l','upperarm_r','calf_l','calf_r']){
+        const b=human.rest[n].bone;out.push(b.getWorldPosition(new THREE.Vector3()));
+      }
+    }
+    // Visible chest/head, hips, both arms and the nose of the board.
+    // Using the transformed rig rather than a high point makes camera
+    // tests sensitive to the lower player and board during a roll.
+    for(const p of [[0,.34,.54],[0,.28,.23],[0,.22,-.19],[-.17,.16,.12],[.17,.16,.12],[0,.10,.56],[0,.16,-.48],[-.13,.15,-.72],[.13,.15,-.72]])
+      out.push(riderGrp.localToWorld(new THREE.Vector3(...p)));
+    for(const pair of riderGrp.userData.pairs)out.push(pair.finGroup.localToWorld(new THREE.Vector3(0,.025,.16)));
+    const board=riderGrp.userData.board;
+    for(const side of [-1,1])out.push(board.localToWorld(new THREE.Vector3(side*.24,.065,-.60)));
+    return out;
+  };
+  return draw;
 }

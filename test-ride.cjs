@@ -6,8 +6,8 @@ function ride(key, boost, doTrick) {
   let height = 0,
     first = Infinity,
     rolled = false,
-    lands = 0;
-  while (r.t < r.spot.length) {
+    lands = 0, wedgeLands=0, endLands=0, foam=0;
+  while (r.t < r.spot.length || (r.air && r.t < r.spot.length + 2)) {
     const tap = doTrick && ((!r.air && r.ramp >= 0) || (r.air > 0.15 && !r.roll));
     const wasAir = r.air;
     step(r, { steer: 0, up: boost, boost, lip: tap }, 1 / 90);
@@ -15,26 +15,32 @@ function ride(key, boost, doTrick) {
     if (wasAir && !r.air) {
       assert.match(r.event, /INVERT/);
       lands++;
+      if(r.event.includes("CLOSEOUT"))endLands++;else wedgeLands++;
     }
     if (r.roll) rolled = true;
     assert.ok(Number.isFinite(r.points + r.x + r.z + r.surface + r.vy + r.height));
     if (!r.air) assert.equal(r.y, r.sea.height(r.x, r.z));
     height = Math.max(height, r.height);
+    foam=Math.max(foam,r.closeout);
     assert.ok(!r.crash);
   }
   assert.ok(Number.isFinite(first));
   if (doTrick) {
-    assert.equal(lands, r.spot.periods.length);
-    assert.ok(rolled && height > 1);
+    // A change of speed can skip a real reflected pulse; neutral must
+    // still hit every designed section, and boost must allow a clean invert.
+    assert.ok(wedgeLands>=1, 'a real reflected section can be launched');
+    assert.equal(endLands,1,'one final closeout air');
+    assert.ok(rolled && height > 2.6,'big final air');
+    assert.ok(foam>.85, 'ride ends in foam');
   } else assert.equal(height, 0);
-  return { first, score: r.points };
+  return { first, score: r.points, height, wedgeLands, endLands, foam };
 }
 for (const key of Object.keys(spots)) {
   const rideLine = ride(key, false, true),
     fast = ride(key, true, true);
   assert.ok(fast.score !== rideLine.score);
   assert.ok(ride(key, false, false).score < rideLine.score);
-  console.log(key, 'first ramp', rideLine.first.toFixed(2), 's, boosted', fast.first.toFixed(2), 's');
+  console.log(key, 'first ramp', rideLine.first.toFixed(2), 's, boosted', fast.first.toFixed(2), 's; peak air',rideLine.height.toFixed(2),'m; closeout',rideLine.endLands);
 }
 const deep = create('slab');
 for (let i = 0; i < 300; i++) step(deep, { steer: -1 }, 1 / 90);

@@ -95,6 +95,13 @@ function coast(scene) {
         random() * 0.04,
         random() * 0.04,
       );
+      // Warm irregular sandstone cap and thin weathering seams on the
+      // water-facing side. Keep the existing full breakwall geometry.
+      if(row>0){
+        put(box,14.77+row*.27, row*.82-.36,z+len*.51,.07,.056,len*.89,0xcda071,0,0);
+        put(box,14.74+row*.27,row*.82-.81,z+len*.50,.045,.045,len*.95,0x614939);
+        if(random()<.42)put(box,14.74+row*.27,row*.82-.62,z+len*.34,.045,.024,len*.48,0x9a6b4f);
+      }
       z += len;
     }
   }
@@ -124,6 +131,14 @@ function coast(scene) {
     if (random() < 0.53) tree(x, h + 1, z, 5 + random() * 8);
     else house(x, h, z, 5 + random() * 6);
     put(rock, x, -0.15, z - 9, 7, 1.33, 9, 0xfdd695, 0);
+  }
+  // Distant, layered headlands behind the near sandstone and beach.
+  for(let layer=0;layer<2;layer++){
+    for(let x=-180;x<95;x+=8){
+      const z=226+layer*52+Math.sin(x*.024+layer)*15;
+      const h=14+11*Math.sin(x*.034+layer*.8)+6*Math.sin(x*.082+layer);
+      put(rock,x,h*.4,z,15,h,19,layer?0x557b91:0x557c75,random()*.6);
+    }
   }
   for (const [g, items] of groups) {
     const m = new THREE.InstancedMesh(

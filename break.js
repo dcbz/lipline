@@ -1,7 +1,92 @@
-// World-space chase camera. All visible geometry is generated from the scene and simulation.
+// A deeper, low chase view tracks the player without tracking trick rotation.
+// It searches the actual folded-water triangles for a clear line of sight.
+function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
+  const V=(x,y,z)=>new THREE.Vector3(x,y,z),sea=r.sea,portrait=aspect<1;
+  const baseBack=2.13+(portrait?.17:0)+Math.min(.75,r.height*.23);
+  const baseSide=(r.inTube?.83:.59)-Surf.clamp(yaw,-.65,.65)*.19;
+  const baseHeight=(r.inTube?.76:1.04)+Math.min(.45,r.height*.20);
+  const subject=V(r.x,r.y+.35,-r.z+.05);
+  const points=anchors&&anchors.length?anchors:[subject,V(r.x,r.y+.28,-r.z-.50),V(r.x,r.y+.22,-r.z+.27),V(r.x-.18,r.y+.19,-r.z),V(r.x+.18,r.y+.19,-r.z)];
+  const aheadZ=r.z+4.3,aheadX=r.x+Surf.clamp(r.vx*.16,-.5,.7);
+  const ahead=V(aheadX,sea.height(aheadX,aheadZ)+.55,-aheadZ);
+  // Readability of the next section, not just a single ray to the rider.
+  // Look through the breaking mouth into a 3-D window down the line.
+  const viewWindow=[];
+  for(const [dx,dy] of [[0,1.25],[.9,1.65],[1.8,.85]]){
+    const z=r.z+7.0,x=Math.min(13.9,r.x+dx);
+    viewWindow.push(V(x,sea.height(x,z)+dy,-z));
+  }
+  const legal=p=>p.x<14.35&&p.y>sea.height(p.x,-p.z)+.25&&surface.dry(p);
+  const blocks=p=>points.reduce((n,t)=>n+(surface.rayBlocked(p,t)?1:0),0);
+  const make=(back,side,lift)=>{
+    const z=r.z-back,shelf=surface.shelfAt(z);
+    const x=Math.min(14.05,r.x+baseSide+side);
+    let y=Math.max(r.y+baseHeight+lift,sea.height(x,z)+.62);
+    const p=V(x,y,-z);
+    // Lift above a crest rather than moving the camera way out to the side.
+    // The entire player should remain large, centred and visible.
+    if(!legal(p)){p.y=Math.max(y,shelf.top+.55,sea.height(x,z)+.74);}
+    if(!legal(p))p.y+=.65;
+    return p;
+  };
+  const choices=[[baseBack,0,0],[baseBack-.40,.10,0],[baseBack+.22,.22,.10],[baseBack-.65,.40,.12],
+    [baseBack,.27,.32],[baseBack+.35,.42,.50],[baseBack,.66,.62],[baseBack+.58,.36,.72],
+    [baseBack,.85,.02],[baseBack,1.24,.04],[baseBack,1.65,.06],[baseBack,1.05,.45],[baseBack+.7,1.25,.85],[baseBack,1.7,1.35],[3.0,2.2,2.2]];
+  let desired=null,best=Infinity;
+  // GTA-like framing takes precedence over a far side-on solution.
+  // Dry camera volume is non-negotiable; partial rider occlusion is covered
+  // by the existing visibility assist. Prefer a readable next section.
+  for(const [back,side,lift] of choices){
+    const p=make(back,side,lift);if(!legal(p))continue;
+    const n=blocks(p),height=p.y-r.y,offset=p.x-r.x;
+    const hidden=viewWindow.reduce((n,t)=>n+(surface.rayBlocked(p,t)?1:0),0);
+    const score=Math.abs(back-baseBack)*.82+Math.abs(offset-baseSide)*1.05+
+      Math.max(0,height-baseHeight)*.62+n/points.length*2.9+(surface.rayBlocked(p,ahead)?1.35:0)+hidden/viewWindow.length*4.25;
+    if(score<best){best=score;desired=p;}
+  }
+  if(!desired)desired=make(2.8,1.65,3.1);
+  const anchor=V(r.x,r.y,-r.z),offset=desired.clone().sub(anchor);
+  let position=desired;
+  if(previous&&previous.r===r){
+    const p=previous.offset.clone().lerp(offset,1-Math.exp(-dt*7.2)).add(anchor);
+    if(legal(p)&&(!surface.rayBlocked(p,ahead)||surface.rayBlocked(desired,ahead)))position=p;
+  }
+  const obstructed=blocks(position),dry=legal(position);
+  // Centre the actual torso with enough space above it to read the lip.
+  // Deeper lookahead is preserved by moving the target downline, not by
+  // making the rider tiny at the far end of a side-on camera.
+  const back=Math.max(1.4,position.z+r.z),lateral=position.x-r.x,dist=2.35+(portrait?.16:0);
+  const aimX=r.x-lateral*dist/back*(r.inTube?.62:1);
+  const target=V(aimX,r.y+.56+Math.min(.18,r.height*.1),-r.z-dist);
+  // Use the projected rig bounds to keep the feet and board in frame,
+  // including when the camera raises over a pitching lip.
+  let fov=portrait?68:59;
+  const framingCamera=new THREE.PerspectiveCamera(fov,aspect,.035,600);
+  framingCamera.position.copy(position);
+  for(let i=0;i<3;i++){
+    framingCamera.lookAt(target);framingCamera.updateMatrixWorld(true);
+    const framingPoints=anchors&&anchors.length>18?[0,1,2,3,4,5,8,9,10,11,12,13].map(i=>anchors[i]).filter(Boolean):points.slice(0,Math.min(points.length,6));
+    const projected=framingPoints.map(q=>q.clone().project(framingCamera));
+    const minY=Math.min(...projected.map(p=>p.y)),maxY=Math.max(...projected.map(p=>p.y));
+    const minX=Math.min(...projected.map(p=>p.x)),maxX=Math.max(...projected.map(p=>p.x));
+    const need=Math.max(Math.abs(minY)/.90,Math.abs(maxY)/.78,Math.abs(minX)/.88,Math.abs(maxX)/.88);
+    if(need>1.01&&fov<(portrait?78:70)){
+      fov=Math.min(portrait?78:70,Math.atan(Math.tan(fov*Math.PI/360)*need)*360/Math.PI);
+      framingCamera.fov=fov;framingCamera.updateProjectionMatrix();continue;
+    }
+    const scale=position.distanceTo(target)*Math.tan(framingCamera.fov*Math.PI/360);
+    if(minY<-.90)target.y-=Math.min(.35,(-.90-minY)*scale*.66);
+    if(maxY>.77)target.y+=Math.min(.7,(maxY-.77)*scale*.82);
+    const right=V(1,0,0).applyQuaternion(framingCamera.quaternion);
+    if(minX<-.87)target.addScaledVector(right,-Math.min(.7,(-.87-minX)*scale*aspect));
+    if(maxX>.87)target.addScaledVector(right,Math.min(.7,(maxX-.87)*scale*aspect));
+  }
+  return {r,position,target,subject,ahead,fov,blocked:surface.rayBlocked(position,subject),obstructed,dry,fallback:obstructed>0,offset:position.clone().sub(anchor)};
+}
+
 const BreakView = (() => {
   function makeSpray(scene, mobile) {
-    const count = mobile ? 1550 : 3600;
+    const count = mobile ? 6800 : 13000;
     const g = new THREE.BufferGeometry();
     const a = new THREE.BufferAttribute(new Float32Array(count * 3), 3);
     const info = new THREE.BufferAttribute(new Float32Array(count * 2), 2);
@@ -15,10 +100,14 @@ const BreakView = (() => {
       vertexShader: `attribute vec2 drop;varying float opacity; uniform float pixels;void main(){
  vec4 p=modelViewMatrix*vec4(position,1.);
  gl_Position=projectionMatrix*p;
- gl_PointSize=clamp(drop.y*pixels/max(.1,-p.z),1.,45.);
- opacity=min(1.,drop.x*5.);
+ gl_PointSize=clamp(drop.y*pixels/max(.1,-p.z),1.,64.);
+ opacity=min(1.,drop.x*3.8)*smoothstep(.45,1.85,-p.z);
  }`,
-      fragmentShader: `varying float opacity;void main(){float d=length(gl_PointCoord-.5);gl_FragColor=vec4(.92,.982,1.,opacity*(1.-smoothstep(.23,.5,d)));}`,
+      fragmentShader: `varying float opacity;void main(){vec2 p=gl_PointCoord-.5;float d=length(p);
+ float rough=.035*sin(26.*p.x+8.*p.y)+.026*sin(31.*p.y-7.*p.x);
+ float core=1.-smoothstep(.24,.51,d+rough);
+ vec3 color=mix(vec3(.64,.80,.91),vec3(1.,.99,.94),smoothstep(-.16,.36,p.y+.22*core));
+ gl_FragColor=vec4(color,opacity*core);}`,
     });
     const points = new THREE.Points(g, mat);
     points.frustumCulled = false;
@@ -29,7 +118,7 @@ const BreakView = (() => {
       const i = cursor++ % count;
       a.setXYZ(i, x, y, z);
       v.set([vx, vy, vz], i * 3);
-      info.setXY(i, 0.23 + Math.random() * 0.55, r);
+      info.setXY(i, 0.45 + Math.random() * 0.95, r);
     }
     return (r, dt, edges, px) => {
       if (prev !== r) {
@@ -44,12 +133,12 @@ const BreakView = (() => {
         for (let j = 0; j < 3; j++) a.array[3 * i + j] += dt * v[3 * i + j];
       }
       const random = Math.random,
-        rate = (mobile ? 820 : 1830) * dt;
+        rate = (mobile ? 1050 : 2350) * dt;
       if (!r.air && !r.crash && r.duck < 0.5)
         for (let i = 0; i < rate; i++) {
           const s = i % 2 ? 1 : -1;
           const f = random(),
-            width = 0.296 + random() * 0.057;
+            width = .245 + random() * .043;
           const power = 1 + r.land * 2.1 + Math.abs(r.lean) * 0.56;
           const y = r.sea.height(r.x + s * width, r.z - f * 0.38);
           dot(
@@ -62,9 +151,23 @@ const BreakView = (() => {
             0.002 + random() ** 3 * 0.016,
           );
         }
-      for (let i = 0; i < rate * 0.88 && edges.length; i++) {
-        const [x, y, z] = edges[Math.floor(random() * edges.length)];
-        dot(x, y, z, 0.5 + random() * 2, random() * 2.4 - 2.4, -random() * 4, 0.006 + random() ** 3 * 0.059);
+      // Pitching lip throws water forward and downward. Larger clustered drops
+      // make a continuous white curtain; fine spray flies off its top.
+      for(let i=0;i<rate*2.6 && edges.length;i++){
+        const [x,y,z,strength,q]=edges[(random()*edges.length)|0];
+        if(q>2){
+          // A plunging lip hits the flat: compact upward burst, then expanding
+          // aerated plume, with smaller fast droplets above the white roller.
+          const cloud=random()<.68;
+          dot(x+(random()-.5)*.95,y+random()*.40,z+(random()-.5)*.85,
+            .7+random()*3.8,(1.8+random()*(cloud?4.2:7.6))*strength,(random()-.5)*3.7,
+            (cloud?.11+random()*.27:.009+random()*.055)*Math.sqrt(strength));
+          continue;
+        }
+        const core=q>.45&&random()<.65;
+        const size=core?.055+random()*.17:.008+random()**2*.046;
+        dot(x+(random()-.5)*.28,y+(random()-.5)*.18,z+(random()-.5)*.48,
+          .8+random()*2.2,core?-1.4-random()*2:random()*3.4-.5,-.6-random()*2.2,size*strength);
       }
       for (let i = 0; i < rate * 0.75; i++) {
         const z = r.z + random() * 36;
@@ -97,6 +200,9 @@ const BreakView = (() => {
     coast(scene);
     const surface = buildWater(scene, mobile);
     const pose = buildSurfer(scene);
+    pose.root.traverse(o=>o.layers.set(1));
+    scene.traverse(o=>{if(o.isLight)o.layers.enable(1);});
+    camera.layers.enable(1);
     const spray = makeSpray(scene, mobile);
     function resize() {
       renderer.setPixelRatio(
@@ -104,7 +210,7 @@ const BreakView = (() => {
       );
       renderer.setSize(innerWidth, innerHeight, false);
       camera.aspect = innerWidth / innerHeight;
-      camera.fov = camera.aspect < 1 ? 78 : 58;
+      camera.fov = camera.aspect < 1 ? 65 : 53;
       camera.updateProjectionMatrix();
     }
     addEventListener('resize', resize);
@@ -114,42 +220,50 @@ const BreakView = (() => {
       pitch = 0,
       bank = 0,
       yaw = 0,
-      cy = 0;
+      chase = null;
     return (r, dt, menu) => {
       t += dt;
       const a = r.sea.sample(r.x, r.z);
       const snap = prev !== r;
       prev = r;
       const ease = snap ? 1 : 1 - Math.exp(-11 * dt);
-      const turn = Math.atan2(r.vx, Math.max(4, r.speed));
+      const turn = Math.atan2(r.vx, r.vz??r.speed);
       const slash = Math.sin(r.bank * Math.PI * 2) * (r.vx < 0 ? -1 : 1);
-      const slope = a.sz * Math.cos(turn) + a.sx * Math.sin(turn);
+      const facing=turn+(r.surfaceAngle||0);
+      const slope = a.sz * Math.cos(facing) + a.sx * Math.sin(facing);
+      const crossSlope = a.sx * Math.cos(facing) - a.sz * Math.sin(facing);
       pitch += ((r.air ? Math.atan2(r.vy, r.speed) : Math.atan(slope) * 0.69) - pitch) * ease;
-      bank += ((r.air ? 0 : -Math.atan(a.sx) * 0.55 + r.lean * 0.44 + slash * 0.42) - bank) * ease;
-      yaw += (turn + slash * 0.55 - yaw) * ease;
+      bank += ((r.air ? 0 : -Math.atan(crossSlope) * 0.55 + (r.railLoad ?? r.lean) * 0.53 + slash * 0.42 - (r.bottomDrive||0)*.28) - bank) * ease;
+      const targetYaw=turn+slash*.55-(r.bottomDrive||0)*.27;
+      const deltaYaw=Math.atan2(Math.sin(targetYaw-yaw),Math.cos(targetYaw-yaw));
+      yaw+=deltaYaw*ease;
       pose(r, pitch, bank, yaw);
       const edges = surface(r, t);
       spray(r, dt, edges, canvas.height);
-      const back = 1.69 + Math.min(1.62, r.height * 0.85) + (camera.aspect < 1 ? 0.81 : 0);
-      const x = r.x + 0.29 - yaw * 0.66;
-      const z = r.z - back;
-      const targetY = r.y + 1.04 + Math.min(0.78, r.height * 0.36);
-      cy = snap ? targetY : cy + (targetY - cy) * (1 - Math.exp(-dt * 9));
-      for (let i = 0; i < 8; i++) {
-        const f = i / 8;
-        cy = Math.max(
-          cy,
-          (r.sea.height(x + (r.x - x) * f, z + f * back) + 0.14 - (r.y + 0.21) * f) / (1 - f),
-        );
-      }
-      camera.position.set(x, cy, -z);
-      camera.lookAt(r.x + 0.035 + yaw * 0.22 - (menu ? 0.71 : 0), r.y + 0.571, -r.z);
-      camera.rotateZ(-bank * 0.075);
+      chase=chooseChase(r,camera.aspect,yaw,dt,surface,snap?null:chase,pose.anchors());
+      camera.position.copy(chase.position);
+      if(!r.wide&&Math.abs(camera.fov-chase.fov)>.10){camera.fov=chase.fov;camera.updateProjectionMatrix();}
+      camera.lookAt(chase.target);
+      // Keep the horizon stable during trick rotation and cutbacks.
+      camera.rotateZ(Surf.clamp(-bank*.035,-.035,.035));
+      // No water cutaway: camera remains outside the crest.
       if (r.wide) {
         camera.position.set(r.x + 8, 16, -r.z + 6);
         camera.lookAt(r.x + 4, 1, -r.z - 5);
       }
       renderer.render(scene, camera);
+      // Playability failsafe: if ANY of the player/board anchors remain
+      // occluded, draw the rider alone with a fresh depth buffer. Self-
+      // occlusion remains correct; the breaking water cannot hide controls'
+      // subject. It runs only when no natural camera view can be found.
+      if(!r.wide&&chase.obstructed>0&&!r.crash){
+        renderer.autoClear=false;
+        renderer.clearDepth();
+        camera.layers.set(1);
+        renderer.render(scene,camera);
+        camera.layers.enable(0);
+        renderer.autoClear=true;
+      }
     };
   }
   return { create };

@@ -9,8 +9,9 @@ off the wall on your right. Line up with the crossing peak and hit **LIP**
 when it lights up. Hit it again on the way up to invert. Land inside the face
 to bank the trick. New waves arrive automatically.
 
-- Phone — drag on the left to steer, push up to drive or pull down to climb and
-  dive. Hold GO to boost. Use ↻ to skip a wave and ◩ to switch cameras.
+- Phone — drag left/right on the left-side stick to move across the face,
+  push up to drive down or pull down to climb. Releasing the stick holds the
+  chosen line. Hold GO to build speed without changing the rail. Use ↻ to skip a wave and ◩ to switch cameras.
 - PC — A/D, arrows or mouse to carve, W to drive, S to climb, Shift to boost,
   Space to dive and E or click for LIP. C toggles the wide camera, R skips a wave, M mutes, Esc ends a heat.
 
@@ -28,21 +29,27 @@ as design reference.
   and depth-integrated horizontal flux over a reef with variable depth. A finite
   oblique swell and side packets start as separate fields so we can measure
   returned energy. The stone wall has zero normal flux. Other edges absorb waves.
+  A crest/depth and slope-dependent momentum sink approximates breaking-energy
+  loss; the wave inputs are deliberately within a smaller game-scale range.
 - `ride.js` samples the combined height, slopes and current at the board. The
-  rail has trim assistance to hold a playable line. Launch depends on the
-  measured shore-opposing flow, speed and position on the face. Air follows
+  rail follows a player-directed offset from the moving crest, with explicit
+  cross-face input and speed control instead of constant automatic steering.
+  Launch depends on the measured shore-opposing flow, speed and position on the
+  face; LIP has a short buffer before the strong rebound. Air follows
   gravity until the board meets the moving surface.
 - `water.js` samples the field on a surface mesh. Foam, a swept lip on steep
   crests, wind chop and spray approximate breaking. The height solver cannot
   resolve overturning, entrained air or turbulent impacts. This is a game-scale
   simulation and is not calibrated for predicting real surf.
-- `surfer.js` builds the articulated rider and board. `coast.js` builds the
+- `surfer.js` builds the articulated rider and board, with leading-hand nose grip, outside hand on the rail, rail-load shoulder movement and split-leg invert/recovery. Bodyboarding technique reference: Rob Barber’s [bottom turn](https://bodyboard-holidays.com/blog/how-do-i-bottom-turn-on-a-bodyboard/), [rail control](https://bodyboard-holidays.com/blog/secrets-to-perfect-bodyboard-rail-control/) and [invert](https://bodyboard-holidays.com/blog/how-to-bust-an-invert-on-a-bodyboard/) coaching notes; reference video playback was unavailable. `coast.js` builds the
   breakwall and headland. `break.js` handles particles and both cameras.
 - `heat.js` handles the controls, score and 40-second heat.
 
 `node test-ocean.cjs` compares the same swell against reflecting and absorbing
 boundaries, checks rest and stability, and measures sidewash at the riding line.
 `node test-ride.cjs` checks takeoff, inverts, surface contact, misses and wipeouts.
+`node test-control.cjs` checks left/right/neutral offset response, peak
+elevations across seeds, and actual touch control mapping (climb never dives).
 See the browser tests below to check touch and desktop gameplay. Set
 `TEST_AIR=1` to play through an invert and the transition to the next wave.
 
@@ -123,3 +130,64 @@ With `playwright-core` and its matching browsers available, run
 `node test-start.cjs webkit wedge`. Use `node test-start.cjs small wedge` to
 test a small phone with storage blocked. These tests click or tap the menu and
 wait for the game clock to advance. Set `TEST_URL` to test a deployed build.
+
+### Crest and rider pass
+- Oblique incident side packets reflect offshore while retaining their along-wall movement; the initial wall solution includes its mirrored packet so the boundary starts coherent. The lip/roller rendering is still a sub-grid approximation, not a Navier–Stokes fluid volume.
+- A single crest-following surface folds into the hollow. Foam from breaking energy, white lip/roller shading, and cascading spray share that surface. The ride still samples the underlying heightfield; full volumetric contact is future work.
+- Continuous deforming limb meshes with fixed-length two-bone IK, a rotating torso, lead hand nose adjustment, trailing hand rail/skim/regrip, finger curl and split legs in the air.
+- Run `node test-ocean.cjs`, `node test-ride.cjs`, `node test-control.cjs`, and `node test-visual.cjs` (the last needs the local Three.js build). The visual suite checks geometry, not a rendered screenshot.
+
+### Surface spin and deeper barrel
+- Carve first (either direction), then tap **FINS** on touch/mouse or press **F** on desktop. Raising the fins alone does not spin the board. Holding FINS keeps the knees bent and fins clear; a tap buffers the tuck while the 360 completes. A new spin requires a new carve and release/repress.
+- The stored carve direction and strength determine angular velocity; the rider slides down the face while the board and body yaw, without swinging the chase camera. The 360 is scored independently of aerial inverts. The surface-spin friction and torque are a gameplay approximation.
+- Slightly higher, narrower incoming crests and more pronounced positive/negative displacement of the connected pitching lip create a steeper face and larger hollow.
+- `node test-spin.cjs` covers forward/reverse, actual 360 completion, tap/hold semantics, and no spin from lifting alone.
+
+### Rail-drive, wedge and closeout pass
+- Corrected the forward/reverse 360 labels without changing the spin animation.
+- A descent stores drive; pressure into the face converts that energy into sharper rail response and down-line speed. A committed opposite-rail carve rotates actual velocity towards the pocket, including briefly negative down-line velocity; releasing the rail brings the board downline again. Moderate joystick movements still trim.
+- The reflected transport is sampled across the main crest; its measured intersection strengthens and extends the same connected barrel mesh, and the approach line, speed and upward slope determine launch height. This is a gameplay approximation, not a resolved fluid/board-contact solver.
+- Every break ends at a shallow bank with a final pitching lip and a wide whitewater band. The closeout offers a distinct final aerial, then the wave washes out. Landing an upright spin or invert in terminal foam is valid; the next wave waits for an aerial to land.
+- `node test-turns.cjs` checks acceleration, cutback direction and recovery, larger wedge air from a bottom turn, and the barrel change with/without the reflecting wall. `node test-ride.cjs` now checks the final closeout air and foam.
+
+### Sidewash propulsion and aerial controls
+- Positive along-wall velocity carried by the reflected sidewash pushes the board along the line into the peak. The lip releases shoreward horizontal velocity at takeoff; the board naturally banks beachward with its orange slick exposed.
+- Tap **LIP** to take off. In the air, LIP with a centred stick performs an invert (the slick rotates up and the legs scissor, then the board recovers), left/right + LIP performs a forward/reverse horizontal air 360, and **ROLL** (formerly FINS while airborne), or up + LIP, performs a full longitudinal barrel roll. Desktop: E, A/D + E, F or W + E. A trick must complete before a safe landing to score its bonus.
+- `node test-airs.cjs` verifies reflected-flow speed gain, positive shoreward launch, slick-up invert, both yaw 360 directions, longitudinal barrel roll, and clean landings. The visual geometry test also checks the actual board orientation and fin separation; this is not a rendered phone screenshot.
+
+### Deeper chase camera and A-frame visual pass
+- Deep, low follow camera (3.35 m baseline, compared with 2.25 m before); it centres the rider lower in the frame and aims into the approaching section, keeping the seawall on the right and hollow on the left. Exact mesh-ray intersection checks choose a clear position around the fold; a small emergency foreground-only visibility aid runs only if every available sightline is blocked.
+- Wave sections now peel over the shoaling bank rather than curling offshore indiscriminately. Bounded nonlinear steepening of measured reflected energy is shared by gameplay and rendering; a visible right-hand shoulder meets the main crest. Advected surface-coordinate ribbons follow the curl and foam, with warmer sun highlights and weathered sandstone.
+- Compact board roughly 1.06 x .58 m, altered hand targets, independent chest/hip shifts and compression, asymmetric fin trim and a smoother return from a carve. The human remains a procedural rig.
+- `node test-camera.cjs` compares the old and new camera against the exact drawn water triangles, checks projected rider framing at portrait and landscape aspects, and counts emergency occlusion handling. These and `test-visual.cjs` are geometry tests, not GPU screenshots.
+
+### Rebuilt plunging wave and dry chase camera
+- Replaced the distorted Gaussian fold with an ordered plunging crest: a monotone upper skin, rounded pitching tip, monotone returning underside, and connected rideable floor. Where the two branches overlap the underside lies between the upper skin and measured floor by construction; the curl smoothly spills when the reflected shoulder fills the hollow.
+- A bounded shoaling correction steepens the *actual* shoreward riding face, not just its rendered silhouette. The player, landing checks, and wave geometry sample the same water surface. The linear shallow-water solver remains a reduced model, not a full 3D fluid simulation.
+- The camera stays shoreward of the crest projection or above it. It checks the camera's near-volume against the actual wave mesh before choosing the sightline, prefers a view of the approaching shoulder, and orbits higher/outside when required. No shader cutaway. Spray fades next to the lens rather than covering the player.
+- `node test-curl.cjs` checks hundreds of cross-sections for self-intersections and continuity with the physical riding floor. `node test-camera.cjs` verifies dry near-plane positions and clear player sightlines.
+
+### Water rendering and full-rider camera
+- A layered water material uses reflected sky colour, Fresnel, directional golden sun glints, advected multi-scale ripples and distinct translucent teal lip shading. The crest/roller foam is wider and its dense whitewater, warped cellular bubbles and lace are actually generated by the water shader. More breaking spray is seeded at the falling lip and fades near the lens.
+- The chase camera checks the whole transformed rider rig, board corners and fins (not just one above-water point). It tries closer rear/elevated positions, fits the actual projected rider into the screen and preserves downline space. If unavoidable geometry still covers any anchor, a depth-cleared rider-only render keeps the player visible; normal views retain natural water occlusion.
+- `node test-rider-camera.cjs` evaluates actual rig anchor visibility/framing during real ride samples. The optional Linux render QA uses Mesa EGL and Pillow/NumPy, renders the actual water GLSL and geometry plus an approximate lit rider, not the complete WebGL scene: `node test-render-export.cjs "$PWD" 2.4 /tmp/frame.json && python test-offscreen-render.py /tmp/frame.json /tmp/frame.png`.
+
+### Physical lip contact and plunging whitewater
+- A committed bottom turn now drives relative to the moving crest, all the way from the flats to the inside edge of the curling lip. The board cannot cross through the lip and ride on its roof: the shared face contact limit is 1.76 m from the tracked ridge including rail clearance. Steering away can recover a stalled highline; holding into the pitching lip without releasing eventually wipes out.
+- Buffer LIP during the bottom turn and release at actual contact. An incoming reflected shoulder can still serve as a separate wedge ramp; committed climbs wait for contact, rather than automatically jumping from the flats. Steeper physical front-face compression keeps the high contact point above the trough.
+- The lip projects outward and plunges farther down, with finite underside thickness and a clear glassy hollow where energy supports it. A real grid foam field is generated by the breaking impact in the shoreward flats, advected by the simulated transports and retained as residual whitewater. The open shoulder ahead stays clear until it breaks.
+- `node test-lip-contact.cjs` verifies the board climbs over a metre, never rides across the lip, launches from real crest contact, lands a trick, and leaves foam in the flats. The curl intersections and shared rider floor remain checked by `test-curl.cjs`.
+
+- Cutback posture follows the outside-rail hand pivot, opposite nose-corner lift and head turn toward the return arc; bottom turns lift the inside fin as the rail loads. Reference: Mundo Surf's bodyboard cutback illustration and technique guide.
+
+### Anatomical rider and close shoulder camera
+- Replaced the procedural mannequin's body with a continuous anatomical mesh derived from MakeHuman's CC0 base, adult male/athletic morphs and official MPFB skin weights. The clothed character has 13,524 vertices, 27,036 triangles and 50 deformation bones including individual fingers. The existing board, fins and bodyboarding pose solver now drive the anatomical skin. Opaque wetsuit/shorts, skin, hair, eyes and seam colours are part of the derived asset; see `HUMAN-ASSETS.md` for provenance and reproducible generation.
+- The close shoulder camera prioritises a position beside and behind the upper body, rather than a far side view. It keeps the upper torso and board prominent and aims into the next section; rear fins may crop during close framing. The existing wide camera is still available, and the visibility assist prevents the lip from hiding the player.
+- The cutback and bottom-turn references reinforce rail loading, head/shoulder direction and the role of the trailing fin; the skin follows the original inverse kinematics and finger grip. See Bodyboard Center's [bodyboarding manoeuvre guide](https://www.bodyboardcenter.com/en/pages/bodyboard-tricks).
+- `node test-human.cjs` checks the actual skin weights, deformation and bone transforms through a bottom-turn/air sequence. The offscreen renderer now exports the posed skinned mesh along with the real water shader.
+
+### Plunging wave and impact pass
+The wave mesher now resolves the crest/overturning/returning-face branches at fixed cross-section columns. A higher rounded crown and a steeper shared shoaling face produce an air cavity rather than a shallow painted curl. The camera uses even/odd surface crossings to distinguish actual water from the air pocket beneath the roof. A separate torn falling-water curtain, shoreward foamy roller and ballistic impact particles are driven by lip strength and plunge, rather than by a static foam decal. The board uses a broad blunt nose with tapered rails and a crescent tail. Rider shoulders, spine, pelvis, arm grips and fins shift independently under rail load.
+
+### Arched trim and open-mouth wedge
+The rider now maintains lumbar extension, elbow support and forward head lift in trim and the tube; the hips remain close to the deck. The lip peels earlier, has a rounded edge and retracts more at the advancing shoulder. A multi-probe downline camera visibility score favors readable exits. A layered, impact-driven whitewater cloud (instanced turbulent billows with dense base and fine mist) supplements the falling jet and ballistic droplets. The impact effect is procedural, while the wave crest and face remain driven by the fluid solver.

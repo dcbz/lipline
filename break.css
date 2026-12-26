@@ -271,7 +271,8 @@ a {
 }
 #joy,
 #knob,
-.phone button {
+.phone button,
+#btnLegs {
   position: fixed;
   border-radius: 50%;
   border: 2px solid #dcffffaa;
@@ -290,7 +291,8 @@ a {
   left: 31px;
   background: #1bd6d9aa;
 }
-.phone button {
+.phone button,
+#btnLegs {
   pointer-events: auto;
   font-size: 17px;
   text-shadow: 0 1px 3px #001a22;
@@ -408,3 +410,29 @@ a {
     top: calc(var(--top) + 90px);
   }
 }
+
+#btnLegs {
+  width: 64px; height: 64px;
+  right: calc(var(--right) + 17px);
+  bottom: calc(var(--bottom) + 97px);
+  border-color: #a8f6e0; font-size: 15px;
+}
+#btnLegs.ready {border-color:#fcf583;color:#fcf583;box-shadow:0 0 12px #fce67577;}
+#btnLegs.lifted {background:#0ad2c4e8;color:#003439;border-color:#fff;}
+@media (pointer: coarse) {
+  #gauge {bottom:calc(var(--bottom) + 172px);}
+}
+@media (orientation: portrait) and (pointer: coarse) {
+  #btnLegs {right:calc(var(--right) + 12px);}
+  #gauge {bottom:calc(var(--bottom) + 172px);}
+}
+
+@media (pointer:fine) { #btnLegs {bottom:calc(var(--bottom) + 44px);right:calc(var(--right) + 8px);} }
+
+#btnLip.air {font-size:12px;line-height:1.05;letter-spacing:-.04em;}
+
+/* One break, one launch button. */
+#btnStart {min-height: 60px; width:100%; padding: 1em 1.15em;}
+#btnStart strong {font-size:clamp(21px,2.4vw,34px);}
+#btnStart span {font-size:13px;}
+@media(max-height:510px){#btnStart{min-height:48px;padding:.55em 1em;}#btnStart strong{font-size:18px;}}

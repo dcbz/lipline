@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no" />
     <meta name="theme-color" content="#072837" />
     <title>LIPLINE — Breakwall</title>
-    <link rel="stylesheet" href="break.css" />
+    <link rel="stylesheet" href="break.css?v=arch14" />
   </head>
   <body>
     <canvas id="c" aria-label="Bodyboard along the breakwall"></canvas>
@@ -13,22 +13,20 @@
     <main id="startOverlay">
       <div class="menu">
         <h1>LIPLINE</h1>
-        <p id="tag">40 seconds. Catch the rebound.</p>
-        <nav>
-          <button data-spot="wedge"><strong>Wedge Reef</strong><span>Two wall rebounds · 12s</span></button>
-          <button data-spot="right"><strong>The Right</strong><span>Long pocket · 13s</span></button>
-          <button data-spot="slab"><strong>Slab Point</strong><span>Heavy barrel · 10s</span></button>
+        <p id="tag">THE WEDGE</p>
+        <nav aria-label="Start game">
+          <button id="btnStart" data-spot="wedge"><strong>Ride the wedge</strong><span>40-second heat · repeat the break</span></button>
         </nav>
         <p class="pc">
-          A / D or mouse to carve · W to drive · Shift to boost<br />S to climb · Space to dive · R for next
-          wave · M to mute · C for wide view<br />Press <b>E</b> at the wedge, then again in the air to
-          invert.
+          A / D or mouse: carve · W: drive · S: climb<br />
+          E: launch / invert · F: fins / roll · Shift: boost<br />
+          Carve + F: spin · R: next wave · C: camera
         </p>
         <p class="phone">
-          Drag left side to carve. Hold <b>GO</b> to boost.<br />Tap <b>LIP</b> at the wedge, then again in
-          the air to invert.
+          Drag left/right to carve · pull down to climb<br />
+          <b>GO</b> drive · <b>LIP</b> launch · <b>FINS</b> spin / roll<br />
+          Tap ↻ for another wedge.
         </p>
-        <a href="simulator.html">Open ocean simulator ↗</a>
       </div>
     </main>
     <div id="hud" hidden>
@@ -40,6 +38,7 @@
         <div id="power"></div>
       </div>
       <div id="centerMsg"></div>
+      <button id="btnLegs" aria-label="Lift fins" aria-pressed="false">FINS</button>
       <div class="phone">
         <div id="joy" hidden><div id="knob"></div></div>
         <button id="btnGo">GO</button><button id="btnLip">LIP</button>
@@ -48,12 +47,13 @@
       </div>
     </div>
     <script src="three.min.js"></script>
-    <script src="ocean.js"></script>
-    <script src="ride.js?v=3d"></script>
-    <script src="surfer.js"></script>
-    <script src="water.js"></script>
-    <script src="coast.js"></script>
-    <script src="break.js?v=3d"></script>
-    <script src="heat.js?v=3d"></script>
+    <script src="ocean.js?v=arch14"></script>
+    <script src="ride.js?v=arch14"></script>
+    <script src="rider-human.js?v=arch14"></script>
+    <script src="surfer.js?v=arch14"></script>
+    <script src="water.js?v=arch14"></script>
+    <script src="coast.js?v=arch14"></script>
+    <script src="break.js?v=arch14"></script>
+    <script src="heat.js?v=arch14"></script>
   </body>
 </html>

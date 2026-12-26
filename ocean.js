@@ -12,11 +12,12 @@
   const size = N * M,
     clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
   const gauss = (x) => Math.exp(-x * x);
+  const ss=(a,b,x)=>{const t=clamp((x-a)/(b-a));return t*t*(3-2*t);};
   const field = () => new Float32Array(size);
   const spots = {
-    right: { length: 13, height: 3.55, width: 3.75, depth: 4.28, periods: [7.35], side: 1.85, hollow: 0.85 },
-    slab: { length: 10, height: 4.25, width: 3.05, depth: 3.95, periods: [5.55], side: 2.05, hollow: 1.22 },
-    wedge: { length: 12, height: 3.85, width: 3.48, depth: 4.16, periods: [4.5, 8.9], side: 2.38, hollow: 1 },
+    right: { length: 13, height: 2.30, width: 3.40, depth: 4.28, periods: [7.35], side: 1.25, hollow: 0.85 },
+    slab: { length: 10, height: 2.55, width: 3.03, depth: 3.95, periods: [5.55], side: 1.40, hollow: 1.50 },
+    wedge: { length: 12, height: 2.48, width: 3.26, depth: 4.16, periods: [4.5, 8.9], side: 1.55, hollow: 1 },
   };
   class Wave {
     constructor() {
@@ -27,13 +28,17 @@
     // h at cell centres. u,v are depth-integrated transports at the east/north faces.
     advance(sea) {
       const { h, u, v } = this,
-        { cx, cz, damp } = sea;
+        { cx, cz, damp, breakingLoss } = sea;
       const k = DT / DX;
       for (let j = 0; j < M - 1; j++) {
         const end = (j + 1) * N;
         for (let i = j * N; i < end; i++) {
-          u[i] = (u[i] - cx[i] * (h[i + 1] - h[i])) * damp[i];
-          v[i] = (v[i] - cz[i] * (h[i + N] - h[i])) * damp[i];
+          // A shared surf-zone loss acts on both fields' transports, not a visual
+          // foam-only mask. Limit the momentum sink per step for stability.
+          const lossX = 1 - Math.min(0.14, DT * 3.2 * 0.5 * (breakingLoss[i] + breakingLoss[i + 1]));
+          const lossZ = 1 - Math.min(0.14, DT * 3.2 * 0.5 * (breakingLoss[i] + breakingLoss[i + N]));
+          u[i] = (u[i] - cx[i] * (h[i + 1] - h[i])) * damp[i] * lossX;
+          v[i] = (v[i] - cz[i] * (h[i + N] - h[i])) * damp[i] * lossZ;
         }
         u[end - 1] = 0; // impermeable rock boundary, zero normal flux
       }
@@ -58,7 +63,12 @@
       this.side = new Wave();
       this.h = field();
       this.foam = field();
+      this.foamPrev = field();
+      this.breakingLoss = field();
       this.crest = new Float32Array(M);
+      this.crestStrength = new Float32Array(M);
+      this.lastStrength = new Float32Array(M);
+      this.crestSmooth = new Float32Array(M);
       this.wall = wall;
       const c = Math.sqrt(G * p.depth),
         nz = c / 9.36 + 0.007 * Math.sin(seed * 7),
@@ -67,9 +77,12 @@
       // forces or replayed ramps: their subsequent paths follow the depth grid.
       const packets = p.periods.map((s, i) => {
         const t = s + 0.34 * Math.sin(seed * 2.4 + i * 0.7);
-        const vz = -0.46 + 0.045 * Math.sin(seed * 1.3 + i),
+        // Incoming wave travels diagonally along the wall; reflection reverses
+        // its normal component but retains the along-wall motion. It crosses
+        // the main swell instead of running back directly against it.
+        const vz = 0.43 + 0.025 * Math.sin(seed * 1.3 + i),
           vx = Math.sqrt(1 - vz * vz);
-        return { vx, vz, x: 2 * WALL - vx * c * t, z: (9.36 - vz * c) * t };
+        return { vx, vz, x: 2 * WALL + 2.8 - vx * c * t, z: (9.36 - vz * c) * t };
       });
       for (let j = 0; j < M; j++) {
         const z = Z0 + j * DX;
@@ -79,7 +92,8 @@
           const reef = gauss((x + 3 + 2 * Math.sin(z * 0.13 + seed)) / 6);
           const channel = 0.5 + 0.5 * Math.sin(z * 0.19 + seed);
           this.depth[k] =
-            p.depth - (key === 'slab' ? 1.46 : 0.84) * reef * channel + 0.23 * Math.sin(z * 0.075 + x * 0.09);
+            p.depth - (key === 'slab' ? 1.46 : 0.84) * reef * channel + 0.23 * Math.sin(z * 0.075 + x * 0.09)
+            - .35 * gauss((z-(p.length-1.2)*9.36)/13) * gauss((x+5)/23);
           const edge = Math.min(i, j, M - 1 - j, wall ? N : N - 1 - i);
           this.damp[k] = 0.99986 - 0.13 * clamp(1 - edge / 16) ** 2;
           const phase = nx * x + nz * z + 3.65 + 0.38 * Math.sin(0.137 * z + seed);
@@ -87,7 +101,7 @@
           // through the reef at different times; the shoulder dies out past the bank.
           const alongCrest = nx * z - nz * x;
           const run = nx * 9.36 * p.length;
-          const envelope = clamp((alongCrest + 41) / 25) * clamp((run + 10 - alongCrest) / 20);
+          const envelope = clamp((alongCrest + 41) / 25) * clamp((run + 25 - alongCrest) / 22);
           const h =
             p.height *
             envelope *
@@ -101,10 +115,22 @@
               b = z - q.z;
             const along = a * q.vx + b * q.vz,
               across = b * q.vx - a * q.vz;
-            const h = p.side * (gauss(along / 2.25) - 0.24 * gauss((along + 5) / 3.8)) * gauss(across / 13);
+            const h = p.side * (gauss(along / 2.85) - 0.24 * gauss((along + 5) / 3.8)) * gauss(across / 31);
             this.side.h[k] += h;
             this.side.u[k] += h * q.vx * c;
             this.side.v[k] += h * q.vz * c;
+            // An even image of the incident packet represents the portion
+            // already reflected at t=0; subsequently the wall evolves both
+            // parts with zero normal flux. No image with absorbing boundary.
+            if(wall){
+              const mirror=x-(2*WALL-q.x);
+              const al=-mirror*q.vx+b*q.vz, ac=-b*q.vx-mirror*q.vz;
+              const reflected=p.side*(gauss(al/2.85)-.24*gauss((al+5)/3.8))*gauss(ac/31);
+              this.side.h[k]+=reflected;
+              this.side.u[k]-=reflected*q.vx*c;
+              this.side.v[k]+=reflected*q.vz*c;
+            }
+
           }
         }
       }
@@ -121,6 +147,7 @@
       while (this.acc + 1e-9 >= DT) {
         this.previous.set(this.h);
         this.lastRidge.set(this.crest);
+        this.lastStrength.set(this.crestStrength);
         this.main.advance(this);
         this.side.advance(this);
         this.time += DT;
@@ -129,8 +156,16 @@
       }
     }
     combine() {
-      const { main, side, h, foam, depth } = this;
-      for (let k = 0; k < size; k++) h[k] = main.h[k] + side.h[k];
+      const { main, side, h, foam, depth, breakingLoss } = this;
+      const oldFoam=this.foamPrev;oldFoam.set(foam);
+      for(let k=0;k<size;k++){
+        // Small bounded nonlinear crest sharpening on offshore-directed
+        // reflected energy: the ramp height is shared by render and rider,
+        // instead of a disconnected visual ridge. Transports still evolve
+        // with the shallow-water solver.
+        const reflected=side.h[k]>.15&&side.u[k]<0?Math.min(side.h[k],-side.u[k]/Math.sqrt(G*depth[k])):0;
+        h[k]=main.h[k]+side.h[k]+.24*ss(.15,.98,reflected);
+      }
       for (let j = 1; j < M - 1; j++) {
         let peak = 0,
           column = 0;
@@ -141,9 +176,18 @@
             column = i;
           }
           const slope = Math.hypot(H - h[k - 1], H - h[k - N]) / DX;
-          const breaking = Math.max((H / depth[k] - 0.76) * 2, (slope - 0.8) * 1.4);
+          const breaking = Math.max((H / depth[k] - 0.55) * 1.9, (slope - 0.65) * 1.25);
+          const loss = clamp(breaking, 0, 1.6);
+          breakingLoss[k] = Math.max(breakingLoss[k] * 0.90, loss);
           const wallFoam = i >= N - 3 ? Math.abs(side.h[k]) * 0.52 : 0;
-          foam[k] = Math.min(1, Math.max(foam[k] * 0.967, breaking, wallFoam));
+          // Advect residual aerated water with the measured transports.
+          // Upwind fractions are bounded and the foam persists after the
+          // crest moves away, leaving a real washed-out flat.
+          const fx=clamp((main.u[k]+side.u[k])*DT/(DX*depth[k]),-.42,.42);
+          const fz=clamp((main.v[k]+side.v[k])*DT/(DX*depth[k]),-.42,.42);
+          const kx=fx>0?k-1:(i<N-1?k+1:k),kz=fz>0?k-N:k+N;
+          const adv=(1-Math.abs(fx)-Math.abs(fz))*oldFoam[k]+Math.abs(fx)*oldFoam[kx]+Math.abs(fz)*oldFoam[kz];
+          foam[k]=Math.min(1,Math.max(adv*.986,breaking,wallFoam));
         }
         const k = j * N + column;
         const offset =
@@ -151,7 +195,38 @@
             ? (0.5 * (main.h[k - 1] - main.h[k + 1])) /
               Math.max(0.00001, 2 * peak - main.h[k - 1] - main.h[k + 1])
             : 0;
-        this.crest[j] = X0 + (column - offset) * DX;
+        let ridgeX = X0 + (column - clamp(offset, -0.5, 0.5)) * DX;
+        if (this.previous && this.lastStrength[j] > 0.12 && peak > 0.12)
+          ridgeX = this.lastRidge[j] + clamp(ridgeX - this.lastRidge[j], -0.34, 0.34);
+        this.crest[j] = ridgeX;
+        this.crestStrength[j] = peak;
+        // A plunging jet lands shoreward of the measured main ridge.
+        // Seed a band in the flats from the crest's height/depth and
+        // reflected transport, then the normal advection above carries it.
+        if(column>0&&column<N-2&&peak>.75){
+          const H=h[k],D=depth[k],sidePower=Math.max(0,Math.min(side.h[k],-side.u[k]/Math.sqrt(G*D)));
+          const bank=ss(-10,-2,ridgeX)*(1-ss(10,14,ridgeX));
+          const plunge=ss(.22,.67,H/D)*bank;
+          const energy=clamp(plunge+ss(.15,.95,sidePower)*.56);
+          if(energy>.10){
+            const jet=clamp(2.3+3.0*plunge+sidePower*.6,2.8,5.2);
+            const centre=column+Math.round(jet/DX);
+            const min=Math.max(1,centre-3),max=Math.min(N-1,centre+9);
+            for(let ii=min;ii<=max;ii++){
+              const q=(ii-centre)*DX;
+              const source=energy*(.88*gauss(q/2.45)+.27*gauss((q-2.6)/3.2));
+              const kk=j*N+ii;foam[kk]=Math.min(1,Math.max(foam[kk],source));
+            }
+          }
+        }
+      }
+      // Smooth a one-cell jagged ridge before both the mesh and rider sample it.
+      this.crestSmooth.set(this.crest);
+      for (let j = 2; j < M - 2; j++) {
+        if (Math.min(this.crestStrength[j - 1], this.crestStrength[j], this.crestStrength[j + 1]) > 0.12 &&
+          Math.abs(this.crestSmooth[j - 1] - this.crestSmooth[j + 1]) < 4) {
+          this.crest[j] = this.crestSmooth[j] * 0.5 + (this.crestSmooth[j - 1] + this.crestSmooth[j + 1]) * 0.25;
+        }
       }
     }
     at(a, x, z) {
@@ -164,9 +239,18 @@
         g = v - j;
       return (a[k] * (1 - f) + a[k + 1] * f) * (1 - g) + (a[k + N] * (1 - f) + a[k + N + 1] * f) * g;
     }
-    height(x, z) {
-      const a = this.at(this.previous, x, z);
-      return a + (this.at(this.h, x, z) - a) * clamp(this.acc / DT);
+    height(x,z) {
+      const a=this.at(this.previous,x,z),h=a+(this.at(this.h,x,z)-a)*clamp(this.acc/DT);
+      // Nonlinear shoaling closure on the shoreward FACE, not a decorative
+      // lift of the mesh. Preserve the reflected shoulder and crest height.
+      // The board and rendering sample this same steeper front face.
+      const ridge=this.ridge(z),q=x-ridge;
+      if(q<=.24||q>=8.4)return h;
+      const shoal=ss(-17,-5,ridge)*(1-ss(8,13,ridge));
+      if(shoal<.005)return h;
+      const main=Math.max(0,this.at(this.main.h,x,z));
+      const compression=.64*shoal*ss(.92,3.10,q)*(1-ss(4.8,8.4,q));
+      return h-main*compression;
     }
     ridge(z) {
       const v = clamp((z - Z0) / DX, 1, M - 2.001),
@@ -175,6 +259,12 @@
       const b = this.crest[j] + (this.crest[j + 1] - this.crest[j]) * (v - j);
       return a + (b - a) * clamp(this.acc / DT);
     }
+    crestRate(z, speed) {
+      const v = clamp((z - Z0) / DX, 1, M - 2.001), j = v | 0, f = v - j;
+      const temporal = ((this.crest[j] - this.lastRidge[j]) * (1 - f) + (this.crest[j + 1] - this.lastRidge[j + 1]) * f) / DT;
+      const lateral = (this.ridge(z + 0.7) - this.ridge(z - 0.7)) / 1.4;
+      return clamp(temporal + lateral * speed, -5.3, 5.3);
+    }
     // Overturning is a sub-grid closure. SWE alone cannot represent an overhang.
     // The cross-section starts on the back of the measured crest, rises and pitches forward.
     lip(z) {
@@ -182,9 +272,25 @@
         h = this.height(x, z),
         d = this.at(this.depth, x, z);
       const face = (h - this.height(x + 4, z)) / 4;
-      const b = clamp((h / d - 0.44) * 1.9) * clamp(face * 2.8);
-      const reach = b * this.spot.hollow * (3.1 + 0.27 * h);
-      return { x, h, b, reach, fall: reach * (0.53 + 0.15 * Math.sin(z * 1.23 - this.time * 9)) };
+      const base=clamp((h/d-.22)*2.15)*clamp(face*3.05);
+      let side=0;
+      // Read the actual offshore-directed reflected transport across the
+      // crest and its shoreward face. Its collision closes the lip.
+      for(const q of [0,2,4,6]){
+        const xx=x+q,depth=this.at(this.depth,xx,z);
+        const incoming=Math.max(0,Math.min(this.at(this.side.h,xx,z),-this.at(this.side.u,xx,z)/Math.sqrt(G*depth)));
+        side=Math.max(side,incoming);
+      }
+      const present=ss(.38,1.12,h);
+      const wedge=ss(.17,.90,side)*present;
+      // The bank at the end of each break steepens the whole remaining
+      // crest simultaneously: first a last launchable lip, then a closeout.
+      const terminal=(this.spot.length-2.1)*9.36;
+      const endFoam=ss(terminal+7,terminal+16,z)*(1-ss(terminal+34,terminal+55,z));
+      const closeout=ss(terminal-2,terminal+4,z)*(1-.80*endFoam)*Math.max(.58,present);
+      const b=clamp(base+wedge*.46+closeout*.48);
+      const reach=Math.min(5.1,b*this.spot.hollow*(3.7+.31*h)+wedge*.92+closeout*.72)*(1-.73*endFoam);
+      return {x,h,b,reach,wedge,closeout,endFoam,contact:1.76,fall:reach*(.53+.15*Math.sin(z*1.23-this.time*9))};
     }
     sample(x, z) {
       const y = this.height(x, z),
@@ -195,7 +301,8 @@
       const ux = (this.at(this.main.u, x, z) + this.at(q.u, x, z)) / d;
       const uz = (this.at(this.main.v, x, z) + this.at(q.v, x, z)) / d;
       const rebound = Math.max(0, Math.min(this.at(q.h, x, z), -this.at(q.u, x, z) / Math.sqrt(G * d)));
-      return { y, sx, sz, ux, uz, rebound, white: this.at(this.foam, x, z) };
+      const st = (this.at(this.h, x, z) - this.at(this.previous, x, z)) / DT;
+      return { y, sx, sz, st, ux, uz, sideUx:this.at(q.u,x,z)/d, sideUz:this.at(q.v,x,z)/d, rebound, white: this.at(this.foam, x, z) };
     }
   }
   const api = { Ocean, spots, clamp, DX, N, M, X0, Z0, WALL };

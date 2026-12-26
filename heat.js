@@ -6,6 +6,7 @@ let mouse = 0,
   mouseAt = -1000,
   lip = false,
   go = false,
+  legs = false, legsTap = false, legsPointer = -1,
   playing = false;
 let state = Line.create('wedge'),
   clock = 40,
@@ -35,17 +36,17 @@ function audioStart() {
     sound = { ctx, filter };
   } catch {}
 }
-function start(key) {
+function start() {
   audioStart();
   if (!render) {
-    pending = key;
+    pending = true;
     el('tag').textContent = 'Loading the break…';
     return;
   }
   playing = true;
   clock = 40;
   total = waveEnd = 0;
-  state = Line.create(key);
+  state = Line.create('wedge');
   el('startOverlay').hidden = true;
   el('hud').hidden = false;
   resetControls();
@@ -53,10 +54,11 @@ function start(key) {
 function nextWave() {
   total += state.points;
   const wide = state.wide;
-  state = Line.create(state.key, state.wave + 1);
+  simAccumulator = 0;
+  state = Line.create('wedge', state.wave + 1);
   state.wide = wide;
   waveEnd = 0;
-  lip = false;
+  lip = legsTap = false;
 }
 function finish() {
   playing = false;
@@ -68,15 +70,18 @@ function finish() {
     localStorage.setItem(name, best);
   } catch {}
   el('tag').textContent = points.toLocaleString('en-US') + ' pts · Best ' + best.toLocaleString('en-US');
+  el('btnStart').querySelector('strong').textContent='Ride again';
   el('hud').hidden = true;
   el('startOverlay').hidden = false;
   state = Line.create('wedge');
   resetControls();
 }
-for (const b of document.querySelectorAll('[data-spot]')) b.onclick = () => start(b.dataset.spot);
+el('btnStart').onclick = start;
 function resetControls() {
+  simAccumulator = 0;
   keys.clear();
-  tg.active = go = lip = false;
+  tg.active = go = lip = legs = legsTap = false;
+  legsPointer = -1;
   tg.id = -1;
   tg.x = tg.y = mouse = 0;
   el('joy').hidden = true;
@@ -90,6 +95,7 @@ addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (e.repeat) return;
   if (e.code === 'KeyE') lip = true;
+  if (e.code === 'KeyF') legsTap = true;
   if (e.code === 'KeyR') nextWave();
   if (e.code === 'KeyC') state.wide = !state.wide;
   if (e.code === 'KeyM') muted = !muted;
@@ -104,6 +110,7 @@ addEventListener('pointerdown', (e) => {
     button.classList.add('dn');
     if (button.id === 'btnGo') go = true;
     if (button.id === 'btnLip') lip = true;
+    if (button.id === 'btnLegs') {legs = legsTap = true; legsPointer=e.pointerId;}
     if (button.id === 'btnR') nextWave();
     if (button.id === 'btnCam') state.wide = !state.wide;
   } else if (e.pointerType === 'mouse') lip = true;
@@ -136,6 +143,7 @@ function release(e) {
     el('joy').hidden = true;
   }
   if (e.target.id === 'btnGo') go = false;
+  if (legsPointer === e.pointerId) {legs=false; legsPointer=-1; el('btnLegs').classList.remove('dn');}
   e.target.classList?.remove('dn');
 }
 addEventListener('pointercancel', release);
@@ -145,12 +153,18 @@ function controls() {
   const down = (a, b) => keys.has(a) || keys.has(b);
   input.lf = down('KeyA', 'ArrowLeft');
   input.rt = down('KeyD', 'ArrowRight');
-  input.steer = input.rt - input.lf || (tg.active ? tg.x : performance.now() - mouseAt < 500 ? mouse : 0);
-  input.up = down('KeyW', 'ArrowUp') || tg.y < -0.33 || go;
-  input.back = down('KeyS', 'ArrowDown') || tg.y > 0.36;
+  // Centre dead zone, then a continuous remap to full thumb range.
+  const axis = v => Math.sign(v) * Line.clamp((Math.abs(v) - 0.12) / 0.88);
+  const analog = tg.active ? axis(tg.x) : performance.now() - mouseAt < 500 ? axis(mouse) : 0;
+  input.steer = (input.rt ? 1 : 0) - (input.lf ? 1 : 0) || analog;
+  input.downFace = down('KeyW', 'ArrowUp') || tg.y < -0.26;
+  input.up = input.downFace || go;
+  input.back = down('KeyS', 'ArrowDown') || tg.y > 0.26;
   input.boost = down('ShiftLeft', 'ShiftRight') || go;
-  input.dive = keys.has('Space') || tg.y > 0.85;
+  input.dive = keys.has('Space'); // a full down-stick must still climb, never duck-dive
   input.lip = lip;
+  input.legs = legs || keys.has('KeyF');
+  input.legsTap = legsTap;
 }
 function hud(r) {
   el('speed').textContent = Math.round(r.speed * 3.6);
@@ -160,29 +174,40 @@ function hud(r) {
   const msg = el('centerMsg');
   msg.textContent = r.crash ? 'WIPEOUT' : waveEnd ? 'NEXT WAVE' : r.flash ? r.event : r.cue;
   msg.classList.toggle('ready', r.ramp >= 0 && !r.air);
-  el('btnLip').classList.toggle('ready', r.ramp >= 0 || r.air > 0);
+  const lipButton=el('btnLip');
+  lipButton.classList.toggle('ready',r.ramp>=0||(r.air>0&&!r.airTrick));
+  lipButton.classList.toggle('air',r.air>0);
+  lipButton.textContent=r.air?(input.downFace?'ROLL':input.steer<-.32?'FWD 360':input.steer>.32?'REV 360':'INVERT'):'LIP';
+  const legButton=el('btnLegs');
+  legButton.textContent=r.air?'ROLL':'FINS';
+  legButton.setAttribute('aria-label',r.air?'Barrel roll':'Lift fins');
+  legButton.classList.toggle('ready', (r.air&&!r.airTrick)||(!r.air && !r.surfaceSpinning && !r.spinCooldown && Math.abs(r.carveEnergy)>.29));
+  legButton.classList.toggle('lifted',r.legs>.45);
+  legButton.setAttribute('aria-pressed',String(r.legs>.45));
 }
-let last = 0;
+let last = 0, simAccumulator = 0;
+const STEP = 1 / 90;
 function loop(now) {
   const dt = Math.min(0.1, (now - last) * 0.001);
   last = now;
   if (playing) {
     controls();
     clock -= dt;
-    let remain = dt;
-    while (remain > 0) {
-      const h = Math.min(1 / 90, remain);
-      Line.step(state, input, h);
+    simAccumulator += dt;
+    while (simAccumulator + 1e-9 >= STEP) {
+      Line.step(state, input, STEP);
+      // Consume the button edge only once when an actual simulation tick runs.
       input.lip = lip = false;
-      remain -= h;
+      input.legsTap = legsTap = false;
+      simAccumulator -= STEP;
     }
-    if (state.t >= state.spot.length || state.crash > 0.18) waveEnd += dt;
+    if ((state.t >= state.spot.length && !state.air) || (state.closeout>.87 && !state.air) || state.crash > .18) waveEnd += dt;
     if (waveEnd > 0.66) nextWave();
     hud(state);
     if (clock <= 0) finish();
   }
   const wash = playing
-    ? Math.max(Line.clamp(waveEnd * 1.65), Line.clamp(1 - state.t * 3) * (state.wave ? 1 : 0))
+    ? Math.max(Line.clamp(waveEnd * 1.65), .54*Line.clamp((state.closeout-.72)/.28), Line.clamp(1 - state.t * 3) * (state.wave ? 1 : 0))
     : 0;
   el('wash').style.opacity = wash;
   if (sound) {
@@ -206,7 +231,7 @@ document.addEventListener('visibilitychange', () => {
 BreakView.create(el('c'))
   .then((draw) => {
     render = draw;
-    if (pending) start(pending);
+    if (pending) start();
     requestAnimationFrame(loop);
   })
   .catch((e) => {

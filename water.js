@@ -1,33 +1,64 @@
 // A plunging wave cross-section built as a connected rounded spline.
 // The crest turns over, its underside rejoins the physical riding face,
 // and everything outside the crest band is the actual solved heightfield.
-function makePlungingSection(sea,z,time){
+// A local breaking closure, evaluated along the advancing, measured crest.
+// Keep the solved face unchanged; only the sub-grid overturning lip is filtered.
+function plungeControls(sea,z,time){
   const clamp=Surf.clamp,ss=(a,b,x)=>{const t=clamp((x-a)/(b-a));return t*t*(3-2*t);};
-  const l=sea.lip(z),left=sea.lip(z-.65),right=sea.lip(z+.65);
-  const coherent=Math.max(Math.abs(left.x-l.x),Math.abs(right.x-l.x))<2.4;
-  // Use the exact gameplay ridge for the face. Smooth strength rather than
-  // shifting the ridge, which would decouple the rider from the mesh.
-  const cx=l.x,h=sea.height(cx,z);
-  const wedge=coherent?.6*l.wedge+.2*(left.wedge+right.wedge):l.wedge;
-  const reach=coherent?.64*l.reach+.18*(left.reach+right.reach):l.reach;
+  const l=sea.lip(z),cx=l.x,h=l.h;
+  const wedge=l.wedge,reach=l.reach;
   const strength=ss(.17,.67,l.b)*ss(.65,1.35,h);
   const bank=Math.max(ss(-14.8,-6.5,cx),wedge*.84,l.closeout*.88);
   const end=(1-ss(8.3,13.2,cx))*(1-l.endFoam*.82);
-  const alpha0=strength*bank*end*ss(1.30,2.45,reach)*(coherent?1:.25);
-  const join=1.20,leftQ=-2.65,crestQ=-.60,tipQ=.63,endQ=join;
+  const alpha0=strength*bank*end*ss(1.30,2.45,reach);
   const plunge=ss(-11,0,cx)*(1-ss(8.8,13,cx));
   const targetR=clamp(reach*.99+.22*plunge,2.65,4.58);
   const crown=1.34+.43*wedge+.17*l.closeout+.10*Math.sin(z*.43-time*.78);
-  const base=x=>sea.height(cx+x,z);
-  const available=h+crown*.56-base(targetR);
-  // A crest projects outward and plunges down as the bank steepens it:
-  // leave a hollow under the lip until the jet actually reaches the flats.
+  const available=h+crown*.56-sea.height(cx+targetR,z);
   const drop=clamp(Math.min(.24+1.86*plunge*plunge+.35*wedge,available*.82),.20,2.10);
-  // Smoothly collapse the overturning width back into a spilling crest
-  // when the reflected shoulder rises into the lip. No on/off row topology.
   const room=available-drop;
-  const alpha=alpha0*ss(.07,.38,room);
-  const w=ss(.09,.76,alpha);
+  const alpha=alpha0*ss(.02,.52,room);
+  return {l,cx,h,wedge,reach,plunge,targetR,crown,drop,alpha,w:ss(.09,.76,alpha)};
+}
+// A compact spatial low-pass along the crest approximates the connected
+// sheet of water. It suppresses tiny isolated curl spikes without changing
+// the underlying reef, reflected packet, rider surface or launch mechanics.
+// Cache samples per physical frame so the fine water and impact grids share
+// the same crest profile instead of evaluating their own independent filters.
+const peelProfiles=new WeakMap();
+function peelProfile(sea,time){
+  let p=peelProfiles.get(sea);
+  if(p&&p.t===sea.time&&p.acc===sea.acc&&p.time===time)return p;
+  const cache=new Map(),filteredCache=new Map(),step=.40;
+  p={t:sea.time,acc:sea.acc,time,sample(i){
+    if(!cache.has(i))cache.set(i,plungeControls(sea,i*step,time));
+    return cache.get(i);
+  },filteredCache,step};
+  peelProfiles.set(sea,p);return p;
+}
+function makePlungingSection(sea,z,time){
+  const clamp=Surf.clamp,ss=(a,b,x)=>{const t=clamp((x-a)/(b-a));return t*t*(3-2*t);};
+  const c=plungeControls(sea,z,time),{l,cx,h,plunge,drop}=c;
+  const profile=peelProfile(sea,time),u=z/profile.step,i=Math.floor(u),f=u-i;
+  // Sample a smoothly tapered, crest-following kernel at world-fixed rows.
+  // A detached or different crest receives negligible weight.
+  const weights=[1,4,7,10,12,10,7,4,1];
+  function filtered(k){
+    if(profile.filteredCache.has(k))return profile.filteredCache.get(k);
+    const centre=profile.sample(k);let sum=0,a=0,w=0,r=0,crown=0,wedge=0;
+    for(let j=-4;j<=4;j++){
+      const p=profile.sample(k+j);
+      const coherent=1-ss(.72,2.9,Math.abs(p.cx-centre.cx)-Math.abs(j)*profile.step*.85);
+      const weight=weights[j+4]*coherent;
+      sum+=weight;a+=weight*p.alpha;w+=weight*p.w;r+=weight*p.targetR;crown+=weight*p.crown;wedge+=weight*p.wedge;
+    }
+    const result=[a/sum,w/sum,r/sum,crown/sum,wedge/sum];
+    profile.filteredCache.set(k,result);return result;
+  }
+  const left=filtered(i),right=filtered(i+1),blend=k=>left[k]+(right[k]-left[k])*f;
+  const alpha=blend(0),w=blend(1),targetR=blend(2),crown=blend(3),wedge=blend(4),reach=c.reach;
+  const join=1.20,leftQ=-2.65,crestQ=-.60,tipQ=.63,endQ=join;
+  const base=x=>sea.height(cx+x,z);
   const R=tipQ+(targetR-tipQ)*w;
   const crestX=crestQ*(1-w);
   const curling=R>join+.08;

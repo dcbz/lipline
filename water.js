@@ -324,7 +324,7 @@ function buildWater(scene, mobile) {
     shader.uniforms.time.value=time;
     shader.uniforms.rider.value.set(r.x,r.y,-r.z);
     shader.uniforms.travel.value=r.vx/Math.max(4,r.speed);
-    shader.uniforms.wake.value=r.air||r.crash?0:1;
+    shader.uniforms.wake.value=r.air||r.crash?0:r.phase==='paddle'?.16:1;
     const {pos,s,flowUV,nx,nz}=face;
     const start=r.z-(r.wide?27:12);
     spray.length=0;sections.length=0;
@@ -362,7 +362,8 @@ function buildWater(scene, mobile) {
         const physical=sea.at(sea.foam,x,z)*(1-.98*alpha*smooth(-2.8,-1.1,q)*(1-smooth(section.R+.10,section.R+1.5,q))),sideH=sea.at(sea.side.h,x,z);
         const reflected=sea.at(sea.side.u,x,z)<-.38;
         const crossFoam=reflected?smooth(.52,1.16,sideH)*.43:0;
-        const foam=Math.min(1.6,physical*1.05+lipBand*1.10+roller*.90+flatImpact*1.45+crossFoam+l.endFoam*1.55*Math.max(Math.exp(-(((q-3.8)/6.4)**2)),.63*smooth(-35,-18,x)));
+        const terminal=sea.terminalFoam(p.x,z);
+        const foam=Math.min(1.9,terminal*1.85+physical*1.05+lipBand*1.10+roller*.90+flatImpact*1.45+crossFoam+l.endFoam*1.55*Math.max(Math.exp(-(((q-3.8)/6.4)**2)),.63*smooth(-35,-18,x)));
         const glass=1-alpha*.70*Math.exp(-((q/2)**2));
         const chop=glass*(.022*Math.sin(x*3.1+z*1.4-time*4.1)+.014*Math.sin(z*4.4-time*5+x));
         // Lip impact displaces aerated water into a low, lumpy shoreward roller.
@@ -394,8 +395,24 @@ function buildWater(scene, mobile) {
           spray.push([x,sea.height(x,z)+.26,-z,jet,2.6]);
         }
       }
+      if(sea.terminalWall&&z<r.z+38&&z>r.z-12){
+        const band=sea.terminalFoam(0,z);
+        if(band>.20)for(let x=-18;x<14;x+=1.8){
+          const strength=sea.terminalFoam(x,z);
+          if(strength>.25)spray.push([x,sea.height(x,z)+.17,-z,strength,2.6]);
+        }
+      }
       if(l.endFoam>.40&&z<r.z+45&&z>r.z-12){
         for(const q of [2,4.5,7]){const x=cx+q;spray.push([x,sea.height(x,z)+.15,-z,l.endFoam,1.2]);}
+      }
+    }
+    if(r.crash&&r.wipeBoard&&r.crash<.75){
+      // A compact burst around the impact point follows the body and the
+      // ejected board, then the existing ballistic spray carries it away.
+      const power=1-r.crash/.75;
+      for(let k=0;k<14;k++){
+        const th=k*Math.PI*2/14,x=r.x+.55*Math.cos(th),z=r.z+.50*Math.sin(th);
+        spray.push([x,sea.height(x,z)+.12,-z,power,2.6]);
       }
     }
     // Sample the falling trajectory from the actual curled lip to the
@@ -416,6 +433,31 @@ function buildWater(scene, mobile) {
         const phase=((time*(.65+seed*.40)+i*.618+z*.177)%1+1)%1;
         const lift=Math.sin(Math.PI*phase);
         const power=mass*(.65+.35*flicker);
+        // After the closeout the plume fills the ENTIRE riding corridor,
+        // not just a transparent ribbon parallel to the old crest. The
+        // billows are bound to the actual raised terminal whitewater.
+        const terminal=sea.terminalFoam(0,z);
+        const crashBurst=r.crash&&r.wipeBoard?Math.max(0,1-r.crash/1.25)*Math.exp(-(((z-r.z)/1.25)**2)):0;
+        if(crashBurst>.18){
+          const phase2=((r.crash*1.7+i*.173)%1),up=Math.sin(Math.PI*phase2);
+          const x=Math.max(r.x+.25,cx+R+.24)+(i%5)*.35+phase2*.55;
+          // The falling lip and the body make a concentrated, opaque
+          // burst rather than a transparent particle ribbon.
+          const baseY=sea.height(x,z);
+          const y=baseY+.12+crashBurst*(.55+1.9*up)+((i%4===0)?Math.max(0,tip.y-baseY-.55)*crashBurst:0);
+          const radius=(.24+.35*seed+.27*phase2)*crashBurst;
+          cloudCenter.setXYZ(k,x,y,-z+.15*Math.sin(i*7.1));
+          cloudStyle.setXYZW(k,radius*1.09,radius*(.75+.56*up),Math.min(1,crashBurst*1.3),seed);
+          continue;
+        }
+        if(terminal>.32){
+          const x=-20+(i+.5)/cloudPerRow*34+.35*Math.sin(z*2+i*1.7);
+          const p=sea.terminalFoam(x,z),y=sea.height(x,z)+.08+p*(.15+.55*lift);
+          const radius=(.42+.31*seed+.24*phase)*p;
+          cloudCenter.setXYZ(k,x,y,-z+.16*Math.sin(i*4.6+time*4));
+          cloudStyle.setXYZW(k,radius*1.27,radius*(.70+.52*lift),p*(.57+.43*lift),seed);
+          continue;
+        }
         if(i>=12){
           // A succession of aerated packets falling from the actual lip
           // toward the impact line. This has depth and ragged edges; the

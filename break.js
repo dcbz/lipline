@@ -312,6 +312,26 @@ const BreakView = (() => {
       const edges = surface(r, t);
       spray(r, dt, edges, canvas.height);
       chase=chooseChase(r,camera.aspect,yaw,dt,surface,snap?null:chase,pose.anchors());
+      if(r.crash&&r.wipeBoard&&!r.wide){
+        // Follow the expelled board from a dry vantage with a real
+        // sightline to it. Point-only clearance can hide a whole wipeout
+        // behind the crest, especially when caught high on the lip.
+        const b=r.wipeBoard,z=r.z,base=r.sea.height(r.x,z);
+        const boardTarget=new THREE.Vector3(b.x,b.y,-b.z);
+        const waterTarget=new THREE.Vector3(r.x,base+.18,-z);
+        const target=waterTarget.clone().lerp(boardTarget,.68);
+        let desired=null;
+        for(const [side,back,lift] of [[5.0,2.0,.65],[4.7,1.6,1.35],[3.5,3.6,2.1],[4.5,3.0,3.5],[5.0,1.8,4.0],[1.7,4.8,5.0],[.4,4.8,6.0]]){
+          const x=Math.min(13.9,target.x+side),zz=-(target.z+back);
+          const y=Math.max(target.y+lift,b.y+.65,r.sea.height(x,zz)+.6,lift>2?surface.shelfAt(zz).top+.75:-10);
+          const candidate=new THREE.Vector3(x,y,-zz);
+          if(surface.dry(candidate)&&!surface.rayBlocked(candidate,boardTarget)){desired=candidate;break;}
+        }
+        if(desired){
+          chase.position.copy(desired);chase.target.copy(target);chase.fov=camera.aspect<1?76:66;
+          chase.fallback=false;chase.offset.copy(desired).sub(new THREE.Vector3(r.x,r.y,-r.z));
+        }
+      }
       camera.position.copy(chase.position);
       if(!r.wide&&Math.abs(camera.fov-chase.fov)>.10){camera.fov=chase.fov;camera.updateProjectionMatrix();}
       camera.lookAt(chase.target);

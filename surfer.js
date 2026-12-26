@@ -546,7 +546,7 @@ function buildSurfer(scene) {
   const smooth=(a,b,x)=>{const u=Surf.clamp((x-a)/(b-a));return u*u*(3-2*u);};
   const mix=(a,b,t)=>a+(b-a)*t;
   const draw=(r,pitch,bank,yaw) => {
-    const air=r.air>0,t=r.t, snap=previous!==r;previous=r;
+    const air=r.air>0,wiped=!!r.crash&&!!r.wipeBoard,paddling=r.phase==='paddle',t=r.t, snap=previous!==r;previous=r;
     const dt=snap?1:Math.max(0,Math.min(.1,t-lastT));lastT=t;
     const f=snap?1:1-Math.exp(-dt*8.5);
     const load=r.railLoad??r.lean??0;
@@ -556,7 +556,8 @@ function buildSurfer(scene) {
     // fan out later. Smooth the two articulations independently of roll.
     const extension=smooth(.08,.88,invert),scissor=smooth(.25,.96,invert);
     const aerialTuck=air&&(r.airTrick==='roll'||r.airTrick==='forward'||r.airTrick==='reverse')?(r.airStyle||0):0;
-    const release=r.surfaceSpinning?0:air? (r.airTrick==='invert'?0:r.airTrick?.08:(1-recover)*.28) : smooth(.22,.84,Math.abs(load))*.61*(1-.86*(r.cutback||0));
+    const spinTuck=air&&['forward','reverse'].includes(r.airTrick)?Math.pow(Math.sin(Math.PI*Surf.clamp(r.trickProgress||0)),.78):0;
+    const release=wiped?1:r.surfaceSpinning?0:air? (r.airTrick==='invert'?0:r.airTrick?.08:(1-recover)*.28) : smooth(.22,.84,Math.abs(load))*.61*(1-.86*(r.cutback||0));
     poseState.legs=mix(poseState.legs,r.legs||0,f);
     poseState.load=mix(poseState.load,load,f);
     poseState.reach=mix(poseState.reach,release,f);
@@ -573,12 +574,12 @@ function buildSurfer(scene) {
     poseState.sway=mix(poseState.sway,air?0:-load*.108, f);
     poseState.fore=mix(poseState.fore,air?-.018:.083*drive+.038*wash-.055*cut,f);
     const supportedArch=r.inTube?.34+.06*drive-.10*poseState.compression:.44+.12*drive-.16*poseState.compression;
-    const desiredArch=air?.26+.19*invert-.12*aerialTuck:Math.max(.10,supportedArch-.48*(r.duck||0));
+    const desiredArch=wiped?-.36:air?.26+.19*invert-.12*aerialTuck+.40*spinTuck:Math.max(.10,supportedArch-.48*(r.duck||0)-(paddling?.17:0));
     poseState.arch=mix(poseState.arch,desiredArch,f);
     poseState.twist=mix(poseState.twist,-load*.52-.35*cut+.18*invert,f);
     poseState.fin=mix(poseState.fin,air?0:Math.abs(load)*.75+drive*.4,f);
     const L=poseState.load, reach=poseState.reach, lift=poseState.legs, shift=poseState.sway, crouch=poseState.compression, fore=poseState.fore;
-    riderGrp.position.set(r.x,r.y+.105-.68*r.duck,-r.z);
+    riderGrp.position.set(r.x,r.y+(paddling?.048:.105)-.68*r.duck,-r.z);
     // Match the actual planing surface over the board footprint. The
     // broader, eased camera pose can lag the steep lip; measuring a
     // fore/aft contact chord keeps the nose and tail aligned to water.
@@ -594,7 +595,16 @@ function buildSurfer(scene) {
       boardBank=mix(bank,chordBank,.46)+.12*L;
     }
     riderGrp.rotation.set(-boardPitch-(r.airPitch||0),Math.PI-yaw-(r.surfaceAngle||0)-(r.airYaw||0),boardBank+r.angle,'YXZ');
-    if(r.crash)riderGrp.rotation.z+=r.crash*7;
+    if(wiped){
+      riderGrp.rotation.set(r.wipeRot.x,r.wipeRot.y,r.wipeRot.z,'YXZ');
+      // Board is an independent ballistic body, transformed into the
+      // tumbling rider's local coordinates only for rendering.
+      const b=r.wipeBoard,inv=riderGrp.quaternion.clone().invert(),board=riderGrp.userData.board;
+      board.position.copy(v(b.x,b.y,-b.z).sub(riderGrp.position).applyQuaternion(inv));
+      board.quaternion.copy(inv.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(b.rx,b.ry,b.rz,'YXZ'))));
+    }else{
+      const board=riderGrp.userData.board;board.position.set(0,0,.14);board.quaternion.identity();
+    }
     // The planing board sits on a local curved surface, not merely the
     // height sampled at its centre. Prevent the deck from visibly
     // sinking through the face when rail/pitch lag on a steep transition.
@@ -614,7 +624,7 @@ function buildSurfer(scene) {
     const torso=riderGrp.userData.torso;
     // Reference invert: hips separate from the deck; chest reaches back
     // toward the held nose. The arm IK maintains fixed bone lengths.
-    torso.position.set(shift+.065*extension,-.027*crouch+.018*drive+.245*extension,-.24+fore-.085*extension);
+    torso.position.set(shift+.065*extension,-.027*crouch+.018*drive+.245*extension-.035*spinTuck,-.24+fore-.085*extension+.038*spinTuck);
     torso.rotation.set(mix(-poseState.arch,.14,extension),mix(poseState.twist,.30,extension),mix(-L*.39,.18,extension),'YXZ');
     torso.updateMatrix();
     if(human)human.body(torso,L,crouch,fore);
@@ -634,6 +644,14 @@ function buildSurfer(scene) {
         // the trailing grip up the rail before the full layback.
         target.lerp(leading?v(.17,.065,.54):v(-.245,.061,.35),extension);
       }
+      if(paddling){
+        // Alternate the free arm's stroke while the other grips the nose;
+        // continuous sinoidal phase makes the stroke lead the recovering fin.
+        const phase=t*5.0+(s>0?0:Math.PI),stroke=Math.max(0,Math.sin(phase));
+        const sweep=v(s*(.29+.14*stroke),.07+.045*Math.cos(phase),.20+.32*Math.cos(phase));
+        target.lerp(sweep,stroke*.82);
+      }
+      if(wiped)target=shoulder.clone().add(v(s*(.26+.08*Math.sin(t*7+s)),.14+.07*Math.cos(t*5+s),-.16+.18*Math.sin(t*4+s)));
       if(r.duck)target.y+=.015*r.duck;
       if(!p.grip||snap)p.grip=target.clone();else p.grip.lerp(target,1-Math.exp(-dt*(leading?15:10)));
       const hint=leading?v(s*(.19+.065*crouch),.065+.04*drive,.13-.045*L):
@@ -660,7 +678,7 @@ function buildSurfer(scene) {
         finger.rotation.x=curl*.69;finger.rotation.y=(i-1.5)*.13*(leading?.22:reach);
         tip.rotation.x=curl*.9;
       }
-      const kick=!air&&!r.inTube&&lift<.1?Math.sin(t*(r.speed<5.7?9:5.6)+s*1.57)*(r.speed<5.7?.08:.028+.044*poseState.fin):0;
+      const kick=!air&&!r.inTube&&lift<.1?Math.sin(t*(paddling?9.5:r.speed<5.7?9:5.6)+s*1.57)*(paddling?.17:r.speed<5.7?.08:.028+.044*poseState.fin):0;
       const hip=human?human.torsoMap('thigh_'+side,torso):v(s*.077+shift*.72,.123-.021*crouch,-.255+fore*.65);
       if(p.hipMesh)p.hipMesh.position.set(s*.068+shift*.72,.14-.021*crouch,-.25+fore*.65);
       // Photo-reference invert: a pronounced asymmetric scissor of the fins;
@@ -673,10 +691,18 @@ function buildSurfer(scene) {
       // do not simply rotate an otherwise rigid prone body with the board.
       const extended=hip.clone().add(s>0?v(.32,.66,-.42):v(-.38,-.60,-.44));
       foot.lerp(extended,scissor);
+      if(spinTuck>.001){
+        // Normal bodyboard 360 tuck: draw ankles up toward the hips,
+        // narrow the legs and fold the knees, then extend for landing.
+        const tucked=hip.clone().add(v(s*.07,.49,-.43));
+        foot.lerp(tucked,spinTuck);
+        }
+      if(wiped)foot.copy(hip.clone().add(v(s*.19,.25+.10*Math.sin(t*6+s),-.43+.13*Math.cos(t*5+s))));
       // Fins skim the moving face and knees flex when the rear foot would
       // otherwise bury itself unrealistically. Keep a small natural dip,
       // and never change deliberate fin lifts or aerial poses.
-      if(!air&&!r.crash&&r.duck<.12&&lift<.1){
+      if(paddling)foot.y-=.085;
+      if(!paddling&&!air&&!r.crash&&r.duck<.12&&lift<.1){
         const q=foot.clone().applyQuaternion(riderGrp.quaternion).add(riderGrp.position);
         const deficit=r.sea.height(q.x,-q.z)+.045-q.y;
         const adjust=Surf.clamp(deficit/Math.max(.45,v(0,1,0).applyQuaternion(riderGrp.quaternion).y),0,.26);
@@ -684,6 +710,8 @@ function buildSurfer(scene) {
         foot.y+=p.surfaceFlex;
       }else p.surfaceFlex=0;
       const legHint=v(s*(.105+invert*.10)+shift*.7,.125-.09*lift+.05*crouch+(air?.12:0)+kick*.5,-.59+fore*.4);
+      if(air&&['forward','reverse'].includes(r.airTrick))legHint.copy(hip.clone().add(v(s*.24,.66,.10)));
+      if(wiped)legHint.copy(hip.clone().add(v(s*.26,-.10,-.29)));
       if(air&&r.airTrick==='invert'){
         // A constant non-collinear anatomical pole avoids a knee flipping
         // to the opposite solution while recovering from the wide scissor.
@@ -694,7 +722,7 @@ function buildSurfer(scene) {
       p.finGroup.position.z=ankle.distanceTo(knee);
       p.finGroup.quaternion.copy(p.leg.group.quaternion).multiply(p.leg.lower.quaternion).invert();
       p.finGroup.rotateY(Math.PI+s*.08+invert*s*.36);
-      p.finGroup.rotateX(kick*2.1+.026+invert*s*.28-.72*lift-.22*aerialTuck+s*L*.11);
+      p.finGroup.rotateX(kick*2.1+.026+invert*s*.28-.72*lift-.22*aerialTuck-.48*spinTuck+s*L*.11);
       if(scissor>.001){
         // Point the real fin down the extended shin, with its blade plane
         // following the leg instead of staying fixed to the board.
@@ -723,7 +751,7 @@ function buildSurfer(scene) {
       const qNeck=torso.quaternion.clone().multiply(new THREE.Quaternion().setFromAxisAngle(v(1,0,0),(-.42-.10*drive+.10*crouch)));
       const origin=human.torsoMap('neck_01',torso),end=origin.clone().add(human.rest.neck_01.dir.clone().applyQuaternion(qNeck));
       human.rigid('neck_01',origin,qNeck);
-      const qHead=torso.quaternion.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-.91+poseState.arch*.27+pitch*.18,-L*.61-.38*cut+poseState.look,-bank*.31,'YXZ')));
+      const qHead=torso.quaternion.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-.91+poseState.arch*.27+pitch*.18+.15*spinTuck,-L*.61-.38*cut+poseState.look,-bank*.31,'YXZ')));
       human.rigid('head',end,qHead);
       human.mesh.updateMatrixWorld(true);
     }

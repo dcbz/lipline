@@ -261,8 +261,24 @@
         g = v - j;
       return (a[k] * (1 - f) + a[k + 1] * f) * (1 - g) + (a[k + N] * (1 - f) + a[k + N + 1] * f) * g;
     }
+    terminalFoam(x,z){
+      if(!this.terminalWall)return 0;
+      const terminal=(this.spot.length-2.1)*9.36;
+      // Broad broken-water bank across every playable line, behind the
+      // final launch section. Smoothly rises and collapses offshore/shoreward.
+      const cross=ss(-30,-13,x);
+      return cross*ss(terminal+6,terminal+11.5,z)*(1-ss(terminal+17,terminal+30,z));
+    }
+    terminalRoller(x,z){
+      const foam=this.terminalFoam(x,z);
+      if(foam<.001)return 0;
+      const terminal=(this.spot.length-2.1)*9.36;
+      const front=gauss((z-terminal-12.0)/3.2);
+      const lump=.82+.16*Math.sin(x*1.8+z*.53-this.time*4.6)+.09*Math.sin(x*4.9-z*1.7+this.time*7);
+      return foam*(.36+1.38*front)*lump;
+    }
     height(x,z) {
-      const a=this.at(this.previous,x,z),h=a+(this.at(this.h,x,z)-a)*clamp(this.acc/DT);
+      const a=this.at(this.previous,x,z),h=a+(this.at(this.h,x,z)-a)*clamp(this.acc/DT)+this.terminalRoller(x,z);
       // Nonlinear shoaling closure on the shoreward FACE, not a decorative
       // lift of the mesh. Preserve the reflected shoulder and crest height.
       // The board and rendering sample this same steeper front face.
@@ -324,7 +340,7 @@
       const uz = (this.at(this.main.v, x, z) + this.at(q.v, x, z)) / d;
       const rebound = Math.max(0, Math.min(this.at(q.h, x, z), -this.at(q.u, x, z) / Math.sqrt(G * d)));
       const st = (this.at(this.h, x, z) - this.at(this.previous, x, z)) / DT;
-      return { y, sx, sz, st, ux, uz, sideUx:this.at(q.u,x,z)/d, sideUz:this.at(q.v,x,z)/d, rebound, white: this.at(this.foam, x, z) };
+      return { y, sx, sz, st, ux, uz, sideUx:this.at(q.u,x,z)/d, sideUz:this.at(q.v,x,z)/d, rebound, white: Math.max(this.at(this.foam, x, z),this.terminalFoam(x,z)) };
     }
   }
   const api = { Ocean, spots, waveProfile, clamp, DX, N, M, X0, Z0, WALL };

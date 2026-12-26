@@ -46,7 +46,7 @@ function start() {
   playing = true;
   clock = 40;
   total = waveEnd = 0;
-  state = Line.create('wedge',0,1+Math.floor(Math.random()*65534));
+  state = Line.startRide('wedge',0,1+Math.floor(Math.random()*65534));
   el('startOverlay').hidden = true;
   el('hud').hidden = false;
   resetControls();
@@ -55,7 +55,7 @@ function nextWave() {
   total += state.points;
   const wide = state.wide;
   simAccumulator = 0;
-  state = Line.create('wedge', state.wave + 1,1+((state.seed??state.wave)%65534));
+  state = Line.startRide('wedge', state.wave + 1,1+((state.seed??state.wave)%65534));
   state.wide = wide;
   waveEnd = 0;
   lip = legsTap = false;
@@ -172,16 +172,18 @@ function hud(r) {
   el('timer').textContent = '00:' + String(Math.ceil(clock)).padStart(2, '0');
   el('power').style.clipPath = 'inset(0 ' + (100 - 100 * r.boost) + '% 0 0)';
   const msg = el('centerMsg');
-  msg.textContent = r.crash ? 'WIPEOUT' : waveEnd ? 'NEXT WAVE' : r.flash ? r.event : r.cue;
+  msg.textContent = waveEnd ? 'NEXT WAVE' : r.crash ? r.cue||'WIPEOUT' : r.flash ? r.event : r.cue;
   msg.classList.toggle('ready', r.ramp >= 0 && !r.air);
   const lipButton=el('btnLip');
   lipButton.classList.toggle('ready',r.ramp>=0||(r.air>0&&!r.airTrick));
   lipButton.classList.toggle('air',r.air>0);
   lipButton.textContent=r.air?(input.downFace?'ROLL':input.steer<-.32?'FWD 360':input.steer>.32?'REV 360':'INVERT'):'LIP';
+  el('btnGo').textContent=r.phase==='paddle'?'PADDLE':'GO';
+  const available=!r.crash&&(!r.phase||r.phase==='ride');
   const legButton=el('btnLegs');
   legButton.textContent=r.air?'ROLL':'FINS';
   legButton.setAttribute('aria-label',r.air?'Barrel roll':'Lift fins');
-  legButton.classList.toggle('ready', (r.air&&!r.airTrick)||(!r.air && !r.surfaceSpinning && !r.spinCooldown && Math.abs(r.carveEnergy)>.29));
+  legButton.classList.toggle('ready', available&&((r.air&&!r.airTrick)||(!r.air && !r.surfaceSpinning && !r.spinCooldown && Math.abs(r.carveEnergy)>.29)));
   legButton.classList.toggle('lifted',r.legs>.45);
   legButton.setAttribute('aria-pressed',String(r.legs>.45));
 }
@@ -201,13 +203,13 @@ function loop(now) {
       input.legsTap = legsTap = false;
       simAccumulator -= STEP;
     }
-    if ((state.t >= state.spot.length && !state.air) || (state.closeout>.87 && !state.air) || state.crash > .18) waveEnd += dt;
+    if(state.ended)waveEnd+=dt;
     if (waveEnd > 0.66) nextWave();
     hud(state);
     if (clock <= 0) finish();
   }
   const wash = playing
-    ? Math.max(Line.clamp(waveEnd * 1.65), .54*Line.clamp((state.closeout-.72)/.28), Line.clamp(1 - state.t * 3) * (state.wave ? 1 : 0))
+    ? Math.max(Line.clamp(waveEnd * 1.65), .18*Line.clamp((state.closeout-.72)/.28), Line.clamp(1 - state.t * 3) * (state.wave ? 1 : 0))
     : 0;
   el('wash').style.opacity = wash;
   if (sound) {
@@ -215,7 +217,7 @@ function loop(now) {
     const level = playing && !muted && !document.hidden ? 0.22 + state.land * 0.32 + wash * 0.35 : 0;
     volume.gain.setTargetAtTime(level, time, 0.09);
     sound.filter.frequency.setTargetAtTime(
-      400 + state.speed * 75 + state.land * 1500 - state.duck * 1050,
+      state.crash&&state.crash<1.85?210:400 + state.speed * 75 + state.land * 1500 - state.duck * 1050,
       time,
       0.12,
     );

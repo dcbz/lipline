@@ -51,6 +51,102 @@
       clearSide: 0,
     };
   }
+  // The playable heat begins before the swell catches the rider.
+  // create() remains the canonical already-planing fixture for tests/tools.
+  function startRide(key, wave=0, seed=wave){
+    const r=create(key,wave,seed),sea=r.sea;
+    r.fullRide=true;r.phase='paddle';r.phaseTime=0;r.rideTime=0;r.ended=false;
+    sea.terminalWall=true;
+    r.z=13.5;r.x=sea.ridge(r.z)+11.2;
+    r.speed=2.15;r.vz=1.45;r.vx=1.40;r.lineTarget=11.2;r.y=sea.height(r.x,r.z);
+    return r;
+  }
+  function beginWipeout(r,reason){
+    if(r.crash)return;
+    const surface=r.sea.height(r.x,r.z);
+    r.crash=.001;r.phase='wipeout';r.reason=reason;r.inTube=false;r.ramp=-1;
+    const yaw=Math.atan2(r.vx,r.vz);
+    // Give the light, released board a much larger upward impulse than the
+    // body. Both then evolve separately in the moving whitewater.
+    r.wipeBoard={x:r.x,y:Math.max(r.y,surface)+.20,z:r.z,
+      vx:clamp(r.vx*.30+5.25,3.8,6.3),vy:Math.max(5.6,Math.min(7.5,Math.abs(r.vy)*.35+5.7)),
+      vz:r.vz*.68+1.4,rx:-r.airPitch,ry:Math.PI-yaw-r.surfaceAngle-r.airYaw,rz:r.angle,
+      wx:3.8,wy:2.5,wz:-5.2};
+    r.wipeRot={x:-r.airPitch,y:Math.PI-yaw-r.surfaceAngle-r.airYaw,z:r.angle};
+    r.wipeVy=Math.min(-2.0,r.vy*.25-2.6);
+    r.air=0;r.airTrick='';r.airStyle=0;r.airYaw=r.airPitch=0;
+    r.vx=r.vx*.36+1.4;r.vz=r.vz*.44;
+    r.event=reason;r.flash=0;r.cue='WIPEOUT';
+  }
+  function tumble(r,dt){
+    const sea=r.sea,b=r.wipeBoard,t=r.crash;
+    r.crash+=dt;r.cue=t>1.85?'RESURFACING':'WIPEOUT';
+    if(!b){r.ended=t>2.65;return;}
+    // The board is ballistic until buoyancy catches it; it skips and
+    // rotates on the turbulent surface rather than teleporting back.
+    b.x+=b.vx*dt;b.z+=b.vz*dt;b.y+=b.vy*dt;b.vy-=9.81*dt;
+    b.rx+=b.wx*dt;b.ry+=b.wy*dt;b.rz+=b.wz*dt;
+    const by=sea.height(b.x,b.z)+.09;
+    if(b.y<by+.30&&b.vy<1.2){b.vx*=Math.exp(-dt*4.2);b.vz*=Math.exp(-dt*4.2);b.wx*=Math.exp(-dt*4);b.wy*=Math.exp(-dt*4);b.wz*=Math.exp(-dt*4);}
+    if(b.y<by){b.y=by;b.vy=Math.max(.08,-b.vy*.22);}
+    b.x=Math.min(WALL-.35,b.x);
+    const flow=sea.sample(r.x,r.z);
+    r.vx+=(Math.max(.5,flow.ux+1.2)-r.vx)*Math.min(1,dt*2.4);
+    r.vz+=(Math.max(.1,flow.uz+1.1)-r.vz)*Math.min(1,dt*2.45);
+    r.x=Math.min(WALL-.35,r.x+r.vx*dt);r.z+=r.vz*dt;
+    const y=sea.height(r.x,r.z);
+    // A falling rider is pulled down, tumbles under the water, then
+    // floats back up. The spring represents drag/buoyancy, not a frozen pose.
+    const depth=t<.48?.32+1.10*t/.48:t<1.45?1.42:Math.max(-.08,1.42-(t-1.45)*1.6);
+    r.wipeVy+=(y-depth-r.y)*dt*19-r.wipeVy*dt*5.5;
+    r.y+=r.wipeVy*dt;
+    r.wipeRot.x+=dt*(3.7*Math.exp(-t*.7)+.55)*Math.cos(t*1.3);
+    r.wipeRot.y+=dt*1.5*Math.exp(-t*.4);r.wipeRot.z+=dt*(4.3*Math.exp(-t*.65)+.25);
+    r.speed=Math.hypot(r.vx,r.vz);r.railLoad*=Math.exp(-dt*5);r.lean=r.railLoad;
+    r.duck=0;r.legs=0;
+    if(t>2.85)r.ended=true;
+  }
+  function paddle(r,c,dt){
+    const sea=r.sea,l=sea.lip(r.z),water=sea.sample(r.x,r.z);
+    r.phaseTime+=dt;
+    if(r.phase==='paddle'){
+      const drive=c.up?1:0,brake=c.back||c.dive;
+      r.cue='PADDLE INTO THE WAVE';
+      // Fins supply a little forward thrust. GO helps, but neutral still
+      // catches a wave, so a new player isn't stranded in a tutorial.
+      const vx=brake?.40:1.55+.80*drive, vz=brake?.50:1.75+.70*drive;
+      r.vx+=(vx-r.vx)*Math.min(1,dt*3);r.vz+=(vz-r.vz)*Math.min(1,dt*3);
+      r.x+=r.vx*dt;r.z+=r.vz*dt;r.y=sea.height(r.x,r.z);r.speed=Math.hypot(r.vx,r.vz);
+      const next=sea.lip(r.z),off=r.x-next.x;
+      if(off<4.35&&next.h>.72&&water.sx<-.09&&!brake){
+        r.phase='drop';r.phaseTime=0;r.lineTarget=clamp(off,2.9,4.8);r.cue='DROP IN';
+      }else if(off<next.contact+.02||r.phaseTime>4.0){beginWipeout(r,'MISSED THE TAKEOFF');}
+    }else{
+      // Gravity and the moving crest pull the board into planing trim.
+      r.cue='DROP IN';
+      const off=r.x-l.x,goal=8.9+(.35*(c.up?1:0));
+      r.vz+=(goal-r.vz)*Math.min(1,dt*5.0);
+      const desired=sea.crestRate(r.z,r.vz)+(r.lineTarget-off)*4.8+.34;
+      r.vx+=(desired-r.vx)*Math.min(1,dt*8);
+      r.x+=r.vx*dt;r.z+=r.vz*dt;
+      const crest=sea.lip(r.z);
+      r.x=Math.max(r.x,crest.x+crest.contact+.40);r.y=sea.height(r.x,r.z);r.speed=r.vz;
+      if(r.phaseTime>.65){r.phase='ride';r.phaseTime=0;r.lineTarget=clamp(r.x-crest.x,crest.contact+.5,7.5);r.cue='RIDE THE WEDGE';r.dropCharge=.58;}
+    }
+  }
+  function runout(r,dt){
+    const t=r.phaseTime+=dt;
+    r.cue='CLOSEOUT — STRAIGHT INTO FOAM';
+    // There is no open shoulder after the terminal wall. Lock steering
+    // and tricks, carry the rider forward, then let whitewater wash ashore.
+    r.vx+=(2.9-r.vx)*Math.min(1,dt*2.8);
+    r.vz+=(3.5-r.vz)*Math.min(1,dt*3.4);
+    r.x=Math.min(WALL-.55,r.x+r.vx*dt);r.z+=Math.max(1.8,r.vz)*dt;
+    r.y=r.sea.height(r.x,r.z);r.speed=Math.hypot(r.vx,r.vz);
+    r.railLoad*=Math.exp(-dt*8);r.lean=r.railLoad;r.legs*=Math.exp(-dt*6);
+    r.closeout=Math.max(.7,r.sea.lip(r.z).endFoam);
+    if(t>1.35){r.ended=true;r.cue='WAVE COMPLETE';}
+  }
   function step(r, c, dt) {
     const { sea } = r;
     sea.advance(dt);
@@ -63,9 +159,17 @@
     for (const k of ['land', 'flash', 'cool', 'bank', 'lip', 'legTap', 'spinCooldown']) r[k] = Math.max(0, r[k] - dt);
     r.cue = '';
     r.ramp = -1; r.rampType = '';
-    if (r.crash) {
-      r.crash += dt;
-      return;
+    if(r.crash){tumble(r,dt);return;}
+    if(r.fullRide){
+      if(r.ended)return;
+      if(r.phase==='paddle'||r.phase==='drop'){paddle(r,c,dt);return;}
+      if(r.phase==='wash'){runout(r,dt);return;}
+      r.rideTime+=dt;
+      const end=sea.lip(r.z).endFoam;
+      if(!r.air&&(end>.63||r.rideTime>r.spot.length+2.4)){
+        r.phase='wash';r.phaseTime=0;r.surfaceSpinning=false;r.surfaceAngle=0;r.airStyle=0;r.lip=0;r.inTube=false;
+        runout(r,dt);return;
+      }
     }
     const water = sea.sample(r.x, r.z);
     const lip = sea.lip(r.z);
@@ -247,15 +351,15 @@
         r.lineTarget = clamp(r.lineTarget + (off > 5 ? -0.65 : 0.65), 0.65, 10.3);
         if (Math.abs(r.lean) > 0.38) award('SLASH', 120);
       }
-      const lost = (r.closeout<.8&&(off < lipLine-.18 || off > 10)) || r.speed < 4.6 || r.x > WALL - 1;
+      const lost = (r.closeout<.8&&(off < lipLine-.18 || off > (r.fullRide?8.85:10))) || r.speed < 4.6 || r.x > WALL - 1;
       r.danger = clamp(r.danger + dt * (lost ? 1.65 : -2.3));
       if (!r.cue && r.washDrive>.26) r.cue='SIDEWASH DRIVE';
       if (!r.cue && r.bottomTurn) r.cue='BOTTOM TURN';
       if (!r.cue && r.cutback>.35) r.cue='CUTBACK';
       if (!r.cue && !r.surfaceSpinning && !r.spinCooldown && Math.abs(r.carveEnergy) > .29 && r.speed > 5.8) r.cue = 'LIFT FINS TO SPIN';
       if (r.danger > 0.05) r.cue = off > 5 ? '←  CUT BACK' : 'DRIVE OUT  →';
-      if (r.danger >= 1 || r.contactHold>.72 || r.x > WALL - 0.55) {
-        r.crash = 0.01;
+      if (r.danger >= 1 || r.contactHold>(r.fullRide?.49:.72) || r.x > WALL - 0.55) {
+        beginWipeout(r,r.contactHold>.48?'CAUGHT BY THE LIP':r.x>WALL-.55?'HIT THE BREAKWALL':'LOST THE RAIL');
         return;
       }
     } else {
@@ -268,7 +372,7 @@
       r.vx += (r.lean*.80-r.vx*.43)*dt;
       if((r.lip||legEdge||c.airTrick) && r.air>.045 && !r.airTrick){
         const remaining=(r.vy+Math.sqrt(Math.max(0,r.vy*r.vy+19.62*Math.max(0,r.height))))/9.81;
-        if(remaining>.53 && r.vy>-.9){
+        if((r.fullRide?remaining>.19&&r.vy>-6.4:remaining>.53&&r.vy>-.9)){
           // Neutral LIP: invert. Horizontal LIP: yaw 360. Up+LIP or FINS:
           // true longitudinal barrel roll. Explicit buttons may choose too.
           const steerInput=Number(c.steer)||0;
@@ -277,7 +381,7 @@
             r.airTrick=trick;
             r.roll=r.trickStart=r.air;
             const desired=trick==='invert'?.85:trick==='roll'?.79:.84;
-            r.trickDuration=Math.min(desired,remaining*.83);
+            r.trickDuration=r.fullRide?desired:Math.min(desired,remaining*.83);
             r.trickDone=false;r.trickProgress=0;r.lip=0;
             r.entryRoll=r.angle;r.entryYaw=r.airYaw;r.entryPitch=r.airPitch;
           }
@@ -354,8 +458,8 @@
           return;
         }
         const foamLanding=r.airType==='closeout'&&sea.lip(r.z).endFoam>.45&&r.x<WALL-.8;
-        if (impact > 14.0 || (Math.cos(r.angle) < .25 || Math.cos(r.airYaw)<.30 || Math.cos(r.airPitch)<.30) || (!foamLanding&&(landingOff < sea.lip(r.z).contact-.18 || landingOff > 11))) {
-          r.crash = 0.01;
+        if ((r.fullRide&&r.airTrick&&!r.trickDone&&r.trickProgress<.88) || impact > 14.0 || (Math.cos(r.angle) < .25 || Math.cos(r.airYaw)<.30 || Math.cos(r.airPitch)<.30) || (!foamLanding&&(landingOff < sea.lip(r.z).contact-.18 || landingOff > 11))) {
+          beginWipeout(r,'BAD LANDING');
           return;
         }
         const completed=r.airTrick&&r.trickDone;
@@ -374,7 +478,7 @@
     } else r.y = surface;
     r.points += dt * r.speed * (r.inTube ? 14 : 2.8);
   }
-  const api = { create, step, spots, clamp };
+  const api = { create, startRide, step, spots, clamp };
   if (typeof module !== 'undefined') module.exports = api;
   else root.Line = api;
 })(globalThis);

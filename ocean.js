@@ -310,23 +310,35 @@
           const d=Math.max(.4,this.at(this.depth,xx,z));
           return Math.max(0,Math.min(this.at(this.side.h,xx,z),-this.at(this.side.u,xx,z)/Math.sqrt(G*d)));
         };
+        // Track the actual offshore-going packet across the crest. Its
+        // centre advances obliquely with the wave instead of extruding
+        // the same ramp section down every row.
+        let total=0,moment=0;
         const rebound=this.wall?Math.max(reflected(ridge+2)*.86,reflected(ridge+4)*.95,reflected(ridge+6),reflected(ridge+7)*.8):0;
+        if(this.wall)for(let q=2;q<=9;q+=1){
+          const v=reflected(ridge+q),w=v*v*v;
+          total+=w;moment+=q*w;
+        }
+        const packet=total>.002?moment/total:6.35;
+        const peak=6.35+.14*clamp((packet-6.35)/2.4,-1,1);
+        const overlap=.98+.02*gauss((packet-6.35)/2.5);
         const shoal=ss(-18,-5,ridge)*(1-ss(7.5,13,ridge));
-        const energy=ss(.22,.83,rebound)*shoal;
+        const energy=ss(.22,.83,rebound)*shoal*overlap;
         const terminal=(this.spot.length-2.1)*9.36,into=z-terminal;
         const crest=Math.max(0,this.at(this.main.h,ridge,z));
         const arrival=ss(.35,1.4,crest)*ss(-22,-12,ridge)*(1-ss(8,13,ridge));
         const endEnergy=2.36*arrival*ss(-3.1,1.2,into)*(1-ss(1.3,6.2,into));
-        row={energy,endEnergy};this.rampRows.rows.set(z,row);
+        row={energy,endEnergy,peak};this.rampRows.rows.set(z,row);
       }
       // Continuous cross-face ramp rises toward the actual lip; then
       // the terminal bank raises a separate short final section.
       // A short reflected shoulder on the shoreward side of the
       // hollow, separate from the inner trim line. A rider can choose
       // to cross toward it rather than having it fill the tube floor.
-      const side=1.94*row.energy*gauss((q-6.35)/1.12)*ss(5.35,5.90,q)*(1-ss(7.5,8.4,q));
+      const peak=row.peak;
+      const side=1.94*row.energy*gauss((q-peak)/1.12)*ss(5.35,5.90,q)*(1-ss(7.5,8.4,q));
       const end=row.endEnergy*gauss((q-4.4)/2.55)*ss(1.05,1.65,q)*(1-ss(6.6,8.4,q));
-      return heightOnly?side+end:{height:side+end,side,end,energy:row.energy};
+      return heightOnly?side+end:{height:side+end,side,end,energy:row.energy,peak};
     }
     height(x,z) {
       const a=this.at(this.previous,x,z),h=a+(this.at(this.h,x,z)-a)*clamp(this.acc/DT)+this.terminalRoller(x,z);

@@ -70,6 +70,14 @@ function makePlungingSection(sea,z,time){
   const base=x=>sea.height(cx+x,z);
   const rampCrown=sea.launchRamp(cx+5.25,z,cx).side;
   const R=tipQ+(targetR-tipQ)*w;
+  // A plunging wave has an airborne, rounded lip nose with a lower
+  // shoreward edge. The lip climbs into the crown, then falls toward
+  // the actual local floor behind the peeling mouth. Keep the high
+  // arch near the trim line while shaping the far side as a round arc.
+  const falling=ss(-7.8,-1.0,cx);
+  const maxGap=2.20-1.45*falling;
+  const nominalTip=h+crown*.68+.64*rampCrown*ss(3.1,5.15,R)-drop*(.60+.40*w);
+  const tipFold=Math.max(0,nominalTip-base(R)-maxGap)*w;
   const crestX=crestQ*(1-w);
   const curling=R>join+.08;
   // The three branches always share endpoints. While R is less than join
@@ -79,8 +87,8 @@ function makePlungingSection(sea,z,time){
     const y0=base(x),t=clamp(Math.max(0,x)/Math.max(.63,R));
     // A softly rounded lip cap joins the upper and lower skins with a
     // vertical tangent instead of a thin folded knife edge.
-    const tipCap=.42*Math.sqrt(Math.max(0,1-t))*ss(.65,.94,t);
-    const crownY=h+crown*(.68+.72*Math.sin(Math.PI*t))+.64*rampCrown*ss(3.1,5.15,x)-drop*(.60+.40*w)*ss(.60,1,t)+tipCap;
+    const tipCap=.51*Math.sqrt(Math.max(0,1-t))*ss(.58,.92,t);
+    const crownY=h+crown*(.68+.72*Math.sin(Math.PI*t))+.64*rampCrown*ss(3.1,5.15,x)-drop*(.60+.40*w)*ss(.60,1,t)-tipFold*ss(.55,1,t)+tipCap;
     const desired=x<0?y0+crown*.5*ss(-1.6,0,x):Math.max(crownY,y0+.24);
     return y0+(desired-y0)*w;
   };
@@ -127,7 +135,7 @@ function makePlungingSection(sea,z,time){
     }
     // The submerged face is unchanged. Keep the new inside branch under
     // the top skin, with enough thickness to survive polygon sampling.
-    const clearance=.25*Math.sqrt(Math.max(0,1-u))*ss(0,.22,u);
+    const clearance=(.29+.13*falling)*Math.sqrt(Math.max(0,1-u))*ss(0,.22,u);
     y=Math.min(upper(x)-clearance,Math.max(base(x),y));
     const bx=x0+(x-x0)*roundness,by=y0+(y-y0)*roundness;
     // Clamp blended heights at the blended location as well.
@@ -151,7 +159,34 @@ function makePlungingSection(sea,z,time){
   let front=cx+join,top=h;
   front=Math.max(front,cx+R);
   for(let k=0;k<=22;k++)top=Math.max(top,upper(crestX+(R-crestX)*k/22));
-  return {l,cx,h,alpha,front,top,wedge,reach,point,join,R,curling,plunge,drop,collapse:Math.max(ss(-6.3,-.8,cx),l.closeout*.95),pocketX:cx+pocketX,pocketFloor,pocketRoof,pocketWidth:Math.max(0,R-join)};
+  return {l,cx,h,alpha,front,top,wedge,reach,point,join,R,curling,plunge,drop,collapse:Math.max(ss(-6.3,-.8,cx),l.closeout*.95),falling,pocketX:cx+pocketX,pocketFloor,pocketRoof,pocketWidth:Math.max(0,R-join)};
+}
+// The falling stream and the impact plume share the same tip, landing
+// point, and local breaking age. The face remains the solved surface.
+function lipImpact(sea,section,z){
+  const clamp=Surf.clamp,ss=(a,b,x)=>{const t=clamp((x-a)/(b-a));return t*t*(3-2*t);};
+  const tip=section.point(.63,sea.height(section.cx+.63,z));
+  const gap=Math.max(0,tip.y-sea.height(tip.x,z));
+  const hitX=tip.x+.45+.25*Math.sqrt(gap);
+  const hitY=sea.height(hitX,z)+.10;
+  const fallGap=Math.max(0,tip.y-hitY);
+  // The local crest has already pitched behind the leading shoulder
+  // even while its air pocket remains open. Water falls on that rear
+  // edge continuously; it does not wait for the whole barrel to close.
+  const pitchAge=ss(-9.2,-3.9,section.cx);
+  const fallAge=Math.max(section.falling,section.collapse*.88,pitchAge*.83);
+  // The incoming sidewash can lift the landing surface into the lip.
+  // Use its real fall distance, not the lower water under the lip nose:
+  // a short collision aerates the ramp crest without producing a
+  // giant false impact cloud over its entire launchable face.
+  const landedRamp=sea.launchRamp(hitX,z,section.cx);
+  const fallEnergy=Math.max(ss(.12,1.12,fallGap),.85*section.falling*(1-.62*ss(.45,1.4,landedRamp.side)));
+  const rampEnergy=ss(.40,1.30,sea.launchRamp(section.cx+6.35,z,section.cx).side)*(1-section.collapse*.85);
+  // The active reflected shoulder redirects the jet shoreward. Divert
+  // the dense whitewater off the bank so the wet approach remains
+  // distinct from the genuinely collapsed sections.
+  const power=section.alpha*ss(.32,.76,section.alpha)*(.11+.89*ss(.06,.74,fallAge))*fallEnergy*(1-.57*rampEnergy);
+  return {tip,hitX,hitY,gap,power,rampEnergy};
 }
 function buildWater(scene, mobile) {
   const stride=2,flowW=Math.ceil(Surf.N/stride),flowH=Math.ceil(Surf.M/stride);
@@ -254,7 +289,7 @@ function buildWater(scene, mobile) {
  // the old world-X/Z perturbation was ineffective on the vertical face.
  vec3 tangent=normalize(cross(vec3(0.,0.,1.),norm)+vec3(.0001,0.,0.));
  vec3 across=normalize(cross(norm,tangent));
- vec2 slope=.12*wide.yz+.12*mid.yz*nearFade+.075*small.yz*nearFade+.04*cap.yz*fineFade;
+ vec2 slope=.115*wide.yz+.17*mid.yz*nearFade+.095*small.yz*nearFade+.055*cap.yz*fineFade;
  vec3 N=normalize(norm+tangent*slope.x+across*slope.y);
  vec3 sun=normalize(vec3(.62,.34,-.76));
  vec3 reflected=reflect(-eye,N);
@@ -282,8 +317,12 @@ function buildWater(scene, mobile) {
  if(fineFade>.10) micro=brush(p.zy*13.8+vec2(time*.93,-time*1.2))*orient.x+
    brush(p.xz*13.8+vec2(-time*.82,time*.6))*orient.y+
    brush(p.xy*13.8+vec2(-time*.71,time*.83))*orient.z;
- water*=1.+nearFade*(.30*(mottling-.48)+.16*(micro-.48))*translucency;
+ water*=1.+nearFade*(.34*(mottling-.48)+.23*(micro-.48))*translucency;
  water+=vec3(.013,.067,.059)*smoothstep(.49,.86,mottling)*nearFade*translucency;
+ // Irregular glistening filaments in the pitching body follow its curved
+ // surface; the high-frequency breakup softens into the distance.
+ float filament=smoothstep(.63,.88,mid.x*.44+small.x*.38+micro*.18);
+ water+=vec3(.016,.095,.092)*filament*nearFade*translucency;
  float enclosure=clamp(vInner,0.,1.);
  // Inside a hollow, the glancing reflection sees the opposite green
  // wall rather than a reflected white sky. Reduce this glare inside
@@ -296,7 +335,7 @@ function buildWater(scene, mobile) {
  float ndl=max(0.,dot(N,sun));
  vec3 halfDir=normalize(eye+sun);
  float ndh=max(0.,dot(N,halfDir)),glint=max(0.,dot(reflected,sun));
- float rough=.11+.09*small.x;
+ float rough=.085+.13*small.x;
  float a2=rough*rough*rough*rough;
  float denom=ndh*ndh*(a2-1.)+1.;
  float spec=a2/max(.00004,3.14159*denom*denom);
@@ -396,17 +435,17 @@ function buildWater(scene, mobile) {
         return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
       void main(){
         float t=vJet.y,power=smoothstep(.15,.65,vJet.x);
-        if(power<.03||distanceToLens<.55)discard;
+        if(power<.03||distanceToLens<.78)discard;
         // Broken vertical streamers flow down the falling front, not
         // horizontal stripes painted across a transparent curtain.
         vec2 uv=vec2(wp.z*5.8,wp.y*2.6+time*7.5);
         float lobes=noise(uv*.7),ribbons=noise(uv*vec2(2.6,1.25)),fine=noise(uv*vec2(6.8,6.4));
-        float coverage=smoothstep(.20,.68,lobes*.52+ribbons*.32+fine*.16+power*.24);
-        float edge=smoothstep(0.,.085,t)*(1.-smoothstep(.82,1.,t));
-        float aeration=smoothstep(.15,.96,t)*.62+smoothstep(.38,.88,ribbons)*.34;
+        float coverage=smoothstep(.20,.65,lobes*.52+ribbons*.32+fine*.16+power*.32);
+        float edge=smoothstep(.07,.34+.06*lobes,t)*(1.-smoothstep(.84,1.,t));
+        float aeration=smoothstep(.07,.85,t)*.69+smoothstep(.34,.86,ribbons)*.31;
         vec3 color=mix(vec3(.035,.40,.43),vec3(.94,.985,1.),clamp(aeration+.18*power,0.,1.));
         color*=.87+.23*fine;
-        float a=power*coverage*edge*(.60+.36*t)*smoothstep(.55,1.55,distanceToLens);
+        float a=power*coverage*edge*(.26+.42*t)*smoothstep(.78,2.3,distanceToLens);
         vec3 ray=rider-cameraPosition;float along=dot(wp-cameraPosition,ray)/max(.01,dot(ray,ray));
         float nearPlayer=1.-smoothstep(.22,1.05,length(wp-cameraPosition-ray*clamp(along,0.,1.)));
         a*=1.-visibility*.86*nearPlayer*smoothstep(-.01,.12,along)*(1.-smoothstep(.97,1.28,along));
@@ -418,8 +457,9 @@ function buildWater(scene, mobile) {
   // Entrained air: tightly packed overlapping, expanding billows at the
   // impact line. Separate from fine ballistic spray and the falling jet.
   // Camera-facing quads avoid the small hardware point-size limit.
-  const cloudPerRow=20,cloudCount=jetRows*cloudPerRow;
+  const cloudPerRow=mobile?24:30,impactPerRow=Math.ceil(cloudPerRow*.60),cloudCount=jetRows*cloudPerRow;
   const cloudGeo=new THREE.InstancedBufferGeometry();
+  cloudGeo.userData={cloudPerRow,impactPerRow};
   cloudGeo.setAttribute('position',new THREE.Float32BufferAttribute([-1,-1,0,1,-1,0,-1,1,0,1,1,0],3));
   cloudGeo.setIndex([0,1,2,2,1,3]);
   const cloudCenter=new THREE.InstancedBufferAttribute(new Float32Array(cloudCount*3),3);
@@ -430,13 +470,13 @@ function buildWater(scene, mobile) {
     vertexShader:`attribute vec3 center;attribute vec4 puff;uniform vec3 rider;uniform float visibility;varying vec2 vPuffUV;varying float alpha,seed;
       void main(){
         vec4 view=viewMatrix*vec4(center,1.);
-        vPuffUV=position.xy;seed=puff.w;alpha=puff.z*smoothstep(1.05,3.2,-view.z);
+        vPuffUV=position.xy;seed=puff.w;alpha=clamp(puff.z,0.,1.)*smoothstep(.90,2.35,-view.z);
         vec3 ray=rider-cameraPosition;float along=dot(center-cameraPosition,ray)/max(.01,dot(ray,ray));
         float d=length(center-cameraPosition-ray*clamp(along,0.,1.));
         float mask=(1.-smoothstep(.45,1.35,d))*smoothstep(-.02,.10,along)*(1.-smoothstep(.9,1.30,along));
         alpha*=1.-visibility*.91*mask;
         if(alpha<.025){gl_Position=vec4(2.,2.,2.,1.);return;}
-        view.xy+=position.xy*puff.xy;
+        view.xy+=position.xy*min(puff.xy,vec2(max(.07,-view.z*.23)));
         gl_Position=projectionMatrix*view;
       }`,
     fragmentShader:`varying vec2 vPuffUV;varying float alpha,seed;
@@ -448,15 +488,15 @@ function buildWater(scene, mobile) {
         vec2 p=vPuffUV;float n=noise(p*5.+seed*11.),f=noise(p*17.+seed*23.);
         float grit=noise(p*47.+seed*31.);
         float dist=length(p)+.23*(n-.5)+.12*(f-.5)+.035*(grit-.5);
-        float body=1.-smoothstep(.43,.98,dist);
-        float a=alpha*body*(.76+.19*f+.12*grit);
+        float body=1.-smoothstep(.34,.96,dist);
+        float a=alpha*body*(.85+.17*f+.12*grit);
         if(a<.025)discard;
         // Approximate the curved, light-scattering surface of a dense
         // billow rather than coloring a flat white card.
         vec3 normal=normalize(vec3(p.x,p.y,sqrt(max(.03,1.-dot(p,p)))));
         float light=clamp(.52+.35*normal.y+.19*normal.x+.23*n,0.,1.);
         float cavity=smoothstep(.16,.65,n*.65+f*.35);
-        vec3 water=mix(vec3(.53,.69,.78),vec3(1.0,1.02,1.02),.20+.59*light+.21*cavity);
+        vec3 water=mix(vec3(.46,.63,.74),vec3(1.06,1.07,1.07),.18+.61*light+.21*cavity);
         water+=.15*(f-.5)+.12*(grit-.5);
         gl_FragColor=vec4(pow(max(water,vec3(0.)),vec3(2.2)),a);
       }`
@@ -481,7 +521,8 @@ function buildWater(scene, mobile) {
       const v=j/(nz-1),z=start+v*(r.wide?68:41)+v**6*150;
       const section=makePlungingSection(sea,z,time),{l,cx,h,alpha,front,top,wedge}=section;
       sections.push({z,front,top,alpha,cx,pocketX:section.pocketX,pocketFloor:section.pocketFloor,pocketRoof:section.pocketRoof,pocketWidth:section.pocketWidth});
-      const tip=section.point(.63,sea.height(cx+.63,z));
+      const impact=lipImpact(sea,section,z),tip=impact.tip;
+      const ramp=sea.launchRamp(cx+6.35,z,cx);
       const centralLo=Math.max(-112,Math.min(5,cx-6.5));
       const centralHi=Math.min(14.7,Math.max(centralLo+2,cx+10.0));
       const rear=smooth(5,18,sea.time*9.36-z+2);
@@ -503,16 +544,24 @@ function buildWater(scene, mobile) {
         const spilling=Math.max(alpha,smooth(-11,-4,cx)*l.b*.62)*(1-smooth(10,14,cx));
         const lipBand=Math.exp(-((p.x-tip.x)**2+(p.y-tip.y)**2)/.15)*spilling;
         const roller=spilling*(rear+.37*wedge+.77*l.closeout)*Math.exp(-(((q-section.R-1.4)/2.15)**2))*smooth(section.R-.55,section.R+.25,q);
-        const impactX=section.R+.45;
-        const jet=alpha*smooth(.25,.88,section.plunge+.24*wedge);
-        const impactShape=Math.exp(-(((q-impactX)/1.52)**2))*smooth(section.R-.18,section.R+.48,q);
+        const impactX=impact.hitX-cx;
+        const jet=impact.power;
+        const impactShape=Math.exp(-(((q-impactX)/1.18)**2))*smooth(section.R+.02,section.R+.55,q);
         const spread=smooth(section.R-.3,section.R+.8,q)*(1-smooth(section.R+3.6,section.R+8.6,q));
-        const flatImpact=jet*(1.15*impactShape+.68*spread);
+        const flatImpact=jet*(1.62*impactShape+.84*spread);
         const physical=sea.at(sea.foam,x,z)*(1-.98*alpha*smooth(-2.8,-1.1,q)*(1-smooth(section.R+.10,section.R+1.5,q))),sideH=sea.at(sea.side.h,x,z);
         const reflected=sea.at(sea.side.u,x,z)<-.38;
         const crossFoam=reflected?smooth(.52,1.16,sideH)*.43:0;
         const terminal=sea.terminalFoam(p.x,z);
-        const foam=Math.min(1.9,terminal*1.85+physical*1.05+lipBand*1.10+roller*.90+flatImpact*1.45+crossFoam+l.endFoam*1.55*Math.max(Math.exp(-(((q-3.8)/6.4)**2)),.63*smooth(-35,-18,x)));
+        // Keep the steep, active reflected kicker readable as wet water.
+        // The impact plume rises in the adjacent flats; the kicker's
+        // crown may fleck with foam but its loaded ramp face is not a
+        // featureless white mound. No suppression on terminal closeout.
+        const wetRamp=smooth(.3,1.05,ramp.side)*smooth(5.14,5.88,q)*(1-smooth(7.20,7.82,q))*(1-l.closeout);
+        const foamReduction=1-.69*wetRamp;
+        const foamRaw=Math.min(1.9,terminal*1.85+(physical*1.05+roller*.90+flatImpact*1.45+crossFoam)*foamReduction+lipBand*1.10+l.endFoam*1.55*Math.max(Math.exp(-(((q-3.8)/6.4)**2)),.63*smooth(-35,-18,x)));
+        const rampCap=.22+.29*Math.exp(-(((q-(ramp.peak||6.35))/.24)**2));
+        const foam=foamRaw*(1-wetRamp)+Math.min(foamRaw,rampCap)*wetRamp;
         const glass=1-alpha*.70*Math.exp(-((q/2)**2));
         const chop=glass*(.022*Math.sin(x*3.1+z*1.4-time*4.1)+.014*Math.sin(z*4.4-time*5+x));
         // Lip impact displaces aerated water into a low, lumpy shoreward roller.
@@ -541,9 +590,9 @@ function buildWater(scene, mobile) {
         }
       }
       if(alpha>.30&&z<r.z+35&&z>r.z-13){
-        const jet=alpha*smooth(.25,.88,section.plunge+.24*wedge);
+        const jet=impact.power;
         if(jet>.16)for(const dx of [.3,.85,1.6]){
-          const x=cx+section.R+dx;
+          const x=impact.hitX+dx;
           spray.push([x,sea.height(x,z)+.16,-z,jet,2.4]);
           spray.push([x,sea.height(x,z)+.26,-z,jet,2.6]);
         }
@@ -573,16 +622,9 @@ function buildWater(scene, mobile) {
     for(let j=0;j<jetRows;j++){
       const rowStep=50/(jetRows-1);
       const z=Math.floor((r.z-12)/rowStep)*rowStep+j*rowStep,section=makePlungingSection(sea,z,time);
-      const {cx,R,alpha,wedge,l}=section,tip=section.point(.63,sea.height(cx+.63,z));
-      const hitX=cx+R+.85,hitY=sea.height(hitX,z)+.12;
-      const openEnergy=alpha*smooth(.43,.88,alpha);
-      const gap=Math.max(0,tip.y-hitY);
-      const fallStage=Math.max(section.collapse,smooth(.58,.98,section.plunge));
-      const strength=openEnergy*(.20+.80*smooth(.10,.80,fallStage))*Math.max(smooth(.34,1.35,gap),.75*smooth(.4,.9,section.drop)*fallStage);
-      // Aeration persists after the lip reaches the water; the
-      // already-fallen section does not disappear merely because its
-      // airborne gap is small.
-      const mass=smooth(.09,.67,strength);
+      const {cx,R,alpha,wedge,l}=section,impact=lipImpact(sea,section,z);
+      const {tip,hitX,hitY,gap}=impact,strength=impact.power;
+      const mass=smooth(.15,.83,strength);
       const flicker=.74+.26*Math.sin(z*2.3-time*4.2);
       // Dense confluence of aerated water in the pressure zone where the
       // jet reaches the flat. Phase each lobe independently, so it swells,
@@ -591,7 +633,7 @@ function buildWater(scene, mobile) {
         const k=j*cloudPerRow+i,seed=Math.sin((Math.floor(z*3.2)+31)*17.31+i*19.17)*.5+.5;
         const phase=((time*(.65+seed*.40)+i*.618+z*.177)%1+1)%1;
         const lift=Math.sin(Math.PI*phase);
-        const power=mass*(.65+.35*flicker);
+        const power=mass*(.78+.22*flicker);
         // After the closeout the plume fills the ENTIRE riding corridor,
         // not just a transparent ribbon parallel to the old crest. The
         // billows are bound to the actual raised terminal whitewater.
@@ -617,33 +659,33 @@ function buildWater(scene, mobile) {
           cloudStyle.setXYZW(k,radius*1.27,radius*(.70+.52*lift),p*(.57+.43*lift),seed);
           continue;
         }
-        if(i>=12){
+        if(i>=impactPerRow){
           // A succession of aerated packets falling from the actual lip
           // toward the impact line. This has depth and ragged edges; the
           // old connected alpha sheet appeared as a detached glass shard.
-          const f=((i-12+phase)/8);
+          const f=((i-impactPerRow+phase)/(cloudPerRow-impactPerRow));
           const x=tip.x+(hitX-tip.x)*f+.07*Math.sin(z*13+f*14-time*12);
           const y=tip.y+(hitY-tip.y)*f*f;
-          const radius=(.10+.13*seed+.09*f)*(.60+.55*power);
-          const opacity=power*(.66+.18*seed)*smooth(.06,.23,f)*(1-smooth(.86,1.,f));
-          cloudCenter.setXYZ(k,x,y,-z+(seed-.5)*.28);
+          const radius=(.13+.13*seed+.09*f)*(.64+.65*power);
+          const opacity=power*(.42+.17*seed)*smooth(.17,.36,f)*(1-smooth(.90,1.,f));
+          cloudCenter.setXYZ(k,x,y,-z+(seed-.5)*.55);
           cloudStyle.setXYZW(k,radius*.83,radius*1.52,opacity,seed);
           continue;
         }
         const tier=i%3; // contiguous white core, rising burst, diffuse mist
-        const dx=.10+seed*.38+phase*(.48+tier*.47+seed*.50);
+        const dx=.05+seed*.24+phase*(.34+tier*.38+seed*.38)+impact.rampEnergy*.65;
         const x=hitX+dx+(i%4-1.5)*.14;
-        const y=sea.height(x,z)+.06+power*(.10+tier*.31+(.16+tier*.58)*lift*(.60+.40*seed));
-        const radius=(.26+.20*seed+.16*phase)*(.69+.76*power)*(tier===2?.62:1);
-        const opacity=power*(tier===0?1.08:tier===1?.90:.28)*(.81+.19*lift)*smooth(.022,.11,phase)*(1-smooth(.85,1,phase));
-        cloudCenter.setXYZ(k,x,y,-z+(seed-.5)*.35+phase*(.11+tier*.13));
-        cloudStyle.setXYZW(k,radius*(tier===0?1.25:1),radius*(tier===0?.60:1.04+.35*seed),opacity,seed);
+        const y=sea.height(x,z)+.06+power*(.12+tier*.25+(.16+tier*.55)*lift*(.60+.40*seed));
+        const radius=(.30+.18*seed+.18*phase)*(.78+.88*power)*(tier===2?.88:1);
+        const opacity=power*(tier===0?1.12:tier===1?.96:.38)*(.81+.19*lift)*smooth(.022,.11,phase)*(1-smooth(.85,1,phase));
+        cloudCenter.setXYZ(k,x,y,-z+(seed-.5)*.58+phase*(.14+tier*.16));
+        cloudStyle.setXYZW(k,radius*(tier===0?1.32:1),radius*(tier===0?.64:1.12+.42*seed),opacity,seed);
       }
 
       for(let i=0;i<jetCols;i++){
         const t=i/(jetCols-1),index=j*jetCols+i,
-          y=tip.y+(hitY-tip.y)*t*t,
-          x=tip.x+(hitX-tip.x)*t+.14*Math.sin(z*7.2+t*8-time*10)*Math.sin(t*Math.PI);
+          y=tip.y+(hitY-tip.y)*t*t+.07*Math.sin(z*6.2+t*10-time*9)*Math.sin(Math.PI*t),
+          x=tip.x+(hitX-tip.x)*t+.18*Math.sin(z*7.2+t*8-time*10)*Math.sin(t*Math.PI);
         jetPos.setXYZ(index,x,y,-z+.06*Math.sin(z*6.4+t*8));
         jetData.setXY(index,strength*flicker,t);
       }

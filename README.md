@@ -1,19 +1,26 @@
 # LIPLINE
 
-[Ride the breakwall](https://dcbz.github.io/lipline/) in a 40-second heat.
-Wedge Reef has two rebounds per 12-second wave. The Right gives you a 13-second
-line to set up a single hit. Slab Point closes out after 10 seconds.
+[Ride the Wedge](https://dcbz.github.io/lipline/) in a 40-second heat.
+Each incoming swell has its own seeded height, timing, reflected sidewash,
+and reef profile. Paddle in, hold a line inside the barrel, bottom-turn
+into the reflected kicker or the final closeout section, and land a trick.
 
-Steer toward the pocket on the left for barrel points. Watch the pulse bounce
-off the wall on your right. Line up with the crossing peak and hit **LIP**
-when it lights up. Hit it again on the way up to invert. Land inside the face
-to bank the trick. New waves arrive automatically.
+**LIP arms a release**, rather than granting an arbitrary jump. A loaded
+rail and rising physical surface are needed for the main lip, sidewash
+kicker, or final bank. Hold LIP after takeoff for the invert, release to
+recover; select forward/reverse air spins with steering, or use FINS to
+roll and then trigger an ARS. A backflip may be landed backwards and
+recovered with a surface half-spin. Failed landings can eject the board
+and dunk the rider.
 
-- Phone — drag left/right on the left-side stick to move across the face,
-  push up to drive down or pull down to climb. Releasing the stick holds the
-  chosen line. Hold GO to build speed without changing the rail. Use ↻ to skip a wave and ◩ to switch cameras.
-- PC — A/D, arrows or mouse to carve, W to drive, S to climb, Shift to boost,
-  Space to dive and E or click for LIP. C toggles the wide camera, R skips a wave, M mutes, Esc ends a heat.
+- Phone: drag left/right to carve; push up to drive down the face or pull
+  down to climb. GO paddles/boosts; LIP buffers release/holds invert; FINS
+  lifts the legs, spins when carving, or rolls in the air. Down + LIP
+  selects a backflip. ↻ skips a wave; ◩ switches cameras.
+- PC: A/D or arrows/mouse carve; W drives down/paddles; S climbs; Shift
+  boosts; E arms the lip/holds invert; F lifts fins/rolls; S + E chooses a
+  backflip; F then E/F chains ARS. Space duck-dives; C toggles wide camera;
+  R skips a wave; M mutes; Esc ends the heat.
 
 Serve the directory with `python3 -m http.server 8765` and open
 <http://127.0.0.1:8765/>. WebGL is required.
@@ -34,15 +41,18 @@ as design reference.
 - `ride.js` samples the combined height, slopes and current at the board. The
   rail follows a player-directed offset from the moving crest, with explicit
   cross-face input and speed control instead of constant automatic steering.
-  Launch depends on the measured shore-opposing flow, speed and position on the
-  face; LIP has a short buffer before the strong rebound. Air follows
-  gravity until the board meets the moving surface.
-- `water.js` samples the field on a surface mesh. Foam, a swept lip on steep
-  crests, wind chop and spray approximate breaking. The height solver cannot
+  Launch depends on actual upward board contact and reflected pressure:
+  LIP is a short buffer, not a vertical teleport. The physical kicker
+  tracks the measured offshore-going packet, and the terminal bank raises
+  its own launch section. Air follows gravity until the moving-surface landing.
+- `water.js` samples the field on a surface mesh. The overturning section is a connected curved spline; the local
+  lip trajectory feeds a falling jet, dense impact billows and aeration
+  in the flats behind the running mouth. A solver-derived flow map and
+  GPU spray animate surface details. The height solver cannot
   resolve overturning, entrained air or turbulent impacts. This is a game-scale
   simulation and is not calibrated for predicting real surf.
 - `surfer.js` builds the articulated rider and board, with leading-hand nose grip, outside hand on the rail, rail-load shoulder movement and split-leg invert/recovery. Bodyboarding technique reference: Rob Barber’s [bottom turn](https://bodyboard-holidays.com/blog/how-do-i-bottom-turn-on-a-bodyboard/), [rail control](https://bodyboard-holidays.com/blog/secrets-to-perfect-bodyboard-rail-control/) and [invert](https://bodyboard-holidays.com/blog/how-to-bust-an-invert-on-a-bodyboard/) coaching notes; reference video playback was unavailable. `coast.js` builds the
-  breakwall and headland. `break.js` handles particles and both cameras.
+  breakwall and headland. `break.js` handles spray, free-trim visual heading along the crest, and both cameras. Close chase follows the measured oblique barrel axis, seeking a dry, unobstructed view.
 - `heat.js` handles the controls, score and 40-second heat.
 
 `node test-ocean.cjs` compares the same swell against reflecting and absorbing
@@ -50,13 +60,18 @@ boundaries, checks rest and stability, and measures sidewash at the riding line.
 `node test-ride.cjs` checks takeoff, inverts, surface contact, misses and wipeouts.
 `node test-control.cjs` checks left/right/neutral offset response, peak
 elevations across seeds, and actual touch control mapping (climb never dives).
+`node test-ramp-contact.cjs` checks that passive LIP presses do not launch,
+and committed approaches do. `node test-crest-trim.cjs` checks the actual
+crest-relative heading, camera visibility and shared lip-impact trajectory
+across seeded swells. `node test-barrel-hold.cjs` and `node test-hollow-volume.cjs`
+check open duration and interior area.
 See the browser tests below to check touch and desktop gameplay. Set
 `TEST_AIR=1` to play through an invert and the transition to the next wave.
 
 ## Open ocean simulator
 
 The [original simulator](https://dcbz.github.io/lipline/simulator.html) is
-still available from the menu. The following notes apply to that mode.
+available separately. The following notes apply to that mode.
 
 Waves are not animations. Every wave on screen is computed by a shallow-water
 equations (SWE) solver running live on a 304×304 staggered grid over a 2.4 km

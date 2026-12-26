@@ -8,7 +8,13 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
   const framingExtent=Math.max(invertExtent,recoveryExtent,flipExtent);
   const narrow=portrait?Math.max(0,.66-aspect):0;
   const baseBack=(r.inTube?2.37:2.17)+(portrait?.17+narrow*2.0:0)+Math.min(.75,r.height*.23)+.55*framingExtent;
-  const baseSide=(r.inTube?.76:.67)-Surf.clamp(yaw,-.65,.65)*.19;
+  // Follow the measured oblique barrel axis, rather than trailing at
+  // a fixed world-Z offset. When the crest is diagonal the old camera
+  // sat against the inside wall and looked out through the side of a
+  // long triangular lip. Keep the camera on the same cross-crest trim
+  // line as the rider, reading the oval opening ahead.
+  const crestTrail=sea.ridge(r.z-baseBack)-sea.ridge(r.z);
+  const baseSide=r.inTube?Surf.clamp(crestTrail+.10,.66,2.65):.67-Surf.clamp(yaw,-.65,.65)*.19;
   const baseHeight=(r.inTube?.84:1.04)+Math.min(.45,r.height*.20);
   const tubeOff=Surf.clamp(r.x-sea.ridge(r.z),1.95,3.55);
   const tubeLook=(z,bias=0)=>{
@@ -135,7 +141,7 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
   // world-Z target always looked out to the shoulder from a hollow:
   // it showed a flat side wall instead of the barrel's rounded exit.
   const lookZ=r.z+dist,subjectAim=r.x-lateral*dist/back*.84+.08;
-  const tubeAim=tubeLook(lookZ,.78);
+  const tubeAim=tubeLook(lookZ,.38);
   // A tall phone viewport has a much narrower horizontal field of
   // view. Keep the full body/board in the lower frame while preserving
   // the downline window instead of aiming at the crest vanishing point.
@@ -174,6 +180,16 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
   return {r,position,target,subject,ahead,fov,blocked:surface.rayBlocked(position,subject),obstructed,coreOccluded:finalBlock.core,visibleOccluded:finalBlock.visible,coreTotal:finalBlock.coreTotal,coneClear,dry,fallback:finalBlock.visible>0||finalBlock.coreTotal>0||finalBlock.total>=2,offset:position.clone().sub(anchor)};
 }
 
+// Neutral trim heading is relative to the translating wave face. During
+// a carve, spin or aerial the commanded board heading remains primary.
+function trimHeading(r){
+  const turn=Math.atan2(r.vx,r.vz??r.speed);
+  if(!r.inTube||r.air||r.surfaceSpinning||r.crash)return turn;
+  const along=(r.sea.ridge(r.z+.80)-r.sea.ridge(r.z-.80))/1.60;
+  const tangent=Math.atan2(along,1),delta=Math.atan2(Math.sin(tangent-turn),Math.cos(tangent-turn));
+  const weight=.54*(1-.70*Surf.clamp(Math.abs(r.railLoad||0)));
+  return turn+delta*weight;
+}
 const BreakView = (() => {
   function makeSpray(scene, mobile, gpuWave=false) {
     const count = gpuWave?(mobile?3200:5500):(mobile?6800:13000);
@@ -343,7 +359,7 @@ const BreakView = (() => {
       const snap = prev !== r;
       prev = r;
       const ease = snap ? 1 : 1 - Math.exp(-11 * dt);
-      const turn = Math.atan2(r.vx, r.vz??r.speed);
+      const turn = trimHeading(r);
       const slash = Math.sin(r.bank * Math.PI * 2) * (r.vx < 0 ? -1 : 1);
       const facing=turn+(r.surfaceAngle||0);
       const slope = a.sz * Math.cos(facing) + a.sx * Math.sin(facing);

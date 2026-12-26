@@ -12,7 +12,7 @@ for(let i=0;i<7*90;i++){
   if(data.getX(j)<.02)clear++;
  }
  const cloud=scene.children[0].children[1].geometry,style=cloud.attributes.puff,center=cloud.attributes.center;
- for(let j=0;j<style.count;j++){if(style.getZ(j)>.25){clouds++;if(j%20>=12)fallingPackets++;else impactPackets++;const x=center.getX(j),z=-center.getZ(j);highCloud=Math.max(highCloud,center.getY(j)-r.sea.height(x,z));}}
+ for(let j=0;j<style.count;j++){if(style.getZ(j)>.25){clouds++;if(j%cloud.userData.cloudPerRow>=cloud.userData.impactPerRow)fallingPackets++;else impactPackets++;const x=center.getX(j),z=-center.getZ(j);highCloud=Math.max(highCloud,center.getY(j)-r.sea.height(x,z));}}
  bursts+=edges.filter(x=>x[4]>2&&x[3]>.25).length;
  for(let z=r.z-3;z<r.z+8;z+=.8){
   const s=env.section(r.sea,z,r.t);

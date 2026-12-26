@@ -41,17 +41,29 @@ const BreakView = (() => {
     c.drawImage(frame, 0, 0);
     c.restore();
     // Complete the two cropped blade tips when the camera pulls back during a launch.
-    c.clearRect(260, 913, 250, 40);
+    // Feather the hand-drawn extension into the printed texture along each blade.
+    function fadeOut(x, y, width) {
+      const fade = c.createLinearGradient(0, y, 0, y + 43);
+      fade.addColorStop(0, 'transparent');
+      fade.addColorStop(1, '#000');
+      c.save();
+      c.globalCompositeOperation = 'destination-out';
+      c.fillStyle = fade;
+      c.fillRect(x, y, width, 90);
+      c.restore();
+    }
+    fadeOut(270, 870, 270);
+    fadeOut(546, 893, 260);
     c.strokeStyle = '#111f29';
     c.lineWidth = 3;
     for (const [d, ribs] of [
       [
-        'M294 912 Q248 985 281 987 Q333 992 434 1017 Q455 1018 505 912',
-        'M359 912 L283 987 M457 912 L402 1006 M470 912 L419 1011',
+        'M344 862 Q270 924 274 981 Q336 993 434 1017 Q470 1005 520 862',
+        'M391 865 L284 981 M476 865 L403 1008 M486 865 L420 1011',
       ],
       [
-        'M580 939 Q548 990 557 1018 Q647 1002 749 1034 Q763 1003 762 939',
-        'M624 939 L587 1014 M715 939 L708 1025 M723 939 L716 1028',
+        'M618 881 Q558 955 557 1018 Q647 1002 749 1034 Q768 1008 756 881',
+        'M651 885 L587 1014 M720 885 L708 1025 M727 885 L716 1028',
       ],
     ]) {
       const p = new Path2D(d);
@@ -60,9 +72,9 @@ const BreakView = (() => {
       g.addColorStop(0.33, '#36a8b3');
       g.addColorStop(1, '#166279');
       c.fillStyle = g;
-      c.fill(p);
-      c.stroke(p);
       c.save();
+      c.globalCompositeOperation = 'destination-over';
+      c.stroke(p);
       c.clip(p);
       c.lineWidth = 2;
       c.stroke(new Path2D(ribs));
@@ -77,6 +89,9 @@ const BreakView = (() => {
         c.ellipse(x, y, 1, Math.random() * 5, 0.53, 0, TAU);
         c.fill();
       }
+      c.translate(-3, 0);
+      c.fillStyle = g;
+      c.fill(p);
       c.restore();
     }
     return texture(canvas);
@@ -165,8 +180,9 @@ const BreakView = (() => {
       // Sample the breaking whitewater from the left edge of the keyframe.
       vec2 edge=p+vec2(.014*sin(p.y*12.+time*3.),.028*sin(time*4.+p.x*17.))+n*.004;
       float wash=(1.-smoothstep(.105,.236,edge.x))*smoothstep(.31,.5,edge.y);
-      vec3 foamInk=texture2D(foamAtlas,vec2(abs(edge.x),1.-edge.y*.79-.1)).rgb;
-      col=mix(col,foamInk,wash);
+      float sampleY=min(.89,edge.y*.79+.1);
+      vec3 foamInk=texture2D(foamAtlas,vec2(abs(edge.x),1.-sampleY)).rgb;
+      col=mix(col,foamInk,wash*(1.-smoothstep(.83,.89,sampleY)));
       col*=1.-impact*.45*exp(-dot(local/vec2(189.,90.),local/vec2(189.,90.)));
       col=mix(col,vec3(.87,.92,.97),clamp(spray,0.,.96));
       col*=1.-.17*tube;
@@ -446,9 +462,9 @@ const BreakView = (() => {
           size = rand[i + 3];
         const trail = life * life * 530;
         const strength = 1 + Math.max(0, -side * turn) * 0.85 + r.land * 2 + Math.abs(slash);
-        const lateral = side * (157 + life * (88 + spread * 260) * strength) - trail * (0.36 + turn * 0.34);
+        const lateral = side * (157 + life * (88 + spread * 260) * strength) - trail * (0.42 + turn * 0.34);
         const x = bx + scale * lateral,
-          y = by + scale * (trail + 48 + side * turn * 25 - 265 * life * height * height * strength);
+          y = by + scale * (trail + 30 + side * turn * 25 - 320 * life * height * height * strength);
         const front = i % 20 === 0;
         (front ? splash : mist).dot(
           x,

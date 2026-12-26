@@ -434,6 +434,17 @@ const rider = {
   airT: 0, airCleared: false, heldT: 0, spinV: 0,
 };
 const input = { up: 0, dn: 0, lf: 0, rt: 0, trick: 0, duck: 0, boost: 0 };
+// keyboard/touch raw state, merged into `input` each riderStep (touch keeps its own so
+// a stray key never sticks and a lifted finger never holds a phantom input)
+const rawK = { up: 0, dn: 0, lf: 0, rt: 0, duck: 0, boost: 0 };
+const tg = { up: 0, dn: 0, x: 0, boost: 0, go: 0, active: false, id: -1 };
+const MOBILE = (typeof matchMedia === 'function') && matchMedia('(pointer: coarse)').matches;
+function mergeTouch() {
+  input.up = rawK.up || tg.up || tg.go;   // stick forward OR GO = paddle / drive down the face
+  input.dn = rawK.dn || tg.dn;
+  input.duck = rawK.duck || tg.dn;      // stick down = duck-dive while paddling
+  input.boost = rawK.boost || tg.boost;
+}
 let steerSm = 0;
 const mouseSteer = { v: 0, at: -9999 };
 
@@ -537,10 +548,11 @@ function riderStep(dt) {
     return;
   }
 
-  // steering (analog: keyboard or recent mouse, smoothed)
+  // steering (analog: keyboard, touch stick, or recent mouse, smoothed)
   const kbd = (input.lf - input.rt);
   const mAct = (!HEADLESS && performance.now() - mouseSteer.at < 400) ? mouseSteer.v : 0;
-  const steerT = kbd !== 0 ? kbd : mAct;
+  let steerT = kbd !== 0 ? kbd : mAct;
+  if (kbd === 0 && tg.active) steerT = tg.x;
   steerSm += (steerT - steerSm) * clamp(dt * 7, 0, 1);
   const steer = steerSm;
   const fs = clamp(spd / 14, 0.4, 1);
@@ -1238,7 +1250,7 @@ function updateRiderMesh(dt) {
 /* ---- scene ---- */
 function initThree(canvas) {
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, MOBILE ? 1.3 : 1.75));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   scene = new THREE.Scene();
@@ -1735,11 +1747,11 @@ const audio = { ctx: null, windGain: null, hissGain: null, tubeGain: null, maste
 function bindInput() {
   const set = (code, v) => {
     switch (code) {
-      case 'KeyW': case 'ArrowUp': input.up = v; break;
-      case 'KeyS': case 'ArrowDown': input.dn = v; break;
+      case 'KeyW': case 'ArrowUp': rawK.up = v; break;
+      case 'KeyS': case 'ArrowDown': rawK.dn = v; break;
       case 'KeyA': case 'ArrowLeft': input.lf = v; break;
       case 'KeyD': case 'ArrowRight': input.rt = v; break;
-      case 'ShiftLeft': case 'ShiftRight': input.boost = v; break;
+      case 'ShiftLeft': case 'ShiftRight': rawK.boost = v; break;
       case 'KeyE': case 'Space': if (code === 'KeyE') input.trick = v; break;
     }
   };
@@ -1747,15 +1759,76 @@ function bindInput() {
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
     introT = 0;                      // any input skips the opening pan
     set(e.code, 1);
-    if (e.code === 'Space') input.duck = 1;
+    if (e.code === 'Space') rawK.duck = 1;
     if (e.code === 'KeyR') { endRide('reset'); riderReset(); }
     if (e.code === 'KeyM') { if (audio.master) audio.master.gain.value = audio.master.gain.value > 0 ? 0 : 0.5; }
   });
-  window.addEventListener('keyup', (e) => { set(e.code, 0); if (e.code === 'Space') input.duck = 0; });
+  window.addEventListener('keyup', (e) => { set(e.code, 0); if (e.code === 'Space') rawK.duck = 0; });
   window.addEventListener('mousemove', (e) => {
     mouseSteer.v = clamp((e.clientX / window.innerWidth - 0.5) * 2.6, -1, 1);
     mouseSteer.at = performance.now();
   });
+  bindTouch();
+  // no pinch-zoom / double-tap-zoom on phones
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(ev =>
+    document.addEventListener(ev, e => e.preventDefault(), { passive: false }));
+}
+
+/* ---- touch controls: floating analog stick (left half) + GO / LIP buttons ---- */
+function bindTouch() {
+  const joy = document.getElementById('joy'), knob = document.getElementById('knob');
+  if (!joy) return;
+  const R = 58;
+  let ox = 0, oy = 0;
+  const showJoy = (x, y) => { joy.style.display = 'block'; joy.style.left = (x - R) + 'px'; joy.style.top = (y - R) + 'px'; knob.style.transform = 'translate(0,0)'; };
+  const onDown = (e) => {
+    if (!started) return;                                     // let the menu's taps through (iOS click is synthesized)
+    introT = 0;
+    for (const t of e.changedTouches) {
+      if (t.target && t.target.closest && t.target.closest('button')) continue;      // buttons handle themselves
+      if (tg.id < 0 && t.clientX < window.innerWidth * 0.55) {
+        tg.id = t.identifier; tg.active = true; ox = t.clientX; oy = t.clientY; showJoy(ox, oy);
+      }
+    }
+    e.preventDefault();
+  };
+  const onMove = (e) => {
+    if (!started) return;
+    for (const t of e.changedTouches) {
+      if (t.identifier !== tg.id) continue;
+      let dx = t.clientX - ox, dy = t.clientY - oy;
+      const l = Math.hypot(dx, dy);
+      if (l > R * 1.5) { dx *= R * 1.5 / l; dy *= R * 1.5 / l; }
+      knob.style.transform = `translate(${dx.toFixed(0)}px,${dy.toFixed(0)}px)`;
+      tg.x = clamp(dx / (R * 0.85), -1, 1);
+      tg.up = dy < -R * 0.34 ? 1 : 0;
+      tg.dn = dy > R * 0.5 ? 1 : 0;
+    }
+    e.preventDefault();
+  };
+  const onUp = (e) => {
+    for (const t of e.changedTouches) {
+      if (t.identifier === tg.id) { tg.id = -1; tg.active = false; tg.x = tg.up = tg.dn = 0; joy.style.display = 'none'; }
+    }
+    if (e.cancelable) e.preventDefault();
+  };
+  window.addEventListener('touchstart', onDown, { passive: false });
+  window.addEventListener('touchmove', onMove, { passive: false });
+  window.addEventListener('touchend', onUp, { passive: false });
+  window.addEventListener('touchcancel', onUp, { passive: false });
+  const btn = (id, on, off) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); introT = 0; el.classList.add('dn'); on(); }, { passive: false });
+    const upf = (e) => { e.preventDefault(); el.classList.remove('dn'); if (off) off(); };
+    el.addEventListener('touchend', upf, { passive: false });
+    el.addEventListener('touchcancel', upf, { passive: false });
+    el.addEventListener('mousedown', (e) => { e.preventDefault(); on(); });          // desktop click parity
+    el.addEventListener('mouseup', (e) => { if (off) off(); });
+  };
+  btn('btnGo', () => { tg.boost = 1; tg.go = 1; }, () => { tg.boost = 0; tg.go = 0; });
+  btn('btnLip', () => { input.trick = 1; }, null);
+  btn('btnR', () => { endRide('reset'); riderReset(); }, null);
 }
 
 /* ---- post-processing: grade, vignette, speed smear, lens water, wipeout flash ---- */
@@ -1767,7 +1840,7 @@ function buildPostFX() {
     minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
     format: THREE.RGBAFormat, type: THREE.HalfFloatType,
   });
-  if ('samples' in postRT) postRT.samples = 4;   // MSAA into the target (WebGL2)
+  if ('samples' in postRT) postRT.samples = MOBILE ? 0 : 4;   // MSAA into the target (WebGL2)
   postScene = new THREE.Scene();
   postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const mat = new THREE.ShaderMaterial({
@@ -1932,7 +2005,7 @@ function gameLoop(now) {
   frameDt = dt;
   // physics
   etaPrev.set(eta);
-  const SUB = 2 * simSpeed;
+  const SUB = (MOBILE ? 1 : 2) * simSpeed;   // phones: one substep is well inside CFL at 60 fps
   for (let s = 0; s < SUB; s++) simStep(dt / SUB);
   if (window.__chk) window.__chk('sim', simT);
   updateFields(dt);
@@ -1942,6 +2015,7 @@ function gameLoop(now) {
   if (scanTimer <= 0) { scanTimer = 0.45; spawnTubeScan(); }
   tubesUpdate(dt);
   if (window.__chk) window.__chk('tubes', simT);
+  mergeTouch();
   riderStep(dt);
   if (window.__chk) window.__chk('rider', simT);
   // effects
@@ -2017,7 +2091,7 @@ function startGame(spotKey) {
 }
 function finishStartGame() {
   // warm up: fill the 2400 m domain with the swell train (big dt to save real time)
-  for (let s = 0; s < 620; s++) { etaPrev.set(eta); simStep(0.16); simStep(0.16); updateFields(0.32); updateSwellEnvelope(0.32); }
+  for (let s = 0; s < (MOBILE ? 440 : 620); s++) { etaPrev.set(eta); simStep(0.16); simStep(0.16); updateFields(0.32); updateSwellEnvelope(0.32); }
   simT0 = simT;
   started = true;
   if (!HEADLESS) {
@@ -2045,7 +2119,10 @@ if (!HEADLESS) {
     buildSponge(); buildBathymetry();
     requestAnimationFrame(gameLoop);
     for (const btn of document.querySelectorAll('[data-spot]'))
-      btn.addEventListener('click', () => startGame(btn.dataset.spot));
+      btn.addEventListener('click', () => {
+        try { audio.init(); } catch (e) { /* iOS needs the gesture-time unlock; audio.update guards the rest */ }
+        startGame(btn.dataset.spot);
+      });
     // headless/render-test hook: index.html?auto=wedge[&secs=8]
     try {
       const q = new URLSearchParams(location.search);

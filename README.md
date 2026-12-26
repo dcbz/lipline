@@ -7,9 +7,25 @@ mode** those waves are 30-50 m walls: 18-second groundswells shoaling over a
 bar crest in 12-20 m of water. The waves you ride are what the solver, the
 sand and the swell happen to conspire to build.
 
-Run it: open `index.html` (local `three.min.js` included; CDN fallback).
-Keyboard: `W/↑` paddle · `A D / ← →` or mouse steer · `S` brake · `Shift` sprint ·
-`E` slash / hit lip · `Space` duck-dive · `R` respawn · `M` mute.
+Run it: open `index.html` (local `three.min.js` included; CDN fallback), or play
+hosted at <https://dcbz.github.io/lipline/>.
+
+Keyboard: `W/↑` paddle · drive down the face · `A D / ← →` or mouse steer ·
+`S/↓` run back up to the lip (rides) / sit down (paddle) · `Shift` sprint (spends
+the BOOST gauge, surfing recharges it) · `E` slash / hit lip · `Space` duck-dive ·
+`R` respawn · `M` mute.
+
+## On a phone
+It runs in the mobile browser with touch controls (landscape is best, nothing to
+install):
+- **Drag the left half** = analog stick: side-to-side steers and carves; push up to
+  paddle / commit down the face; pull down to duck-dive / run back up to the lip
+- **GO** = paddle + sprint · **LIP** = slash / hit the lip · **⟲** = respawn
+- touch devices auto-select a lighter render tier (no MSAA, one solver substep/frame,
+  lower pixel ratio) so big-wave mode still holds 60 fps
+
+The same fore/aft steering and the sea-facing camera that make desktop play work also
+drive the touch path, so it's the identical physics — just thumbs.
 
 ## Big-wave scaling
 

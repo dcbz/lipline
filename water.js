@@ -170,13 +170,13 @@ function buildWater(scene, mobile) {
  vec2 fuv=vFlow+vec2(-time*.55,time*.42);
  vec2 fwarp=vec2(brush(fuv*2.4),brush(fuv*2.1+13.))-.5;
  fuv+=fwarp*.23;
- float patch=brush(fuv*3.9),clump=brush(fuv*12.6+patch*.6);
+ float foamPatch=brush(fuv*3.9),clump=brush(fuv*12.6+foamPatch*.6);
  float bubbles=brush(fuv*31.+clump*.5),grain=brush(fuv*78.);
- float aeration=clamp(froth+.46*(patch-.5)+.34*(clump-.5)+.16*(bubbles-.5),0.,2.);
+ float aeration=clamp(froth+.46*(foamPatch-.5)+.34*(clump-.5)+.16*(bubbles-.5),0.,2.);
  float foam=smoothstep(.19,.74,aeration);
  float pores=smoothstep(.55,.82,clump*.62+bubbles*.38);
  foam*=1.-pores*.55*(1.-smoothstep(.66,1.21,froth));
- float light=smoothstep(.17,.84,.42*patch+.27*clump+.20*bubbles+.11*grain+.16*froth);
+ float light=smoothstep(.17,.84,.42*foamPatch+.27*clump+.20*bubbles+.11*grain+.16*froth);
  vec3 whitewater=mix(vec3(.21,.40,.52),vec3(.99,.995,1.),light);
  whitewater=mix(whitewater,vec3(.99,1.,1.),smoothstep(.72,1.8,froth)*.29);
  // Bright fine bubbles and shadowed pockets break up large opaque foam.

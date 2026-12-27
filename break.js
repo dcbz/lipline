@@ -330,7 +330,7 @@ const BreakView = (() => {
     await coast(scene,{cfd:options.get('volume')==='cfd'});
     const lighting=buildDaylight(renderer,mobile);
     const volume=options.get('volume')==='cfd'&&typeof CFDWave!=='undefined'?await CFDWave.load():experimental&&options.get('volume')!=='shell'&&typeof UnifiedWave!=='undefined'?await UnifiedWave.load():experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
-    if(volume?.kind==='cfd')CFDWave.activate(volume);
+    if(volume?.kind==='cfd'){CFDWave.activate(volume);if(CFDWave.scale>1.3&&typeof CFDFoam!=='undefined')CFDFoam.build(volume);}
     if(volume?.kind==='union')UnifiedWave.activate(volume);
     const surface = buildWater(scene, mobile, volume);
     const pose = buildSurfer(scene);

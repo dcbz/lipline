@@ -7,7 +7,7 @@ function buildCFDWater(scene,mobile,data,shader){
  // Temporal reconstruction is cosmetic only: nudge the recorded surface
  // toward the neighbouring measured surface by a bounded local normal
  // displacement. Exact recorded triangles still drive gameplay.
- const smoothMotion=!!data.frames[0].motionPrev;
+ const smoothMotion=!!data.frames[0].motionPrev, optical=!!data.frames[0].foamMap;
  if(smoothMotion){
    shader.extensions.derivatives=true;
    shader.uniforms.frameMotion={value:0};
@@ -28,6 +28,29 @@ function buildCFDWater(scene,mobile,data,shader){
      .replace('0.,1.6);','0.,.95);')
      .replace('vec2 flow2=uv2+warp*(.46+.37*current.b);','vec2 warp2=vec2(brush(uv2*vec2(.44,.31)),brush(uv2*vec2(.37,.47)+19.))-0.5;vec2 flow2=uv2+warp2*(.46+.37*current.b);');
  }
+ // Actual lip thickness drives sunlight transmission. A clean thick
+ // wave is blue, the thinning ceiling glows turquoise, and whitewater
+ // is a separate advected coverage field rather than a bright highlight.
+ if(optical){
+  shader.vertexShader=shader.vertexShader.replace('varying vec3 p,n;', 'varying vec3 p,n; attribute float waterDepth; varying float vDepth;')
+   .replace('n=normal;', 'n=normal;vDepth=waterDepth;');
+  shader.fragmentShader=shader.fragmentShader.replace('varying vec3 p,n;', 'varying vec3 p,n;varying float vDepth;')
+   .replace('float translucency=clamp(crest*.58+wall*.32+vSurf.y*.42,0.,1.);',
+    'float thinness=exp(-max(.05,vDepth)*.67);float translucency=clamp(thinness*(wall*.70+vSurf.y*.65)+wall*.12,0.,1.);')
+   .replace('vec3 deep=vec3(.006,.075,.14),blue=vec3(.009,.255,.39),teal=vec3(.012,.66,.62);','vec3 deep=vec3(.004,.052,.12),blue=vec3(.008,.20,.34),teal=vec3(.012,.58,.46);')
+   .replace('water=mix(water,teal,translucency*(.50+.32*lightThrough+.12*mid.x));',
+    'vec3 transmitted=exp(-vec3(1.5,.31,.18)*max(.06,vDepth)/max(.42,abs(dot(norm,sun))));water=mix(water,teal,translucency*(.38+.38*lightThrough+.07*mid.x));water+=transmitted*vec3(.012,.16,.13)*translucency*lightThrough;')
+   .replace('water*=.76+.27*wide.x+.20*mid.x+.13*small.x*nearFade;', 'water*=.82+.22*wide.x+.15*mid.x+.10*small.x*nearFade;')
+   .replace('vec3 color=mix(water,reflectedLight,.027+.59*fres);','vec3 color=mix(water,reflectedLight,.022+.56*fres);')
+   .replace('float filament=smoothstep(.63,.88,mid.x*.44+small.x*.38+micro*.18);','float filament=smoothstep(.59,.86,mid.x*.50+small.x*.34+micro*.16);')
+   .replace('vec3(.016,.095,.092)*filament*nearFade*translucency','vec3(.012,.064,.062)*filament*nearFade*translucency')
+   .replace('float froth=clamp(vSurf.x+wakeFoam*1.05+', 'float froth=clamp(max(vSurf.x,current.a*1.62*vGround)+wakeFoam*1.05+')
+   .replace('float bubbles=brush(fuv*31.+clump*.5),grain=brush(fuv*78.);',
+    'float bubbles=mix(brush(fuv*31.+clump*.5),.5,1.-fineFade),grain=mix(brush(fuv*65.),.5,1.-fineFade);')
+   .replace('float foam=smoothstep(.19,.74,aeration);','float foam=smoothstep(.16,.72,aeration);')
+   .replace('vec3 whitewater=mix(vec3(.21,.40,.52),vec3(.99,.995,1.),light);','vec3 whitewater=mix(vec3(.34,.52,.61),vec3(.99,.995,1.),light);')
+   .replace('vec3(1.55)','vec3(1.70)');
+ }
  const mesh=new THREE.Mesh(new THREE.BufferGeometry(),shader);mesh.frustumCulled=false;scene.add(mesh);
  const mat=shader.clone();mat.uniforms=shader.uniforms;mat.polygonOffset=smoothMotion;mat.polygonOffsetFactor=1;mat.polygonOffsetUnits=2;
  const edgeMesh=new THREE.Mesh(new THREE.BufferGeometry(),mat);edgeMesh.frustumCulled=false;scene.add(edgeMesh);
@@ -37,11 +60,12 @@ function buildCFDWater(scene,mobile,data,shader){
  const ray=new THREE.Ray(),A=new THREE.Vector3(),B=new THREE.Vector3(),C=new THREE.Vector3(),P=new THREE.Vector3();
  const clamp=Surf.clamp;
  function lookup(x,z){return clamp(Math.floor((z-z0)/BS),0,nz-1)*nx+clamp(Math.floor((x-x0)/BS),0,nx-1)}
- function geometry(pos,ix,foams,flows,inside,ground,f=null){
+ function geometry(pos,ix,foams,flows,inside,ground,f=null,depth=null){
    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));
    g.setAttribute('surf',new THREE.BufferAttribute(foams,2));g.setAttribute('flowUV',new THREE.BufferAttribute(flows,2));
    g.setAttribute('inner',new THREE.BufferAttribute(inside,1));g.setAttribute('ground',new THREE.BufferAttribute(ground,1));
    g.setAttribute('crestQ',new THREE.BufferAttribute(new Float32Array(pos.length/3),1));
+   if(optical)g.setAttribute('waterDepth',new THREE.BufferAttribute(depth||new Float32Array(pos.length/3).fill(3.0),1));
    if(smoothMotion){
     const move=arr=>{const out=new Float32Array(pos.length);if(arr)for(let i=0;i<out.length;i++)out[i]=arr[i]*.001*CFDWave.scale*(i%3===2?-1:1);return new THREE.BufferAttribute(out,3);};
     g.setAttribute('motionPrev',move(f?.motionPrev));g.setAttribute('motionNext',move(f?.motionNext));
@@ -66,7 +90,7 @@ function buildCFDWater(scene,mobile,data,shader){
        buf[q]=Math.round(255*clamp(.5+v.values[k+1]*.001*CFDWave.timeScale/12));
        buf[q+1]=Math.round(255*clamp(.5+v.values[k+3]*.001*CFDWave.timeScale/12));
        buf[q+2]=Math.round(255*clamp(Math.max(0,v.values[k+3])*.001/3));
-       buf[q+3]=Math.round(255*clamp(CFDWave.foamAt(data,row,x,z)));
+       buf[q+3]=optical?(frame.foamMap?.[index]||0):Math.round(255*clamp(CFDWave.foamAt(data,row,x,z)));
       }
     }
     texture.needsUpdate=true;return texture;
@@ -82,7 +106,7 @@ function buildCFDWater(scene,mobile,data,shader){
     }
   }
   const n=f.n,pos=new Float32Array(n*3),ix=new Uint32Array(f.ix.length);
-  const foam=new Float32Array(n*2),flow=new Float32Array(n*2),inside=new Float32Array(n),ground=new Float32Array(n);
+  const foam=new Float32Array(n*2),flow=new Float32Array(n*2),inside=new Float32Array(n),ground=new Float32Array(n),depth=optical?new Float32Array(n):null;
   const edges=[];
   // Analytic scalar styling from the actual mesh and recorded collapse;
   // the water silhouette and the board height remain entirely CFD.
@@ -95,6 +119,14 @@ function buildCFDWater(scene,mobile,data,shader){
     const v=CFDWave.velocity(f,x,z);
     const thin=f.aeration?f.aeration[i]/255:0;
     foam[i*2]=Math.min(1.9,.72*impact*near+.45*crest*clamp(Math.abs(v.uy)/2)+.9*collapse*near+thin*crest*.78);
+    if(optical){
+      const top=CFDWave.field(data,f,x,z,f.top);
+      // Thickness of the actual overhanging water sheet above its air cavity.
+      // Otherwise take a water-column optical depth below the riding surface.
+      depth[i]=ap>.15&&dy>.12?Math.max(.08,top-base-ap):Math.max(.4,Math.min(4.8,base+3.5));
+      // Aerated crest, not a painted band across the clean barrel face.
+      foam[i*2]=Math.min(1.9,.62*impact*near+.42*crest*clamp(Math.abs(v.uy)/2)+.26*collapse*near+thin*crest*1.05);
+    }
     foam[i*2+1]=crest;inside[i]=crest*clamp(ap/.8);ground[i]=1-crest;
     flow[i*2]=x+.45*dy;flow[i*2+1]=z;
     if(i%31===0&&foam[i*2]>.25)edges.push([x,y,-z,foam[i*2],dy]);
@@ -117,7 +149,7 @@ function buildCFDWater(scene,mobile,data,shader){
   }
   // Coordinate reflection z -> -z reverses winding.
   for(let i=0;i<ix.length;i+=3){ix[i]=f.ix[i];ix[i+1]=f.ix[i+2];ix[i+2]=f.ix[i+1];}
-  mesh.geometry.dispose();mesh.geometry=geometry(pos,ix,foam,flow,inside,ground,f);
+  mesh.geometry.dispose();mesh.geometry=geometry(pos,ix,foam,flow,inside,ground,f,depth);
   positions=pos;indices=ix;marked=new Uint32Array(ix.length/3);
   // Reuse the same compact exact-triangle spatial index as physics;
   // no second array-of-arrays rebuild on every mobile playback frame.

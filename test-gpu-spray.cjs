@@ -17,3 +17,29 @@ for(const mobile of [true,false]){
  assert.ok(update.points.material.vertexShader.includes('gravity*((age-flight)/drag)'));
  console.log({mobile,particles:p.count,emitterSlots:update.history.image.width/2,staticParticleBuffers:true});
 }
+// The tracked wedge trough is below the reference y=0 sea level.
+// Keep the fixed particle budget focused on real nearby impact sources,
+// while retaining a portion of distant sources and their exact births.
+{
+ const update=env.build(new THREE.Scene(),true),r={x:-4,z:70,sea:{data:{swell:'aframe'}}};
+ const edges=[];
+ for(let i=0;i<12;i++)edges.push([-4+i*.4,-3,-70+i*.2,.8,2.7]);
+ for(let i=0;i<200;i++)edges.push([35+i*.08,1,80+i*.2,.85,2.7]);
+ update(r,.07,edges,844);
+ const d=update.history.image.data,width=update.history.image.width,slots=width/2;
+ let local=0,far=0;
+ for(let i=112;i<slots;i++){const k=(width+i)*4;if(d[k+3]>.1){if(d[k+1]<-2)local++;else far++;}}
+ assert.ok(local>=110&&far>0,'nearby real impact emitters receive most fixed GPU slots');
+ assert.ok(update.points.material.vertexShader.includes('em.y-mix(3.5,1.1,impact)'),'do not globally erase spray born below sea level');
+ console.log({localImpactSlots:local,distantImpactSlots:far});
+}
+// Wall reflection and already-resolved droplet births use a small
+// secondary sub-budget, never the high-energy lip-impact slots.
+{
+ const update=env.build(new THREE.Scene(),true),r={x:-4,z:70,sea:{data:{swell:'aframe'}}};
+ const edges=[[-4,0,-70,.8,.8],[-4,0,-70,.8,1.4,1,.2,-2],[-4,1,-70,.8,1.7,.1,.2,-.5],[-4,0,-70,.8,2.7]];
+ update(r,.07,edges,844);
+ const d=update.history.image.data,width=update.history.image.width,slots=width/2,row=width*4;let wall=0,resolved=0,impact=0;
+ for(let i=0;i<slots;i++){const q=d[row+(slots+i)*4];if(i>=112)assert.ok(q>2||q===0,'only real lip impacts in main impact slots');if(Math.abs(q-1.4)<1e-5)wall++;if(Math.abs(q-1.7)<1e-5)resolved++;if(q>2)impact++;}
+ assert.ok(wall>0&&resolved>0&&impact>0&&wall+resolved<=24);console.log({wallSlots:wall,resolvedSlots:resolved,lipSlots:impact});
+}

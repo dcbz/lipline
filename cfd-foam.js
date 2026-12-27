@@ -3,7 +3,7 @@
 // droplets touching the fluid surface. It does not modify wave/board physics.
 (function(root){
  function build(data){
-  if(data.bakedFoam)return data;
+  if(data.splitFoam)return data;
   const clamp=(t,a=0,b=1)=>Math.max(a,Math.min(b,t)),mix=(a,b,t)=>a+(b-a)*t;
   let previous=null,prevTime=0,prevFrame=null;
   const grid=(arr,nx,nz,x,z)=>{
@@ -11,20 +11,7 @@
    return mix(mix(arr[k],arr[k+1],u),mix(arr[k+nx],arr[k+nx+1],u),v);
   };
   const long=data.bounds[3]>11;const [x0,x1,z0,z1]=data.bounds,[sx,sz]=data.supportGrid,dx=(x1-x0)/(sx-1),dz=(z1-z0)/(sz-1);
-  for(const f of data.frames){
-   if(!f.velocity)continue;
-   const v=f.velocity,{nx,nz}=v;const field=new Float32Array(nx*nz),injection=new Uint8Array(nx*nz),dt=f.time-prevTime,decay=Math.exp(-dt*.81);
-   for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){
-    const k=j*nx+i,x=v.x+i*v.step,z=v.z+j*v.step,q=(x-x0)/dx,w=(z-z0)/dz;
-    if(x<x0||x>x1||z<z0||z>z1||!previous)continue;
-    const wall=data.wall;
-    const wallDistance=wall?(z-wall.rawZ0-wall.slope*(x-wall.rawX0))/Math.hypot(1,wall.slope):z+6;
-    if(wall&&wallDistance<0)continue;
-    const vx=v.values[k*5+1]*.001,vz=v.values[k*5+3]*.001;
-    // Semi-Lagrangian transport follows simulated horizontal velocities.
-    // A small neighbouring average disperses entrained bubbles.
-    const a=i-vx*dt/v.step,b=j-vz*dt/v.step,spread=Math.min(.30,dt*4);
-    const adv=grid(previous,nx,nz,a,b)*(1-spread)+spread*.25*(grid(previous,nx,nz,a+.7,b)+grid(previous,nx,nz,a-.7,b)+grid(previous,nx,nz,a,b+.7)+grid(previous,nx,nz,a,b-.7));
+  const sources=(f,prevFrame,i,j,k,q,w,wallDistance,dt,vz)=>{
     const old=grid(prevFrame.aperture,sx,sz,q,w)*.001,now=grid(f.aperture,sx,sz,q,w)*.001;
     const dh=(grid(f.support,sx,sz,q,w)-grid(prevFrame.support,sx,sz,q,w))*.001;
     let impact=clamp((old-now)/Math.max(.03,dt)*.15)*clamp(old/.7)*(1-.6*clamp(now/.9));
@@ -48,7 +35,50 @@
       const reflected=clamp((vz-prevVz)/Math.max(.03,dt)*.22)*clamp(vz/.75);
       wallSource=proximity*clamp(reflected*.78+clamp(dh/.30)*clamp(vz/.75)*.24);
     }
-    const source=clamp(Math.max(impact*.83+plunge*.4,wallSource));injection[k]=Math.round(255*source);field[k]=clamp(Math.max(adv*decay,source));
+    return [clamp(impact*.83+plunge*.4),clamp(wallSource)];
+  };
+  // Existing LOK3 bundles already contain advected surface foam and the
+  // merged instantaneous injection. Keep those bytes exactly as baked,
+  // and derive two independent visual emission channels from the same
+  // physical samples. Skip all cells whose combined source is zero.
+  if(data.bakedFoam){
+    let prior=null,priorTime=0;
+    for(const f of data.frames){
+      const v=f.velocity;if(!v)continue;
+      const lip=f.lipImpactMap=new Uint8Array(v.nx*v.nz),reflection=f.wallImpactMap=new Uint8Array(v.nx*v.nz);
+      if(prior&&f.impactMap){
+        const dt=f.time-priorTime,wall=data.wall;
+        for(let k=0;k<f.impactMap.length;k++){
+          if(!f.impactMap[k])continue;
+          const i=k%v.nx,j=Math.floor(k/v.nx),x=v.x+i*v.step,z=v.z+j*v.step;
+          if(x<x0||x>x1||z<z0||z>z1)continue;
+          const distance=wall?(z-wall.rawZ0-wall.slope*(x-wall.rawX0))/Math.hypot(1,wall.slope):z+6;
+          if(wall&&distance<0)continue;
+          const sig=sources(f,prior,i,j,k,(x-x0)/dx,(z-z0)/dz,distance,dt,v.values[k*5+3]*.001);
+          lip[k]=Math.round(255*sig[0]);reflection[k]=Math.round(255*sig[1]);
+        }
+      }
+      prior=f;priorTime=f.time;
+    }
+    data.splitFoam=true;return data;
+  }
+  for(const f of data.frames){
+   if(!f.velocity)continue;
+   const v=f.velocity,{nx,nz}=v;const field=new Float32Array(nx*nz),injection=new Uint8Array(nx*nz),lip=new Uint8Array(nx*nz),reflection=new Uint8Array(nx*nz),dt=f.time-prevTime,decay=Math.exp(-dt*.81);
+   for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){
+    const k=j*nx+i,x=v.x+i*v.step,z=v.z+j*v.step,q=(x-x0)/dx,w=(z-z0)/dz;
+    if(x<x0||x>x1||z<z0||z>z1||!previous)continue;
+    const wall=data.wall;
+    const wallDistance=wall?(z-wall.rawZ0-wall.slope*(x-wall.rawX0))/Math.hypot(1,wall.slope):z+6;
+    if(wall&&wallDistance<0)continue;
+    const vx=v.values[k*5+1]*.001,vz=v.values[k*5+3]*.001;
+    // Semi-Lagrangian transport follows simulated horizontal velocities.
+    // A small neighbouring average disperses entrained bubbles.
+    const a=i-vx*dt/v.step,b=j-vz*dt/v.step,spread=Math.min(.30,dt*4);
+    const adv=grid(previous,nx,nz,a,b)*(1-spread)+spread*.25*(grid(previous,nx,nz,a+.7,b)+grid(previous,nx,nz,a-.7,b)+grid(previous,nx,nz,a,b+.7)+grid(previous,nx,nz,a,b-.7));
+    const sig=sources(f,prevFrame,i,j,k,q,w,wallDistance,dt,vz);
+    lip[k]=Math.round(255*sig[0]);reflection[k]=Math.round(255*sig[1]);
+    const source=Math.max(sig[0],sig[1]);injection[k]=Math.round(255*source);field[k]=clamp(Math.max(adv*decay,source));
    }
    if(f.droplets)for(let k=0;k<f.droplets.length;k+=4){
     const x=f.droplets[k]*.001,y=f.droplets[k+1]*.001,z=f.droplets[k+2]*.001,r=f.droplets[k+3]*.001;
@@ -60,10 +90,10 @@
      const d=Math.hypot(i-ii,j-jj)/rad;field[j*nx+i]=Math.max(field[j*nx+i],clamp(1-d)*clamp(r*2));
     }
    }
-   f.foamMap=Uint8Array.from(field,x=>Math.round(255*x));f.impactMap=injection;
+   f.foamMap=Uint8Array.from(field,x=>Math.round(255*x));f.impactMap=injection;f.lipImpactMap=lip;f.wallImpactMap=reflection;
    previous=field;prevTime=f.time;prevFrame=f;
   }
-  return data;
+  data.splitFoam=true;return data;
  }
  const api={build};if(typeof module==='object')module.exports=api;else root.CFDFoam=api;
 })(typeof globalThis==='object'?globalThis:this);

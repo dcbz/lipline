@@ -140,7 +140,8 @@ function buildCFDWater(scene,mobile,data,shader){
      // white froth from the colored highlight, including where the lip
      // actually lands beside (rather than on top of) an open pocket.
      .replace('current.a*1.62*vGround*(1.-.87*vPocket)',
-       'current.a*1.95*vGround*(1.-.78*vPocket)')
+       'current.a*2.35*(.45+.55*vGround)*(1.-.85*vPocket)')
+     .replace('float foam=smoothstep(.16,.72,aeration);','float foam=smoothstep(.135,.69,aeration);')
      .replace('vec3(1.70)','vec3(1.52)');
  }
  const initialFlow=shader.uniforms.flowMap.value;
@@ -247,7 +248,7 @@ function buildCFDWater(scene,mobile,data,shader){
       foam[i*2]=look[k]/255*1.9;foam[i*2+1]=c;inside[i]=look[k+2]/255;ground[i]=1-c;
       depth[i]=(look[k+4]|look[k+5]<<8)*.001;pocket[i]=look[k+3]/255;
       flow[i*2]=x+.45*dy;flow[i*2+1]=z;
-      if(i%31===0&&foam[i*2]>.25)edges.push([x,y,-z,foam[i*2],dy]);
+      if(i%31===0&&foam[i*2]>.25)edges.push([x,y,-z,foam[i*2],long?Math.min(.95,dy):dy]);
     }
   }else for(let i=0;i<n;i++){
     const x=CFDWave.worldX(f.p[i*3]*.001),y=f.p[i*3+1]*.001*CFDWave.scale,z=CFDWave.worldZ(f.p[i*3+2]*.001),base=CFDWave.field(data,f,x,z,f.support);
@@ -268,7 +269,7 @@ function buildCFDWater(scene,mobile,data,shader){
     }
     if(pocket)pocket[i]=clamp(ap/.9);foam[i*2+1]=crest;inside[i]=crest*clamp(ap/.8);ground[i]=1-crest;
     flow[i*2]=x+.45*dy;flow[i*2+1]=z;
-    if(i%31===0&&foam[i*2]>.25)edges.push([x,y,-z,foam[i*2],dy]);
+    if(i%31===0&&foam[i*2]>.25)edges.push([x,y,-z,foam[i*2],long?Math.min(.95,dy):dy]);
   }
   // Whitewater is emitted where a recorded air cavity is closing,
   // not at a permanent cosmetic strip in the flats.
@@ -277,7 +278,12 @@ function buildCFDWater(scene,mobile,data,shader){
     const old=previous.rows[j],collapse=Math.max(0,old.ap-row.ap),power=clamp(collapse*.95);
     if(power>.08&&old.ap>.6){
       const x=CFDWave.worldX(row.impactX),y=sea.height(x,z);
-      for(const dx of [0,.34,.8])edges.push([x+dx,y+.08,-z,power*(1-.35*dx),2.4]);
+      // A shrinking/moving roof is not necessarily a lip landing. On a
+      // physical long wedge emit secondary contact spray only where
+      // the lower and upper water skins have actually reunited.
+      if(!long||row.closure>.24&&sea.aperture(x,z)<.55){
+        for(const dx of [0,.34,.8])edges.push([x+dx,y+.08,-z,power*(1-.35*dx)*(long?.60:1),2.4]);
+      }
     }
   }
   // Local impact emitters coincide with the measured disappearing air
@@ -286,20 +292,29 @@ function buildCFDWater(scene,mobile,data,shader){
   if(optical&&f.impactMap&&f.velocity){
     const v=f.velocity;
     for(let j=1;j<v.nz-1;j+=2)for(let i=1;i<v.nx-1;i+=2){
-      const k=j*v.nx+i,source=f.impactMap[k]/255;
-      if(source<.24)continue;
+      const k=j*v.nx+i,source=(f.lipImpactMap||f.impactMap)[k]/255,reflected=f.wallImpactMap?.[k]/255||0;
+      if(source<.24&&reflected<.24)continue;
       const x=CFDWave.worldX(v.x+i*v.step),z=CFDWave.worldZ(v.z+j*v.step);
       if(x<x0||x>x1||z<z0||z>z1)continue;
       const y=CFDWave.field(data,f,x,z,f.support),k5=k*5,ux=v.values[k5+1]*.001*CFDWave.timeScale,uy=v.values[k5+2]*.001*CFDWave.timeScale,uz=v.values[k5+3]*.001*CFDWave.timeScale;
-      const impact=clamp(source*.95+.08*Math.abs(uy),.15,1.2);
-      edges.push([x,y+.07,-z,impact,2.7,ux,uy,-uz]);
+      if(source>=.24){
+        const impact=clamp(source*.95+.08*Math.abs(uy),.15,1.2);
+        edges.push([x,y+.07,-z,impact,2.7,ux,uy,-uz]);
+      }
+      if(reflected>=.24){
+        // Secondary wall splash travels with reflected current; never use
+        // the energetic lip-contact mist tier for this source.
+        const strength=clamp(reflected*.68+.04*Math.abs(uy),.15,.82);
+        edges.push([x,y+.07,-z,strength,1.4,ux,uy,-uz]);
+      }
     }
   }
   // Resolved disconnected droplets from the actual VOF water phase.
   // GPU spray receives these real locations; no separate wave geometry.
   if(f.droplets)for(let i=0;i<f.droplets.length;i+=4){
     const x=CFDWave.worldX(f.droplets[i]*.001),y=f.droplets[i+1]*.001*CFDWave.scale,z=CFDWave.worldZ(f.droplets[i+2]*.001);
-    edges.push([x,y,-z,clamp(f.droplets[i+3]*.004,.2,1.5),2.4]);
+    const v=long?CFDWave.velocity(f,x,z):null;
+    edges.push([x,y,-z,clamp(f.droplets[i+3]*.004,.2,1.5),long?1.7:2.4,v?.ux||0,v?.uy||0,-(v?.uz||0)]);
   }
   // Coordinate reflection z -> -z reverses winding.
   for(let i=0;i<ix.length;i+=3){ix[i]=f.ix[i];ix[i+1]=f.ix[i+2];ix[i+2]=f.ix[i+1];}

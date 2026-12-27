@@ -179,7 +179,7 @@
     const sea=r.sea,l=sea.lip(r.z),water=sea.sample(r.x,r.z),ds=sea.waveScale||1,vs=Math.sqrt(ds);
     r.phaseTime+=dt;
     if(r.phase==='paddle'){
-      const drive=c.up?1:0,brake=c.dive;
+      const drive=c.up?(sea.data?.rampControl?.entryDriveScale??1):0,brake=c.dive;
       r.cue='PADDLE INTO THE WAVE';
       // Fins supply a little forward thrust. GO helps, but neutral still
       // catches a wave, so a new player isn't stranded in a tutorial.
@@ -193,7 +193,7 @@
     }else{
       // Gravity and the moving crest pull the board into planing trim.
       r.cue='DROP IN';
-      const off=r.x-l.x,goal=(sea.cfd?8.0*(sea.data?.wall?vs:1+.12*(ds-1)):8.9)+(.35*(c.up?1:0));
+      const off=r.x-l.x,goal=(sea.cfd?8.0*(sea.data?.wall?vs:1+.12*(ds-1)):8.9)+(.35*(c.up?(sea.data?.rampControl?.entryDriveScale??1):0));
       r.vz+=(goal-r.vz)*Math.min(1,dt*5.0);
       const raw=sea.crestRate(r.z,r.vz)+(r.lineTarget-off)*4.8+.34,desired=sea.cfd?clamp(raw,-8.0*vs,11.5*vs):raw;
       r.vx+=(desired-r.vx)*Math.min(1,dt*8);
@@ -240,8 +240,8 @@
     if(r.fullRide&&sea.data?.trackIncident&&!r.air){
       if(r.phase==='paddle'||r.phase==='drop'){
         r.takeoffBuffered=!!(c.lipHeld||c.lip);
-        r.entryDrive=!!c.up;
-        r.lip=0; c={up:!!c.up,dive:!!c.dive};
+        r.entryDrive=!!c.up&&!(sea.data?.rampControl?.openShoulderHold&&r.takeoffBuffered);
+        r.lip=0; c={up:r.entryDrive,dive:!!c.dive};
       }else if(r.phase==='ride'&&r.rideTime<.20){
         r.takeoffBuffered=!!(c.lipHeld||c.lip);
         r.lip=0;c={};
@@ -256,6 +256,18 @@
         // Keep ordinary trim until the held button is paired with a
         // deliberate climb, including when GO is also being held.
         r.lip=0;c={...c,lipHeld:false};
+      }
+    }
+    // On long-shouldered recordings, the initial barrel is not an air
+    // ramp. Buffer a held LIP + climb only until a measured dry shoulder
+    // has been continuously reachable. Ordinary rail pumping still works.
+    if(sea.data?.rampControl?.openShoulderHold&&!r.air&&r.phase==='ride'){
+      const dry=r.tube>.5&&sea.aperture(r.x,r.z)<.3&&sea.terminalFoam(r.x,r.z)<.2&&!sea.roofAhead(r.x,r.z,r.vx,r.vz)&&sea.sample(r.x,r.z).sx<-.22;
+      r.dryShoulderTime=dry?(r.dryShoulderTime||0)+dt:0;
+      if(r.dryShoulderTime>=((r.pumpEnergy||0)>.08?(sea.data.rampControl.pumpOpenHold??.10):sea.data.rampControl.openShoulderHold))r.dryShoulderReady=true;
+      if((c.lipHeld||c.lip)&&(c.back||c.railAnalog<-.25||c.steer<-.25)&&!r.dryShoulderReady){
+        r.takeoffBuffered=true;r.lip=0;
+        c={legs:c.legs,legsTap:c.legsTap,dive:c.dive};
       }
     }
     if(c.lip)r.lip=r.air?.55:1.85;
@@ -472,7 +484,8 @@
       // Different physical swell recordings carry their own measured
       // approach calibration. The proven default has no override.
       const rampControl=sea.data?.rampControl;
-      if(rampControl&&!r.lip&&(r.inTube&&Math.abs(intent)<.15||r.pumpStroke&&r.rideTime>.15&&water.sx<-.10&&(rampControl.pumpDriveDrag||0)>0)){
+      if(rampControl?.earlyDriveDrag&&!r.lip&&Math.abs(requested)<.15&&!r.dryShoulderReady&&!r.inTube)targetSpeed-=rampControl.earlyDriveDrag*((drive?2.8:0)+(boost?.66:0));
+      if(rampControl&&!r.lip&&(r.inTube&&Math.abs(intent)<.15||r.pumpStroke&&r.rideTime>.15&&water.sx<-.10&&(rampControl.pumpDriveDrag||0)>0&&!(rampControl.openShoulderHold&&r.tube>.5&&!r.inTube&&!sea.roofAhead(r.x,r.z,r.vx,r.vz)))){
         targetSpeed-=clamp(Math.abs(intent)<.15?rampControl.neutralDriveDrag||0:rampControl.pumpDriveDrag||0)*((drive?2.8:0)+(boost?.66:0));
       }
       const track=rampControl&&sea.rampGuideAt?.(sea.time-dt);
@@ -583,15 +596,29 @@
       // A brief zero-aperture frame under a folding lip is not yet an
       // open shoulder. Keep momentum aligned until a real dry exit is
       // sustained, then hand full trim authority back to the rider.
-      if(pumpAssist>.08&&!r.surfaceSpinning&&(r.inTube||guardedClimb||r.pumpStroke&&r.rideTime<1.0||r.tube>.5&&!r.pumpEscaped&&r.rideTime<3.35)){
+      if((pumpAssist>.08||rampControl?.pumpStart&&r.pumpStroke&&r.inTube)&&!r.surfaceSpinning&&(r.inTube||guardedClimb||r.pumpStroke&&r.rideTime<1.0||r.tube>.5&&!r.pumpEscaped&&r.rideTime<3.35)){
         const q=sea.rampGuideAt?.(sea.time-dt);
         if(q&&Math.hypot(q[1]-r.x,q[2]-r.z)<16){
           const squeeze=r.inTube?clamp((3.0-sea.aperture(r.x,r.z))/1.5):0;
-          const weight=clamp(.32+.55*pumpAssist+.30*squeeze,0,.94);
-          const strokeOffset=r.lip?0:(r.pumpStroke||0)*(.15+.17*(1-squeeze));
+          const weight=clamp(Math.max(rampControl?.pumpTrimMin||0,.32+.55*pumpAssist+.30*squeeze),0,rampControl?.pumpTrimMin ? .98 : .94);
+          const strokeOffset=r.lip?0:(r.pumpStroke||0)*(.15+.17*(1-squeeze))*(rampControl?.pumpStrokeScale??1);
           const guidedX=q[3]+clamp((q[1]+strokeOffset-r.x)*7,-8,8);
           desiredVx+=(guidedX-desiredVx)*weight;
-          r.vz+=clamp((q[2]-r.z)*23+(q[4]-r.vz)*2.4,-30,26)*weight*dt;
+          r.vz+=clamp((q[2]-r.z)*23+(q[4]-r.vz)*2.4,-30,26)*weight*dt*(rampControl?.pumpGuideLong??1);
+        }
+      }
+      // Wider barrel: hold a reachable trim line in the actual open
+      // pocket, rather than letting a single early thumb stroke steer
+      // into the folding lip. No position, contact or launch overrides.
+      if(rampControl?.pocketTrim&&r.pumpStroke&&!r.lip)r.pocketPumpIntent=true;
+      if(rampControl?.pocketTrim&&(r.pocketPumpIntent||r.rideTime<(rampControl.pocketEntry??0))&&!r.lip&&!r.surfaceSpinning&&!c.dive&&r.cutback<.18&&!r.dryShoulderReady&&Math.abs(requested)<.98){
+        const q=sea.rampGuideAt?.(sea.time-dt),roof=r.inTube||sea.roofAhead(r.x,r.z,r.vx,r.vz)||r.tube<.5;
+        if(q&&roof&&Math.hypot(q[1]-r.x,q[2]-r.z)<13){
+          const stroke=r.pumpStroke||0,energy=clamp(pumpAssist),w=rampControl.pocketTrim;
+          const gx=q[3]+clamp((q[1]+stroke*(rampControl.pocketOffset??.35)-r.x)*7,-8,8);
+          const zlead=energy*(rampControl.pocketLead??.5);
+          desiredVx+=(gx-desiredVx)*w;
+          r.vz+=clamp((q[2]+zlead-r.z)*24+(q[4]+energy*(rampControl.pocketSpeed??1)-r.vz)*4,-32,32)*w*dt;
         }
       }
       const safeVx=desiredVx>0?desiredVx*(1-.83*wallDrag):desiredVx;
@@ -777,7 +804,13 @@
       if (!r.cue && sea.cfd && !r.inTube && noseShape.side>.32 && r.speed>6) r.cue='RAMP AHEAD — CARVE UP + HOLD LIP';
       if(!r.air&&r.pumpFlash>.05&&!r.lip&&r.inTube&&r.danger<.05)r.cue='PUMP — DRIVE OUT';
       r.openShoulder=!!(sea.data?.trackIncident&&!r.air&&r.tube>.5&&!r.inTube&&water.sx<-.22&&sea.aperture(r.x,r.z)<.30&&sea.terminalFoam(r.x,r.z)<.20&&!sea.roofAhead(r.x,r.z,r.vx,r.vz));
-      if(r.openShoulder&&!r.lip&&r.danger<.05&&!r.surfaceSpinning)r.cue='OPEN SHOULDER — HOLD LIP';
+      if(r.openShoulder&&!r.lip&&r.danger<.05&&!r.surfaceSpinning){
+        if(sea.data?.rampControl?.openShoulderHold&&!r.dryShoulderReady){r.openShoulder=false;r.cue='BUILD SPEED — SHOULDER OPENING';}
+        else r.cue='OPEN SHOULDER — HOLD LIP';
+      }
+      if(sea.data?.rampControl?.openShoulderHold&&r.takeoffBuffered&&!r.dryShoulderReady&&r.danger<.05)
+        r.cue='DRIVE OUT — LIP BUFFERED';
+
       if (!r.cue && r.washDrive>.26) r.cue='SIDEWASH DRIVE';
       if (!r.cue && r.bottomTurn) r.cue='BOTTOM TURN';
       if (!r.cue && r.cutback>.35) r.cue='CUTBACK';

@@ -338,6 +338,14 @@ BreakView.create(el('c'))
     console.error(e);
     if(handoff&&handoff.recording!=='aframe'){retryOriginal();return;}
     if(handoff){el('tag').textContent='Could not load the swell. Tap to retry.';return;}
+    if(e.waveLoad){
+      const url=new URL(location.href);
+      if(!url.searchParams.has('swell')||url.searchParams.get('swell')==='aframe-107'){
+        url.searchParams.set('volume','cfd');url.searchParams.set('big','1');url.searchParams.set('swell','aframe');url.searchParams.set('single','1');
+        el('tag').textContent='Wide swell unavailable; loading original instead.';
+        location.replace(url.href);return;
+      }
+    }
     el('tag').textContent = 'Could not load the break. Check WebGL and refresh.';
     document.querySelector('nav').hidden = true;
   });

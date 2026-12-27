@@ -1,4 +1,5 @@
 const assert=require('node:assert/strict'),T=require('./swell-transition'),C=require('./cfd-wave');
+assert.equal(T.defaultRecording,'aframe-107');assert.deepEqual(T.rotationIds,['aframe-107','aframe-1035']);assert.ok(T.ids.includes('aframe'));
 const store=new Map,storage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)};
 assert.ok(T.lowMemory({width:390,touch:5,ua:'iPhone'}));assert.ok(T.lowMemory({width:1000,memory:4}));assert.equal(T.lowMemory({width:1200,touch:0,memory:8}),false);
 const h=T.make({recording:'aframe-1035',clock:34.2,total:342,wave:1,seed:123,wide:true});

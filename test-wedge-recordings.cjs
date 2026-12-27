@@ -6,6 +6,7 @@ for(const ids of [['aframe'],['aframe','aframe-1035'],['aframe','aframe-1035','a
 assert.throws(()=>CFD.makeRotation([]));assert.throws(()=>CFD.makeRotation(['reef']));
 const read=p=>{const b=zlib.gunzipSync(fs.readFileSync(p));return CFD.decodeBundle(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength));};
 const base=read('wave-assets/cfd/aframe.cfd.gz'),alt=read('wave-assets/cfd/aframe-1035.cfd.gz');assert.deepEqual(base.wall,alt.wall);assert.notDeepEqual(base.frames.map(f=>f.peak),alt.frames.map(f=>f.peak),'variant may not simply relabel the baseline geometry');
+const wide=read('wave-assets/cfd/aframe-107.cfd.gz');assert.deepEqual(wide.wall,base.wall);assert.notDeepEqual(wide.frames.map(f=>f.peak),base.frames.map(f=>f.peak));assert.notDeepEqual(wide.frames.map(f=>f.peak),alt.frames.map(f=>f.peak));assert.ok(new CFD.RecordedOcean(wide).rampGuide,'wide guide fingerprint');
 assert.ok(new CFD.RecordedOcean(base).rampGuide,'base guide fingerprint');assert.ok(new CFD.RecordedOcean(alt).rampGuide,'variant guide fingerprint');
 alt.spawn={...alt.spawn,off:alt.spawn.off+.01};assert.equal(new CFD.RecordedOcean(alt).rampGuide,null,'mismatched physical guide must be rejected');
 console.log('same wedge wall, genuinely different recorded geometry, fingerprint-checked independent guides');

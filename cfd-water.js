@@ -393,7 +393,7 @@ function buildCFDWater(scene,mobile,data,shader){
       else if(ax<xl||ax>xh)continue;
       const cell=j*nx+i;
       for(let k=bins.offsets[cell];k<bins.offsets[cell+1];k++){
-        const q=bins.refs[k],id=q/3;if(marked[id]===stamp)continue;marked[id]=stamp;
+        const q=bins.refs[k]*(bins.stride||1),id=q/3;if(marked[id]===stamp)continue;marked[id]=stamp;
         const a=ix[q]*3,b=ix[q+1]*3,c=ix[q+2]*3;
         if(Math.max(p[a+1],p[b+1],p[c+1])<minY||Math.min(p[a+1],p[b+1],p[c+1])>maxY)continue;
         A.set(p[a],p[a+1],p[a+2]);B.set(p[b],p[b+1],p[b+2]);C.set(p[c],p[c+1],p[c+2]);

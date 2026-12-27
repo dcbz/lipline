@@ -197,6 +197,13 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
     const w=Surf.clamp(1-r.rideTime/.65);
     desired.x+=entryCamera[0]*w;desired.y+=entryCamera[1]*w;
   }
+  // The wide recording's open shoulder can need a little more lateral
+  // lens clearance before the lip pitches. Bias the desired chase,
+  // never hide or bypass the actual liquid occlusion checks.
+  if(aframe&&!phone&&sea.data?.rampControl?.pocketTrim){
+    const w=Surf.clamp(r.rideTime/.55);
+    desired.x+=.18*w;desired.y+=.12*w;
+  }
   const same=previous?.r===r&&previous.stable,old=same?previous.offset:desired.clone();
   const points=anchors?.length?anchors:[subject,V(r.x,r.y+.28,-r.z-.5),V(r.x,r.y+.22,-r.z+.27)];
   const core=points.length>18?[0,1,2,3,8,9,10,11,12,13].map(i=>points[i]):points;
@@ -542,17 +549,18 @@ const BreakView = (() => {
     const options=new URLSearchParams(location.search);
     // The main game opens the tested single physical wedge. Explicit
     // legacy volume/swell options remain available for comparison.
-    if(!options.has('volume')){options.set('volume','cfd');options.set('big','1');options.set('swell','aframe');}
+    if(!options.has('volume')){options.set('volume','cfd');options.set('big','1');options.set('swell',SwellTransition.defaultRecording);}
     const experimental=options.has('volume')&&options.get('volume')!=='legacy',swellMode=options.get('swell'),waveMix=options.get('volume')==='cfd'&&options.get('big')==='1'&&swellMode==='mixed',longSwell=options.get('volume')==='cfd'&&(swellMode==='peel'||swellMode==='peak'||swellMode==='reef'||swellMode==='hollow'||swellMode==='aframe'||waveMix);
     const availableWedgeRecordings=SwellTransition.ids; // Same physical bank; validated recording set.
     const explicitWedge=CFDWave.isWedgeRecording(swellMode||'')&&availableWedgeRecordings.includes(swellMode);
     const wedgeSet=options.get('single')!=='1'&&options.get('volume')==='cfd'&&options.get('big')==='1'&&explicitWedge&&availableWedgeRecordings.length>1;
-    const rotation=wedgeSet?CFDWave.makeRotation(availableWedgeRecordings):null;
-    const navRotation=wedgeSet&&SwellTransition.lowMemory({coarse:mobile,touch:navigator.maxTouchPoints||0,width:innerWidth,memory:navigator.deviceMemory||0,ua:navigator.userAgent});
+    const rotation=wedgeSet?CFDWave.makeRotation(SwellTransition.rotationIds):null;
+    const memoryConstrained=SwellTransition.lowMemory({coarse:mobile,touch:navigator.maxTouchPoints||0,width:innerWidth,memory:navigator.deviceMemory||0,ua:navigator.userAgent});
+    const navRotation=wedgeSet&&memoryConstrained;
     const initialStem=explicitWedge?swellMode:waveMix||swellMode==='aframe'?'aframe':swellMode==='hollow'?'hollow':swellMode==='reef'?'reef':swellMode==='peak'?'peak':swellMode==='peel'?'peel':'bank';
     if(options.get('volume')==='cfd'&&options.get('big')==='1'&&typeof CFDWave!=='undefined')CFDWave.configureScale((initialStem==='hollow'||CFDWave.isWedgeRecording(initialStem))?2.4:longSwell?2.2:1.9);
     const lighting=buildDaylight(renderer,mobile);
-    let volume=options.get('volume')==='cfd'&&typeof CFDWave!=='undefined'?await CFDWave.load(undefined,initialStem,{required:initialStem!=='aframe'&&CFDWave.isWedgeRecording(initialStem),timeout:navRotation&&initialStem!=='aframe'?25000:45000}):experimental&&options.get('volume')!=='shell'&&typeof UnifiedWave!=='undefined'?await UnifiedWave.load():experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
+    let volume=options.get('volume')==='cfd'&&typeof CFDWave!=='undefined'?await CFDWave.load(undefined,initialStem,{required:initialStem!=='aframe'&&CFDWave.isWedgeRecording(initialStem),timeout:navRotation&&options.has('resume')&&initialStem!=='aframe'?25000:45000,compactStream:memoryConstrained}).catch(e=>{e.waveLoad=true;throw e;}):experimental&&options.get('volume')!=='shell'&&typeof UnifiedWave!=='undefined'?await UnifiedWave.load():experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
     await coast(scene,{cfd:options.get('volume')==='cfd',wall:volume?.wall});
     if(volume?.kind==='cfd'){CFDWave.activate(volume);if(CFDWave.scale>1.3&&typeof CFDFoam!=='undefined')CFDFoam.build(volume);await CFDWave.warmContacts(volume);}
     if(volume?.kind==='union')UnifiedWave.activate(volume);

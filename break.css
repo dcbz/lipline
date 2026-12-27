@@ -447,3 +447,14 @@ a {
 .has-touch #btnLip{width:74px;height:74px;bottom:calc(var(--bottom) + 9px);right:calc(var(--right) + 94px);}
 .has-touch #gauge{bottom:calc(var(--bottom) + 172px);}
 @media (pointer:coarse){#btnLip{width:74px;height:74px;bottom:calc(var(--bottom) + 9px);}}
+
+/* The floating analog stick is still anchored wherever the thumb lands.
+   Quietly mark its default touch area so a first-time rider can find it. */
+#joyGuide {position:fixed;left:calc(var(--left) + 12px);bottom:calc(var(--bottom) + 7px);width:86px;height:86px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:2px;border:1px solid #d7ffff75;border-radius:50%;background:#03213542;color:#e9ffffc9;pointer-events:none;font-size:12px;line-height:1.05;letter-spacing:.03em;}
+#joyGuide span:first-child,#joyGuide span:last-child{font-size:17px;line-height:1;}
+#joyGuide.armed {border-color:#fcf583ab;color:#fcf583;background:#152d4280;}
+@media (orientation:landscape){#joyGuide{bottom:calc(var(--bottom) + 42px);}}
+@media (max-width:350px){#joyGuide{width:74px;height:74px;font-size:11px;}}
+/* Hybrid pointer devices need the same two-thumb vertical separation. */
+.has-touch #btnLegs{bottom:calc(var(--bottom) + 97px);right:calc(var(--right) + 17px);}
+@media (orientation:portrait){.has-touch #btnLegs{right:calc(var(--right) + 12px);}}

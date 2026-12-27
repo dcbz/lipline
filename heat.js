@@ -1,4 +1,5 @@
 const el = (id) => document.getElementById(id);
+const touchHUD=typeof navigator!=='undefined'&&(navigator.maxTouchPoints>0||(typeof matchMedia==='function'&&matchMedia('(pointer: coarse)').matches));
 if(typeof navigator!=='undefined'&&navigator.maxTouchPoints>0)document.documentElement.classList.add('has-touch');
 const keys = new Set(),
   tg = { active: false, x: 0, y: 0, id: -1 },
@@ -193,21 +194,29 @@ function hud(r) {
   el('timer').textContent = '00:' + String(Math.ceil(clock)).padStart(2, '0');
   el('power').style.clipPath = 'inset(0 ' + (100 - 100 * r.boost) + '% 0 0)';
   const msg = el('centerMsg');
+  const guide = el('joyGuide');
+  if(guide){guide.hidden=tg.active||!!r.air||!!r.crash||r.phase==='wash'||!!waveEnd;
+    guide.classList.toggle('armed', input.lipHeld&&!r.air);}
   msg.textContent = waveEnd ? 'NEXT WAVE' : r.crash ? r.cue||'WIPEOUT' : r.flash ? r.event : r.cue;
   msg.classList.toggle('ready', r.ramp >= 0 && !r.air);
   const lipButton=el('btnLip');
   lipButton.classList.toggle('ready',r.ramp>=0||(r.air>0&&(!r.airTrick||r.airTrick==='roll'&&!r.trickDone)));
   lipButton.classList.toggle('air',r.air>0);
-  lipButton.classList.toggle('armed',!r.air&&r.lip>0);
+  lipButton.classList.toggle('armed',!r.air&&(r.lip>0||input.lipHeld));
   lipButton.setAttribute('aria-label',r.air?'Air trick':'Hold LIP to arm ramp release');
   lipButton.setAttribute('aria-pressed',String(input.lipHeld));
   lipButton.textContent=r.air&&r.airTrick==='invert'&&!r.invertReleased?'RELEASE':
     r.air&&r.airTrick==='roll'&&!r.trickDone?'ARS':
-    r.air?(input.downFace?'ROLL':input.back?'BACKFLIP':input.steer<-.32?'FWD 360':input.steer>.32?'REV 360':'INVERT'):r.lip>0?'ARMED':'LIP';
+    r.air?(input.downFace?'ROLL':input.back?'BACKFLIP':input.steer<-.32?'FWD 360':input.steer>.32?'REV 360':'INVERT'):r.lip>0||input.lipHeld?'ARMED':'LIP';
   el('btnGo').textContent=r.phase==='paddle'?'PADDLE':'GO';
   // Give the player a stable, actionable instruction after dropping in.
   if(!waveEnd&&!r.crash&&!r.air&&!r.flash&&r.phase==='ride'&&!r.cue)
     msg.textContent=r.inTube?(r.openBarrel===false?'EXIT CLOSING — DRIVE OUT':'BARREL — HOLD YOUR LINE'):'CARVE UP + HOLD LIP FOR AIR';
+  if(touchHUD&&!waveEnd&&!r.crash&&!r.air&&!r.flash&&r.phase==='ride'){
+    if(input.lipHeld&&r.rampAssisting)msg.textContent='HOLD DOWN — RAMP AHEAD';
+    else if(/^(LIP ARMED|HOLD LIP|RAMP AHEAD|CARVE UP|CLOSEOUT RAMP)/.test(msg.textContent)&&!r.rampAssisting)msg.textContent=input.lipHeld?'PULL STICK DOWN':'HOLD LIP + PULL DOWN';
+  }
+  if(r.takeoffBuffered&&!r.crash&&!r.air)msg.textContent=r.phase==='ride'?'HOLD — SETTING THE RAIL':'HOLD — CATCHING WAVE';
   const available=!r.crash&&(!r.phase||r.phase==='ride');
   const legButton=el('btnLegs');
   legButton.textContent=r.air?(r.airTrick==='roll'&&!r.trickDone?'ARS':'ROLL'):'FINS';

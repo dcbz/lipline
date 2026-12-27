@@ -231,6 +231,33 @@
     r.cue = '';
     r.ramp = -1; r.rampType = '';r.rampApproach=false;
     if(r.crash){tumble(r,dt);return;}
+    // The board must first catch the swell and settle onto the steepening
+    // face. A player holding the controls while paddling should not arm
+    // a premature lip release or turn up into the approaching crest.
+    // Keep the physical paddle/drop and allow held input after a brief
+    // supported planing entry, rather than forcing the player to re-tap.
+    r.takeoffBuffered=false;
+    if(r.fullRide&&sea.data?.trackIncident&&!r.air){
+      if(r.phase==='paddle'||r.phase==='drop'){
+        r.takeoffBuffered=!!(c.lipHeld||c.lip);
+        r.entryDrive=!!c.up;
+        r.lip=0; c={up:!!c.up,dive:!!c.dive};
+      }else if(r.phase==='ride'&&r.rideTime<.20){
+        r.takeoffBuffered=!!(c.lipHeld||c.lip);
+        r.lip=0;c={};
+      }else if(r.phase==='ride'&&r.rideTime<.50&&c.up&&(c.lipHeld||c.lip)){
+        // With extra paddle/GO thrust, the early face is reached faster.
+        // Continue planing into the actual ramp approach instead of
+        // spending the loaded rail command on the breaking takeoff lip.
+        r.takeoffBuffered=true;
+        r.lip=0;c={up:!!r.entryDrive,boost:!!r.entryDrive&&!!c.boost};
+      }else if(r.phase==='ride'&&c.lipHeld&&!c.lip&&!(c.back||c.railAnalog<-.25||c.steer<-.25)){
+        // Readiness alone must not disable neutral rail/escape support.
+        // Keep ordinary trim until the held button is paired with a
+        // deliberate climb, including when GO is also being held.
+        r.lip=0;c={...c,lipHeld:false};
+      }
+    }
     if(c.lip)r.lip=r.air?.55:1.85;
     // A release request is armed while held, with grace after letting go.
     // LIP cannot itself supply lift or steer the board: launch still

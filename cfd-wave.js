@@ -133,7 +133,12 @@ const CFDWave=(()=>{
     }
     return data;
   }
-  function frameAt(data,time){const t=time/TIME,frames=data.frames;let lo=0,hi=frames.length-1;while(hi-lo>1){const mid=(hi+lo)>>1;if(frames[mid].time<t)lo=mid;else hi=mid;}return Math.abs(frames[lo].time-t)<=Math.abs(frames[hi].time-t)?frames[lo]:frames[hi];}
+  function framePair(data,time){
+    const t=time/TIME,frames=data.frames;let lo=0,hi=frames.length-1;
+    while(hi-lo>1){const mid=(hi+lo)>>1;if(frames[mid].time<t)lo=mid;else hi=mid;}
+    const a=frames[lo],b=frames[hi];return {a,b,k:clamp((t-a.time)/Math.max(1e-6,b.time-a.time))};
+  }
+  function frameAt(data,time){const {a,b,k}=framePair(data,time);return k<=.5?a:b;}
   function rowAt(data,f,z){let u=clamp((rawZ(z)-data.bounds[2])/data.dz,0,f.rows.length-1.00001),i=Math.floor(u),t=u-i,b=f.rows[i+1],a=f.rows[i],out={};for(const k in a)out[k]=mix(a[k],b[k],t);return out}
   function field(data,f,x,z,arr){
     const [x0,x1,z0,z1]=data.bounds,[nx,nz]=data.supportGrid;
@@ -200,14 +205,33 @@ const CFDWave=(()=>{
     finished(x,z){return this.time>(this.data.frames.at(-1).time*TIME+.06)||rawZ(z)>this.data.bounds[3]+.25||rawX(x)>this.data.bounds[1]+.25;}
     aperture(x,z){return outside(this.data,x,z)>.01?0:(contactExact(this.data,this.frame,x,z)?.aperture??field(this.data,this.frame,x,z,this.frame.aperture))}
     row(z){return rowAt(this.data,this.frame,z)}
+    controlRidge(z,time=this.time){
+      const {a,b,k}=framePair(this.data,time);
+      return worldX(mix(rowAt(this.data,a,z).highX,rowAt(this.data,b,z).highX,k))-1.0;
+    }
     ridge(z){return worldX(this.row(z).highX)-1.0}
+    rideHeight(x,z){
+      // The recorded mesh is exact at each saved instant. Between those
+      // instants interpolate the contacted lower skin, not the roof.
+      // Never smooth across a plunging lip/topology change or far outside
+      // the drawn water: the board remains within its physical footprint.
+      const exact=this.height(x,z),{a,b,k}=framePair(this.data,this.time);
+      const ca=contactExact(this.data,a,x,z),cb=contactExact(this.data,b,x,z);
+      if(!ca||!cb||Math.abs(ca.lower-cb.lower)>.65||Math.abs(ca.aperture-cb.aperture)>1.2)return exact;
+      return clamp(mix(ca.lower,cb.lower,k),exact-.14,exact+.14);
+    }
     liquidContact(z){return 1.0}
-    crestRate(z,vz){
-      // Derivative of the physical highline from neighbouring saved frames.
+    crestRate(z,vz,intent=1){
+      // Keep the measured crest-relative line, blend its velocity over
+      // adjacent saved instants to avoid reacting to a single row switch.
       const curr=this.frame.frame,ii=this.data.frames.indexOf(this.frame),lo=this.data.frames[Math.max(0,ii-1)],hi=this.data.frames[Math.min(this.data.frames.length-1,ii+1)],dt=(hi.time-lo.time)*TIME;
-      const speed=dt>0?(rowAt(this.data,hi,z).highX-rowAt(this.data,lo,z).highX)*S/dt:0;
-      const dz=(this.ridge(z+.4)-this.ridge(z-.4))/.8;
-      return clamp(speed+dz*vz,-10*Math.sqrt(this.waveScale),11.5*Math.sqrt(this.waveScale));
+      const speed0=dt>0?(rowAt(this.data,hi,z).highX-rowAt(this.data,lo,z).highX)*S/dt:0;
+      const dz0=(this.ridge(z+.4)-this.ridge(z-.4))/.8;
+      const h=.11,t0=Math.max(0,this.time-h),t1=Math.min(this.data.frames.at(-1).time*TIME,this.time+h);
+      const speed=(this.controlRidge(z,t1)-this.controlRidge(z,t0))/Math.max(.02,t1-t0);
+      const dz=(this.controlRidge(z+.55)-this.controlRidge(z-.55))/1.10;
+      const blend=.65-.55*clamp(intent/.65);
+      return clamp(mix(speed0+dz0*vz,speed+dz*vz,blend),-10*Math.sqrt(this.waveScale),11.5*Math.sqrt(this.waveScale));
     }
     terminalFoam(x,z){
       return foamAt(this.data,this.row(z),x,z);

@@ -172,6 +172,11 @@ function controls() {
   const axis = v => Math.sign(v) * Line.clamp((Math.abs(v) - 0.12) / 0.88);
   const analog = tg.active ? axis(tg.x) : performance.now() - mouseAt < 500 ? axis(mouse) : 0;
   input.steer = (input.rt ? 1 : 0) - (input.lf ? 1 : 0) || analog;
+  // A small vertical thumb movement loads the rail gently, rather than
+  // switching straight from neutral to full climb/drop at 13 pixels.
+  // Full deflection retains the original responsive bottom turn.
+  const v=tg.active?axis(tg.y):0;
+  input.railAnalog=tg.active?(v>0?-.90*v:-.50*v):null;
   input.downFace = down('KeyW', 'ArrowUp') || tg.y < -0.26;
   input.up = input.downFace || go;
   input.back = down('KeyS', 'ArrowDown') || tg.y > 0.26;

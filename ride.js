@@ -116,7 +116,7 @@
       // catches a wave, so a new player isn't stranded in a tutorial.
       const vx=brake?.40:1.55+.80*drive, vz=brake?.50:1.75+.70*drive;
       r.vx+=(vx-r.vx)*Math.min(1,dt*3);r.vz+=(vz-r.vz)*Math.min(1,dt*3);
-      r.x+=r.vx*dt;r.z+=r.vz*dt;r.y=sea.height(r.x,r.z);r.speed=Math.hypot(r.vx,r.vz);
+      r.x+=r.vx*dt;r.z+=r.vz*dt;r.y=sea.rideHeight?sea.rideHeight(r.x,r.z):sea.height(r.x,r.z);r.speed=Math.hypot(r.vx,r.vz);
       const next=sea.lip(r.z),off=r.x-next.x;
       if(off<4.35*ds&&next.h>.72&&water.sx<-.09&&!brake){
         r.phase='drop';r.phaseTime=0;r.lineTarget=clamp(off,2.9*ds,4.8*ds);r.cue='DROP IN';
@@ -130,7 +130,7 @@
       r.vx+=(desired-r.vx)*Math.min(1,dt*8);
       r.x+=r.vx*dt;r.z+=r.vz*dt;
       const crest=sea.lip(r.z);
-      if(!sea.cfd)r.x=Math.max(r.x,crest.x+crest.contact+.40);r.y=sea.height(r.x,r.z);r.speed=r.vz;
+      if(!sea.cfd)r.x=Math.max(r.x,crest.x+crest.contact+.40);r.y=sea.rideHeight?sea.rideHeight(r.x,r.z):sea.height(r.x,r.z);r.speed=r.vz;
       if(r.phaseTime>(sea.cfd?.30*vs:.65)){r.phase='ride';r.phaseTime=0;r.lineTarget=clamp(r.x-crest.x,crest.contact+.5,7.5*ds);r.cue='RIDE THE WEDGE';r.dropCharge=.58;}
     }
   }
@@ -213,7 +213,7 @@
       // Let go and the board holds that line relative to the peeling crest.
       const g = 9.81 / (1 + water.sx ** 2 + water.sz ** 2);
       const steer = r.lean;
-      const requested = Math.abs(steer) > 0.12 ? steer : (c.back ? -0.90 : c.downFace ? 0.50 : 0);
+      const requested = Math.abs(steer) > 0.12 ? steer : (sea.cfd&&c.railAnalog!=null?c.railAnalog:c.back ? -0.90 : c.downFace ? 0.50 : 0);
       // Grounded fins and loaded rails build angular momentum. Lifting
       // the legs reduces the resisting moment from the fins.
       if (!r.surfaceSpinning && r.legs < .55)
@@ -257,7 +257,7 @@
       const intent = r.surfaceSpinning ? 0 : requested * (1 - .38 * r.legs);
       // Drop-to-bottom energy is retained in the board; pressure on the
       // inside rail redirects that speed up the face/down the line.
-      const crestV0=sea.crestRate(r.z,r.vz);
+      const crestV0=sea.crestRate(r.z,r.vz,Math.abs(intent));
       const descent=Math.max(0,-water.sx*(r.vx-crestV0));
       r.dropCharge=clamp(r.dropCharge+dt*(descent*.85-.19));
       const bottomAmount=clamp((-intent-.18)/.65)*clamp((off-lipLine+.35)/1.15)*clamp((9.6*ds-off)/(1.5*ds));
@@ -313,11 +313,15 @@
       r.speed = clamp(r.speed + az * dt, 0, 13.4*vs);
       const vzTarget=r.speed*(1-1.32*r.cutback);
       r.vz += (vzTarget-r.vz)*Math.min(1,dt*8);
-      const crestV = sea.crestRate(r.z, r.vz);
+      const crestV = sea.crestRate(r.z, r.vz,Math.abs(intent));
       const railIntent=guardedClimb?0:intent;
       const relativeV=clamp((r.lineTarget-off)*(4.1+r.bottomDrive*2.4)+railIntent*(1.1+r.bottomDrive*1.4+r.cutback*.7+commitUp*1.5),-7.6*vs,5.6*vs);
       const desiredVx=crestV+relativeV;
-      const ax = (desiredVx - r.vx) * (7.4+4.0*r.bottomDrive+2*r.cutback) - g * water.sx * 0.12 + 0.07 * water.ux;
+      const rawAx = (desiredVx - r.vx) * (7.4+4.0*r.bottomDrive+2*r.cutback) - g * water.sx * 0.12 + 0.07 * water.ux;
+      // Finite rail authority: the body and board have inertia even
+      // when a recorded crest changes direction in one frame.
+      const authority=(30+70*clamp(Math.abs(intent)/.65))*vs;
+      const ax=sea.cfd?clamp(rawAx,-authority,authority):rawAx;
       r.vx = clamp(r.vx + ax * dt, -10.0, sea.cfd?11.3*vs:7.3);
       if(backwardRecovery){
         // Landing backwards bleeds speed and slides with the foam instead
@@ -604,7 +608,7 @@
         if (r.air < 0.18) {
           // The board never cleared the lip; stay on the face, don't tunnel
           // beneath the surface or award a zero-length aerial.
-          r.y = surface;
+          r.y = surface;r.cfdGround=surface;
           r.height = r.air = r.roll = r.angle = r.vy = r.airPitch = r.airYaw = r.airStyle = r.airPop = 0;
           r.airTrick='';r.invertStage='';r.trickDone=false;
           r.cool = 0.25;
@@ -625,7 +629,7 @@
         const name=completed?({invert:'INVERT',forward:'AIR FORWARD 360',reverse:'AIR REVERSE 360',roll:'BARREL ROLL',backflip:'BACKFLIP',ars:'ARS'})[r.airTrick]:(r.airType==='closeout'?'AIR':r.airType==='lip'?'LIP AIR':'WEDGE AIR');
         const points=completed?({invert:440,forward:460,reverse:480,roll:410,backflip:650,ars:780})[r.airTrick]:0;
         award((r.airType==='closeout'?'CLOSEOUT ':'')+name,Math.round(r.air*410)+points);
-        r.y = surface;
+        r.y = surface;r.cfdGround=surface;
         r.lineTarget = clamp(landingOff,sea.lip(r.z).contact,foamLanding?9.7:6.05);
         r.vx*=.45;r.danger=0;
         r.height = r.air = r.roll = r.angle = r.vy = r.airPitch = r.airYaw = r.airStyle = r.airPop = 0;
@@ -641,8 +645,8 @@
         r.boost = clamp(r.boost + 0.26);
       }
     } else {
-      if(sea.cfd&&surface-r.y>.65){beginWipeout(r,'CAUGHT BY THE LIP');return;}
-      r.y=surface;
+      if(sea.cfd&&surface-(r.cfdGround??r.y)>.65){beginWipeout(r,'CAUGHT BY THE LIP');return;}
+      r.cfdGround=surface;r.y=sea.rideHeight?sea.rideHeight(r.x,r.z):surface;
     }
     r.points += dt * r.speed * (r.inTube ? 14 : 2.8);
   }

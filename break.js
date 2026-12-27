@@ -366,7 +366,7 @@ const BreakView = (() => {
       const a = r.sea.sample(r.x, r.z);
       const snap = prev !== r;
       prev = r;
-      const ease = snap ? 1 : 1 - Math.exp(-11 * dt);
+      const ease = snap ? 1 : 1 - Math.exp(-(r.sea.cfd&&!r.air?6.8:11) * dt);
       const turn = trimHeading(r);
       const slash = Math.sin(r.bank * Math.PI * 2) * (r.vx < 0 ? -1 : 1);
       const facing=turn+(r.surfaceAngle||0);

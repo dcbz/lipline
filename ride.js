@@ -452,14 +452,14 @@
       if(!approach&&r.lip>0&&!r.surfaceSpinning&&!r.cool&&!r.air){
         r.cue=off<lipLine+.55?'DROP THEN CARVE UP':'LIP ARMED — CARVE LEFT / DOWN';
       }
-      const lost = ((!r.backflipRecovery&&!r.closeoutLanded&&r.closeout<(r.fullRide?.63:.8))&&(off < (sea.cfd?-.65:lipLine-.18) || off > (r.fullRide?8.85:10)*ds)) || r.speed < 4.6 || r.x > WALL - 1;
+      const lost = ((!r.backflipRecovery&&!r.closeoutLanded&&r.closeout<(r.fullRide?.63:.8))&&(off < (sea.cfd?-.65:lipLine-.18) || off > (r.fullRide?8.85:10)*ds)) || r.speed < 4.6 || (!sea.cfd&&r.x > WALL - 1);
       r.danger = clamp(r.danger + dt * (lost ? 1.65 : -2.3));
       if (!r.cue && r.washDrive>.26) r.cue='SIDEWASH DRIVE';
       if (!r.cue && r.bottomTurn) r.cue='BOTTOM TURN';
       if (!r.cue && r.cutback>.35) r.cue='CUTBACK';
       if (!r.cue && !r.surfaceSpinning && !r.spinCooldown && Math.abs(r.carveEnergy) > .29 && r.speed > 5.8) r.cue = 'LIFT FINS TO SPIN';
       if (r.danger > 0.05) r.cue = off > 5 ? '←  CUT BACK' : 'DRIVE OUT  →';
-      if (r.danger >= 1 || r.contactHold>(r.fullRide?.49:.72) || r.x > WALL - 0.55) {
+      if (r.danger >= 1 || r.contactHold>(r.fullRide?.49:.72) || (!sea.cfd&&r.x > WALL - 0.55)) {
         beginWipeout(r,r.contactHold>.48?'CAUGHT BY THE LIP':r.x>WALL-.55?'HIT THE BREAKWALL':'LOST THE RAIL');
         return;
       }
@@ -513,6 +513,9 @@
     r.x += r.vx * dt;
     r.z += r.vz * dt;
     if(sea.cfd&&sea.hitsBreakwall(r.x,r.z)){beginWipeout(r,'HIT THE BREAKWALL');return;}
+    if(sea.cfd&&!r.air&&r.fullRide&&r.x>WALL-.85){
+      r.phase='wash';r.phaseTime=0;r.closeoutLanded=true;return;
+    }
     // Resolve the moving crest contact every physics tick. A prone board
     // cannot travel across the roof of the barrel: either ride the highline,
     // release into the air, or be caught by the pitching lip.

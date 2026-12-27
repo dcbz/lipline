@@ -213,6 +213,11 @@ function coast(scene,options={}) {
       for(let i=0;i<5;i++)put(box,x-w*.5-.91,by+.43,z+d*.78*(i/4-.5),.055,.84,.055,0xdedbd0);
     }
   }
+  // Legacy procedural ocean reflected from a shore-parallel wall.
+  // CFD uses a different, measured reflecting wall at z=-6 below.
+  // Keeping the legacy masonry in CFD mode made the incident main swell
+  // visually crash into another wall instead of running onto the beach.
+  if(!options.cfd){
   for (let row = 0; row < 7; row++) {
     for (let z = -20; z < 220;) {
       const len = 1.3 + random() * 2.9;
@@ -249,6 +254,7 @@ function coast(scene,options={}) {
     put(leaf,21,4.2,z,3.2,1.65,3.1,0x6b7746,random());
   }
   for (let i = 0; i < 3; i++) put(box, 17.1, 5.06 + i * 0.41, 97, 0.076, 0.061, 235, 0xfde8bb);
+  }
   // The CFD tank has a real cross-shore reflecting breakwall at
   // z=-6 m in simulation coordinates, unlike the older shore-parallel
   // wall. Put the water-facing rock face at that exact world boundary.
@@ -267,7 +273,7 @@ function coast(scene,options={}) {
     for(let row=0;row<2;row++)put(box,(lo+hi)/2,2.65+row*.35,wallZ-1.2,hi-lo,.068,.065,0xe6d9c5);
   }
 
-  for (let z=7; z<207; z+=10+random()*7) house(25+random()*3,4.4,z,6.0+random()*5);
+  if(!options.cfd)for (let z=7; z<207; z+=10+random()*7) house(25+random()*3,4.4,z,6.0+random()*5);
   // A continuous coastal headland, not individual boulders in rows.
   // Cross sections share strip vertices; sandstone shelves rise out of
   // a pale pocket beach into a green cap with neighbourhood behind.
@@ -288,6 +294,39 @@ function coast(scene,options={}) {
   const beachMaterial=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.88,side:THREE.DoubleSide,map:stone.map,bumpMap:stone.bumpMap,bumpScale:.035});
   const capMaterial=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1,side:THREE.DoubleSide,map:stone.map,bumpMap:stone.bumpMap,bumpScale:.11});
   pbr(cliffMaterial,'cliff',1.18);pbr(beachMaterial,'sand',.55);
+  // Shoreline is x≈15 in the physics coordinate system. The incident
+  // swell travels +x and z follows the beach, away from the cross-shore
+  // rock wall. A continuous sloping sand beach makes that direction
+  // unambiguous, including when the phone camera looks down the line.
+  const shoreX=z=>15.0+.22*Math.sin(z*.047)+.10*Math.sin(z*.15);
+  if(options.cfd){
+    const vertices=[],colors=[],uv=[],indices=[],groups=[[],[]];
+    const sections=[[-.55,-.19],[.10,.035],[.8,.13],[2,.28],[4,.54],[7,.82],[10,1.08],[13,1.37],[17,1.86],[21,2.27],[28,3.05],[44,3.6]];
+    const rows=221,cols=sections.length;
+    for(let i=0;i<rows;i++){
+      const z=-25+i*1.25,edge=shoreX(z);
+      for(let j=0;j<cols;j++){
+        const [dx,dy]=sections[j],rise=clamp(dx/16);
+        const x=edge+dx,y=dy+rise*(.17*Math.sin(z*.11+dx*.24)+.11*Math.sin(z*.33));
+        vertices.push(x,y,-z);uv.push(x*.17,z*.17);
+        const dry=clamp((dx+.3)/4.1),grass=clamp((dx-12)/9);
+        const c=new THREE.Color(0xbba989).lerp(new THREE.Color(0xffe9c0),dry).lerp(new THREE.Color(0x8fa369),grass);
+        c.multiplyScalar(.93+.10*noise(z*.15,dx*.35));colors.push(c.r,c.g,c.b);
+        if(i<rows-1&&j<cols-1){const k=i*cols+j;groups[j<8?0:1].push(k,k+1,k+cols,k+1,k+cols+1,k+cols);}
+      }
+    }
+    const g=new THREE.BufferGeometry();
+    g.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+    g.setIndex(groups.flat());g.addGroup(0,groups[0].length,0);g.addGroup(groups[0].length,groups[1].length,1);g.computeVertexNormals();
+    const beach=new THREE.Mesh(g,[beachMaterial,capMaterial]);beach.name='Shoreward sandy beach (+x)';scene.add(beach);
+    for(let z=1;z<220;z+=4.5+random()*2){
+      bush(shoreX(z)+15.8,1.68,z,.7+random()*.8);
+      if(random()<.38)tree(shoreX(z)+19.5,2.1,z,3.8+random()*5);
+      if(random()<.28)house(shoreX(z)+26,2.8,z,5+random()*4);
+      if(random()<.18)put(cliff,shoreX(z)+11.5,1.16,z,.6+random(),.4+random()*.45,.7+random(),0xc6b39a,random()*5);
+    }
+  }
+
   function terrain(layer){
     const near=layer===0,nx=near?241:101,sub=near?5:1,nz=near?12*sub+1:15,lo=-210,hi=105;
     const pos=[],cols=[],uv=[],stripIndices=[[],[],[]];
@@ -370,6 +409,20 @@ function coast(scene,options={}) {
     const mesh=new THREE.Mesh(g,mat);mesh.name='Distant shoreline wash';mesh.renderOrder=1;scene.add(mesh);
     scene.userData.shoreline=mat;
   }
+  if(options.cfd){
+    const p=[],uv=[],ix=[],n=221;
+    for(let i=0;i<n;i++){
+      const z=-25+i*1.25,x=shoreX(z);
+      for(let j=0;j<5;j++){
+        const f=j/4; p.push(x-.75+f*1.45,.026+f*.12,-z);uv.push(z,f);
+        if(i<n-1&&j<4){const k=i*5+j;ix.push(k,k+1,k+5,k+1,k+6,k+5);}
+      }
+    }
+    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(ix);
+    const mat=scene.userData.shoreline.clone();mat.uniforms.time=scene.userData.shoreline.uniforms.time;
+    const wash=new THREE.Mesh(g,mat);wash.name='Shoreward swash (+x)';wash.renderOrder=1;scene.add(wash);
+  }
+
   for(let x=-163;x<53;x+=3.9){
     const z=coastline(x),h=terrainHeight(x);
     if(random()<.56){

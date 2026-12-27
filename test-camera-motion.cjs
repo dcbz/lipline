@@ -5,7 +5,7 @@ for(const [f,e] of [['rider-human.js',''],['cfd-wave.js','this.cfd=CFDWave'],['c
 if(process.env.SCALE)env.cfd.configureScale(Number(process.env.SCALE));
 const b=require('zlib').gunzipSync(fs.readFileSync(process.env.PACKED||'wave-assets/cfd/bank.cfd.gz')),data=env.cfd.decodeBundle(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength));
 let stats={frames:0,dry:0,core:0,cone:0,mouth:0,ground:0,maxGroundDelta:0,maxXJump:0,launches:0,landings:0,maxLaunchDelta:0};
-for(const [t,z,off] of data.bounds[3]>11?[[.15,2,6]]:[[.66,-1.5,6.5]]){
+for(const [t,z,off] of process.env.PEAK?[[.30,-1,7]]:data.bounds[3]>11?[[.15,2,6]]:[[.66,-1.5,6.5]]){
  for(const mode of ['neutral','escape']){
   const r=Line.startRide('wedge',0,1);env.cfd.bindRide(r,data,{t,z,off});let prev=null,air=false,priorX=r.x;const scene=new THREE.Scene(),w=env.water(scene,true,data),rig=env.rig(scene);
   for(let i=0;i<520;i++){

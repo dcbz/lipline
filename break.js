@@ -235,6 +235,15 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
     p.y=Math.max(p.y,shelf.top+.55,sea.height(p.x,-p.z)+.55);
     o.copy(p).sub(anchor);best={p,o,target:targetFor(o),clear:false,hidden:visible(p,core)};
   }
+  // Do not relocate farther than needed: a camera still in dry air
+  // can take the shorter, clear intermediate step toward the exit.
+  if(same){
+    const distance=best.o.distanceTo(old),limit=Math.max(.045,dt*10.2);
+    if(distance>limit){
+      const o=old.clone().lerp(best.o,limit/distance),p=o.clone().add(anchor),target=targetFor(o);
+      if(legal(p)&&coneOK(p,target))best={p,o,target,clear:true,hidden:visible(p,core)};
+    }
+  }
   const p=best.p,o=best.o;
   let target=best.target;
   // Fixed lens, aim softly follows relative shoulder framing, not the
@@ -394,11 +403,12 @@ const BreakView = (() => {
     const rim = new THREE.DirectionalLight(0xffdec0, 0.51);
     rim.position.set(-4, 5, 3);
     scene.add(rim);
-    const options=new URLSearchParams(location.search),experimental=options.has('volume'),swellMode=options.get('swell'),waveMix=options.get('volume')==='cfd'&&options.get('big')==='1'&&swellMode==='mixed',longSwell=options.get('volume')==='cfd'&&(swellMode==='peel'||waveMix);
+    const options=new URLSearchParams(location.search),experimental=options.has('volume'),swellMode=options.get('swell'),waveMix=options.get('volume')==='cfd'&&options.get('big')==='1'&&swellMode==='mixed',longSwell=options.get('volume')==='cfd'&&(swellMode==='peel'||swellMode==='peak'||waveMix);
+    const initialStem=waveMix||swellMode==='peak'?'peak':swellMode==='peel'?'peel':'bank';
     if(options.get('volume')==='cfd'&&options.get('big')==='1'&&typeof CFDWave!=='undefined')CFDWave.configureScale(longSwell?2.2:1.9);
     await coast(scene,{cfd:options.get('volume')==='cfd'});
     const lighting=buildDaylight(renderer,mobile);
-    let volume=options.get('volume')==='cfd'&&typeof CFDWave!=='undefined'?await CFDWave.load(undefined,longSwell?'peel':'bank'):experimental&&options.get('volume')!=='shell'&&typeof UnifiedWave!=='undefined'?await UnifiedWave.load():experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
+    let volume=options.get('volume')==='cfd'&&typeof CFDWave!=='undefined'?await CFDWave.load(undefined,initialStem):experimental&&options.get('volume')!=='shell'&&typeof UnifiedWave!=='undefined'?await UnifiedWave.load():experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
     if(volume?.kind==='cfd'){CFDWave.activate(volume);if(CFDWave.scale>1.3&&typeof CFDFoam!=='undefined')CFDFoam.build(volume);}
     if(volume?.kind==='union')UnifiedWave.activate(volume);
     let surface = buildWater(scene, mobile, volume);
@@ -427,8 +437,8 @@ const BreakView = (() => {
       bank = 0,
       yaw = 0,
       chase = null;
-    let stem=longSwell?'peel':'bank',prefetch=null;
-    const queue=()=>{if(waveMix){const next=stem==='peel'?'bank':'peel';prefetch=CFDWave.fetchSwell(undefined,next,true).catch(e=>{console.warn('Next swell unavailable',e);return null;});}};
+    let stem=initialStem,prefetch=null;
+    const queue=()=>{if(waveMix){const next=stem==='peak'?'peel':'peak';prefetch=CFDWave.fetchSwell(undefined,next,true).catch(e=>{console.warn('Next swell unavailable',e);return null;});}};
     const draw=(r, dt, menu) => {
       if(volume?.kind==='cfd'&&!r.sea.cfd)CFDWave.bindRide(r,volume);
       t += dt;
@@ -518,12 +528,12 @@ const BreakView = (() => {
     };
     if(waveMix)draw.nextSwell=async()=>{
       const asset=await prefetch;if(!asset){prefetch=null;return false;}
-      const next=stem==='peel'?'bank':'peel';
+      const next=stem==='peak'?'peel':'peak';
       // Decode while the current data is valid, then atomically swap.
       // Only the one active decoded archive remains after this returns.
       let incoming;try{incoming=await CFDWave.openSwell(asset);CFDFoam.build(incoming);}
       catch(e){console.warn('Could not decode next swell',e);prefetch=null;return false;}
-      surface.dispose();CFDWave.configureScale(next==='peel'?2.2:1.9);
+      surface.dispose();CFDWave.configureScale(next==='bank'?1.9:2.2);
       volume=incoming;CFDWave.activate(incoming);surface=buildWater(scene,mobile,volume);
       stem=next;prev=null;chase=null;prefetch=null;return true;
     };

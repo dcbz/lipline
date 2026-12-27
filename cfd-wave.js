@@ -46,10 +46,10 @@ const CFDWave=(()=>{
   async function fetchSwell(base='wave-assets/cfd/',stem='bank',withMotion=true){
     const motion=withMotion?fetch(base+stem+'-motion.gz?v=cfd41').then(async r=>{if(!r.ok)throw Error('Missing CFD motion');return r.arrayBuffer();}).catch(e=>{console.warn('CFD motion unavailable',e);return null;}):Promise.resolve(null);
     const r=await fetch(base+stem+'.cfd.gz?v=cfd41');if(!r.ok)throw Error('Missing recorded CFD wave');
-    return {bytes:await r.arrayBuffer(),motion:await motion};
+    return {bytes:await r.arrayBuffer(),motion:await motion,stem};
   }
   async function openSwell(asset){
-    const data=decodeBundle(await unpack(asset.bytes));
+    const data=decodeBundle(await unpack(asset.bytes));data.swell=asset.stem;
     if(asset.motion)decodeMotion(await unpack(asset.motion),data);
     return data;
   }
@@ -293,9 +293,9 @@ const CFDWave=(()=>{
   function bindRide(r,data=source,options={}){
     if(!data||r.sea.cfd)return r;const sea=new RecordedOcean(data,r.seed);
     r.sea=sea;r.spot=sea.spot;
-    const big=S>1.3,long=data.bounds[3]>11;
-    sea.advance((options.t??(long?.15:big?.66:.70))*TIME);r.z=worldZ(options.z??(long?2:big?-1.5:-1.0));
-    r.x=sea.ridge(r.z)+(r.fullRide?(options.off??(long?6:big?6.5:6.4)):2.7);r.lineTarget=r.x-sea.ridge(r.z);r.y=sea.height(r.x,r.z);
+    const big=S>1.3,long=data.bounds[3]>11,peak=data.swell==='peak';
+    sea.advance((options.t??(peak?.30:long?.15:big?.66:.70))*TIME);r.z=worldZ(options.z??(peak?-1:long?2:big?-1.5:-1.0));
+    r.x=sea.ridge(r.z)+(r.fullRide?(options.off??(peak?7:long?6:big?6.5:6.4)):2.7);r.lineTarget=r.x-sea.ridge(r.z);r.y=sea.height(r.x,r.z);
     if(r.fullRide){r.speed=2.4;r.vz=2.0;r.vx=1.0;}
     return r;
   }

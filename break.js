@@ -187,11 +187,11 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
 function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
   const V=(x,y,z)=>new THREE.Vector3(x,y,z),sea=r.sea,phone=aspect<1;
   const anchor=V(r.x,r.y,-r.z),subject=V(r.x,r.y+.35,-r.z);
-  const same=previous?.r===r&&previous.stable,old=same?previous.offset:V(1.05,1.10,phone?2.85:2.55);
+  const same=previous?.r===r&&previous.stable,old=same?previous.offset:V(sea.data?.bounds[3]>25?1.8:1.05,sea.data?.bounds[3]>25?0.9:1.10,phone?(sea.data?.bounds[3]>25?3.05:2.85):2.55);
   const points=anchors?.length?anchors:[subject,V(r.x,r.y+.28,-r.z-.5),V(r.x,r.y+.22,-r.z+.27)];
   const core=points.length>18?[0,1,2,3,8,9,10,11,12,13].map(i=>points[i]):points;
   const ahead=V(r.x+.1,sea.height(r.x+.1,r.z+4.3)+.6,-r.z-4.3);
-  const desired=V(1.05,1.10,phone?2.85:2.55);
+  const desired=V(sea.data?.bounds[3]>25?1.8:1.05,sea.data?.bounds[3]>25?0.9:1.10,phone?(sea.data?.bounds[3]>25?3.05:2.85):2.55);
   // Separate gently from the falling lip as the actual air pocket closes.
   const aperture=sea.aperture(r.x,r.z);
   const squeeze=r.inTube?Surf.clamp((2.3-aperture)/1.5):0;
@@ -403,8 +403,8 @@ const BreakView = (() => {
     const rim = new THREE.DirectionalLight(0xffdec0, 0.51);
     rim.position.set(-4, 5, 3);
     scene.add(rim);
-    const options=new URLSearchParams(location.search),experimental=options.has('volume'),swellMode=options.get('swell'),waveMix=options.get('volume')==='cfd'&&options.get('big')==='1'&&swellMode==='mixed',longSwell=options.get('volume')==='cfd'&&(swellMode==='peel'||swellMode==='peak'||waveMix);
-    const initialStem=waveMix||swellMode==='peak'?'peak':swellMode==='peel'?'peel':'bank';
+    const options=new URLSearchParams(location.search),experimental=options.has('volume'),swellMode=options.get('swell'),waveMix=options.get('volume')==='cfd'&&options.get('big')==='1'&&swellMode==='mixed',longSwell=options.get('volume')==='cfd'&&(swellMode==='peel'||swellMode==='peak'||swellMode==='reef'||waveMix);
+    const initialStem=waveMix||swellMode==='reef'?'reef':swellMode==='peak'?'peak':swellMode==='peel'?'peel':'bank';
     if(options.get('volume')==='cfd'&&options.get('big')==='1'&&typeof CFDWave!=='undefined')CFDWave.configureScale(longSwell?2.2:1.9);
     await coast(scene,{cfd:options.get('volume')==='cfd'});
     const lighting=buildDaylight(renderer,mobile);
@@ -438,7 +438,7 @@ const BreakView = (() => {
       yaw = 0,
       chase = null;
     let stem=initialStem,prefetch=null;
-    const queue=()=>{if(waveMix){const next=stem==='peak'?'peel':'peak';prefetch=CFDWave.fetchSwell(undefined,next,true).catch(e=>{console.warn('Next swell unavailable',e);return null;});}};
+    const queue=()=>{if(waveMix){const next=stem==='reef'?'peak':'reef';prefetch=CFDWave.fetchSwell(undefined,next,true).catch(e=>{console.warn('Next swell unavailable',e);return null;});}};
     const draw=(r, dt, menu) => {
       if(volume?.kind==='cfd'&&!r.sea.cfd)CFDWave.bindRide(r,volume);
       t += dt;
@@ -502,7 +502,7 @@ const BreakView = (() => {
           // rider together, rather than panning away from the larger wave.
           const p=r.sea.frame.peak,fx=(r.x+CFDWave.worldX(p[0]))*.5,fz=(r.z+CFDWave.worldZ(p[2]))*.5;
           camera.fov=camera.aspect<1?66:57;camera.updateProjectionMatrix();
-          camera.position.set(fx+1.5,camera.aspect<1?(r.sea.data.bounds[3]>11?42:31):(r.sea.data.bounds[3]>11?34:25),-fz+5);
+          camera.position.set(fx+1.5,r.sea.data.bounds[3]>25?(camera.aspect<1?57:47):camera.aspect<1?(r.sea.data.bounds[3]>11?42:31):(r.sea.data.bounds[3]>11?34:25),-fz+5);
           camera.lookAt(fx,.5,-fz);
         }else{
           camera.position.set(r.x + 8, 16, -r.z + 6);
@@ -528,7 +528,7 @@ const BreakView = (() => {
     };
     if(waveMix)draw.nextSwell=async()=>{
       const asset=await prefetch;if(!asset){prefetch=null;return false;}
-      const next=stem==='peak'?'peel':'peak';
+      const next=stem==='reef'?'peak':'reef';
       // Decode while the current data is valid, then atomically swap.
       // Only the one active decoded archive remains after this returns.
       let incoming;try{incoming=await CFDWave.openSwell(asset);CFDFoam.build(incoming);}

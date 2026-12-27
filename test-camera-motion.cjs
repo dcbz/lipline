@@ -5,12 +5,12 @@ for(const [f,e] of [['rider-human.js',''],['cfd-wave.js','this.cfd=CFDWave'],['c
 if(process.env.SCALE)env.cfd.configureScale(Number(process.env.SCALE));
 const b=require('zlib').gunzipSync(fs.readFileSync(process.env.PACKED||'wave-assets/cfd/bank.cfd.gz')),data=env.cfd.decodeBundle(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength));
 let stats={frames:0,dry:0,core:0,cone:0,mouth:0,ground:0,maxGroundDelta:0,maxXJump:0,launches:0,landings:0,maxLaunchDelta:0};
-for(const [t,z,off] of process.env.PEAK?[[.30,-1,7]]:data.bounds[3]>11?[[.15,2,6]]:[[.66,-1.5,6.5]]){
+for(const [t,z,off] of process.env.REEF?[[.05,-3,7]]:process.env.PEAK?[[.30,-1,7]]:data.bounds[3]>11?[[.15,2,6]]:[[.66,-1.5,6.5]]){
  for(const mode of ['neutral','escape']){
   const r=Line.startRide('wedge',0,1);env.cfd.bindRide(r,data,{t,z,off});let prev=null,air=false,priorX=r.x;const scene=new THREE.Scene(),w=env.water(scene,true,data),rig=env.rig(scene);
-  for(let i=0;i<520;i++){
+  for(let i=0;i<(process.env.REEF?950:520);i++){
    const c={up:false,steer:0};
-   if(r.phase==='ride'&&mode==='escape'){const t=r.rideTime;c.up=t>=.8;c.boost=c.up;c.downFace=t>=.8&&t<1.3;c.back=t>=1.3;c.lipHeld=t>=1.3;}
+   if(r.phase==='ride'&&mode==='escape'){const t=r.rideTime;const escape=process.env.REEF?3.9:.8,climb=process.env.REEF?4.4:1.3;c.up=t>=escape;c.boost=c.up;c.downFace=t>=escape&&t<climb;c.back=t>=climb;c.lipHeld=t>=climb;}
    Line.step(r,c,1/90);
    stats.maxXJump=Math.max(stats.maxXJump,Math.abs(r.x-priorX));priorX=r.x;
    if(r.air&&!air){air=true;stats.launches++;const d=r.launchDiagnostics;assert.ok(d.frame!==undefined&&d.contactRise>2.65&&d.aperture<.6&&Math.abs(d.height-d.priorY)<.35);

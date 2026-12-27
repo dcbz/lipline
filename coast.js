@@ -259,7 +259,7 @@ function coast(scene,options={}) {
   // z=-6 m in simulation coordinates, unlike the older shore-parallel
   // wall. Put the water-facing rock face at that exact world boundary.
   if(options.cfd&&typeof CFDWave!=='undefined'){
-    const wallZ=CFDWave.worldZ(-6),lo=CFDWave.scale>1.3?Math.min(-29,CFDWave.worldX(-10.6)):CFDWave.worldX(-10.6),hi=16.5;
+    const wallZ=CFDWave.worldZ(-6),lo=CFDWave.scale>1.3?Math.min(-36,CFDWave.worldX(-13.75)):CFDWave.worldX(-10.6),hi=16.5;
     for(let row=0;row<4;row++)for(let x=lo+row*.35;x<hi;){
       const len=1.55+random()*1.6,d=2.2+row*.16;
       put(block,x+len*.5,row*.79-.66,wallZ-d*.5-.035,len-.04,.78,d,

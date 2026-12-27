@@ -211,7 +211,7 @@ function hud(r) {
   el('btnGo').textContent=r.phase==='paddle'?'PADDLE':'GO';
   // Give the player a stable, actionable instruction after dropping in.
   if(!waveEnd&&!r.crash&&!r.air&&!r.flash&&r.phase==='ride'&&!r.cue)
-    msg.textContent=r.inTube?(r.openBarrel===false?'EXIT CLOSING — DRIVE OUT':'BARREL — HOLD YOUR LINE'):'CARVE UP + HOLD LIP FOR AIR';
+    msg.textContent=r.inTube?(r.openBarrel===false?'EXIT CLOSING — DRIVE OUT':(touchHUD?'BARREL — PUMP UP / DOWN':'BARREL — PUMP W / S')):'CARVE UP + HOLD LIP FOR AIR';
   if(touchHUD&&!waveEnd&&!r.crash&&!r.air&&!r.flash&&r.phase==='ride'){
     if(input.lipHeld&&r.rampAssisting)msg.textContent='HOLD DOWN — RAMP AHEAD';
     else if(/^(LIP ARMED|HOLD LIP|RAMP AHEAD|CARVE UP|CLOSEOUT RAMP)/.test(msg.textContent)&&!r.rampAssisting)msg.textContent=input.lipHeld?'PULL STICK DOWN':'HOLD LIP + PULL DOWN';

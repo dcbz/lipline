@@ -374,6 +374,28 @@
       // inside rail redirects that speed up the face/down the line.
       const crestV0=sea.crestRate(r.z,r.vz,Math.abs(intent));
       const descent=Math.max(0,-water.sx*(r.vx-crestV0));
+      // Bodyboard pumping is a loaded down-face stroke followed by an
+      // up-face rail change. Relative descent and the measured rising
+      // face under a loaded rail supply work; tapping on flat water or
+      // holding a single rail does not generate repeated speed.
+      // Release the stored energy over time into downline planing speed.
+      if(sea.data?.trackIncident&&r.fullRide&&!sea.disablePump){
+        const axis=c.railAnalog!=null?c.railAnalog:c.downFace?.5:c.back?-.9:0;
+        const stroke=!r.lip&&!r.surfaceSpinning&&!r.groundLost&&r.legs<.45&&r.duck<.2?(axis>.22?1:axis<-.30?-1:0):0;
+        const onFace=water.sx<-.13&&r.speed>7&&off>lipLine+.2;
+        r.pumpEnergy=Math.max(0,(r.pumpEnergy||0)*Math.exp(-dt*.60));
+        if(stroke!==r.pumpStroke){
+          if(stroke===-1&&r.pumpStroke===1&&r.pumpStrokeAge>.11&&r.pumpStrokeAge<.92&&r.pumpDrop>.035){
+            const gain=clamp(r.pumpDrop*10,0,1.8);
+            r.pumpEnergy=clamp(r.pumpEnergy+gain,0,2.6);r.pumps=(r.pumps||0)+1;r.pumpFlash=.45;
+          }
+          r.pumpStroke=stroke;r.pumpStrokeAge=0;r.pumpDrop=0;
+        }
+        r.pumpStrokeAge=(r.pumpStrokeAge||0)+dt;
+        if(stroke===1&&onFace&&r.pumpStrokeAge<.92)r.pumpDrop=Math.min(.35,(r.pumpDrop||0)+(descent+.55*Math.max(0,water.st)*clamp(-water.sx/.35))*dt);
+        r.pumpFlash=Math.max(0,(r.pumpFlash||0)-dt);
+      }
+
       r.dropCharge=clamp(r.dropCharge+dt*(descent*.85-.19));
       const bottomAmount=clamp((-intent-.18)/.65)*clamp((off-lipLine+.35)/1.15)*clamp((9.6*ds-off)/(1.5*ds));
       const bend=bottomAmount*(.54+.46*r.dropCharge);
@@ -445,8 +467,10 @@
         const closing=clamp((nowGap-future)/1.8)*clamp((3.8-nowGap)/1.8);
         if(nowGap>.8&&!r.lip)targetSpeed+=closing*clamp(positiveFlow*.65,0,1.8)*(1-clamp(Math.abs(requested)/.65));
       }
+      const pumpAssist=sea.data?.trackIncident?clamp((r.pumpEnergy||0)/1.4):0;
+      targetSpeed+=pumpAssist*4.5*(1-r.cutback);
       const az = (targetSpeed - r.speed) * 2.65 - g * water.sz * 0.23;
-      r.speed = clamp(r.speed + az * dt, 0, 13.4*vs);
+      r.speed = clamp(r.speed + az * dt, 0, (13.4+.6*pumpAssist)*vs);
       const vzTarget=r.speed*(1-1.32*r.cutback);
       r.vz += (vzTarget-r.vz)*Math.min(1,dt*8);
       const commitment=sea.cfd?clamp(Math.abs(intent)/.80):1;
@@ -537,11 +561,35 @@
           r.vz+=correctionZ*dt*mix;
         }
       }
+      // Pumping under a pitching roof should drive toward the actual
+      // forward-connected pocket, not force a climb through its roof.
+      // The recorded corridor is a bounded trim correction, never a
+      // speed teleport or a new surface/launch trigger.
+      const pumpOpen=pumpAssist>.08&&r.tube>.5&&!r.inTube&&water.sx<-.18&&sea.aperture(r.x,r.z)<.30&&sea.terminalFoam(r.x,r.z)<.20&&!sea.roofAhead(r.x,r.z,r.vx,r.vz);
+      r.pumpExitTime=pumpOpen?(r.pumpExitTime||0)+dt:0;
+      if(r.pumpExitTime>.12)r.pumpEscaped=true;
+      // A brief zero-aperture frame under a folding lip is not yet an
+      // open shoulder. Keep momentum aligned until a real dry exit is
+      // sustained, then hand full trim authority back to the rider.
+      if(pumpAssist>.08&&!r.surfaceSpinning&&(r.inTube||guardedClimb||r.pumpStroke&&r.rideTime<1.0||r.tube>.5&&!r.pumpEscaped&&r.rideTime<3.35)){
+        const q=sea.rampGuideAt?.(sea.time-dt);
+        if(q&&Math.hypot(q[1]-r.x,q[2]-r.z)<16){
+          const squeeze=r.inTube?clamp((3.0-sea.aperture(r.x,r.z))/1.5):0;
+          const weight=clamp(.32+.55*pumpAssist+.30*squeeze,0,.94);
+          const strokeOffset=r.lip?0:(r.pumpStroke||0)*(.15+.17*(1-squeeze));
+          const guidedX=q[3]+clamp((q[1]+strokeOffset-r.x)*7,-8,8);
+          desiredVx+=(guidedX-desiredVx)*weight;
+          r.vz+=clamp((q[2]-r.z)*23+(q[4]-r.vz)*2.4,-30,26)*weight*dt;
+        }
+      }
       const safeVx=desiredVx>0?desiredVx*(1-.83*wallDrag):desiredVx;
       const rawAx = (safeVx - r.vx) * (7.4+4.0*r.bottomDrive+2*r.cutback) - g * water.sx * 0.12 + 0.07 * water.ux;
       // Finite rail authority: the body and board have inertia even
       // when a recorded crest changes direction in one frame.
-      const authority=(10+90*clamp(Math.abs(intent)/.80))*vs;
+      // A loaded rail retains lateral authority for a short time after
+      // a pump, letting a rider trim out without holding the LIP button.
+      const pumpRail=pumpAssist>.08&&!r.pumpEscaped&&r.tube>.5?pumpAssist*.73:0;
+      const authority=(10+90*clamp(Math.max(Math.abs(intent),pumpRail)/.80))*vs;
       const ax=sea.cfd?clamp(rawAx,-authority,authority):rawAx;
       r.vx = clamp(r.vx + ax * dt, -10.0, sea.cfd?11.3*vs:7.3);
       if(backwardRecovery){
@@ -715,6 +763,9 @@
       r.danger = clamp(r.danger + dt * (lost ? 1.65 : -2.3));
       if (!r.cue && sea.cfd && r.inTube && (!r.openBarrel||sea.aperture(r.x,r.z)<1.4)) r.cue='BARREL CLOSING — DRIVE OUT';
       if (!r.cue && sea.cfd && !r.inTube && noseShape.side>.32 && r.speed>6) r.cue='RAMP AHEAD — CARVE UP + HOLD LIP';
+      if(!r.air&&r.pumpFlash>.05&&!r.lip&&r.inTube&&r.danger<.05)r.cue='PUMP — DRIVE OUT';
+      r.openShoulder=!!(sea.data?.trackIncident&&!r.air&&r.tube>.5&&!r.inTube&&water.sx<-.22&&sea.aperture(r.x,r.z)<.30&&sea.terminalFoam(r.x,r.z)<.20&&!sea.roofAhead(r.x,r.z,r.vx,r.vz));
+      if(r.openShoulder&&!r.lip&&r.danger<.05&&!r.surfaceSpinning)r.cue='OPEN SHOULDER — HOLD LIP';
       if (!r.cue && r.washDrive>.26) r.cue='SIDEWASH DRIVE';
       if (!r.cue && r.bottomTurn) r.cue='BOTTOM TURN';
       if (!r.cue && r.cutback>.35) r.cue='CUTBACK';

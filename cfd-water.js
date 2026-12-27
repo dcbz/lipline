@@ -67,6 +67,54 @@ function buildCFDWater(scene,mobile,data,shader){
       .replace('flow2*vec2(7.2,9.4)','flow2*vec2(7.2,9.4)*alongStretch')
       .replace('vec3 color=mix(water,reflectedLight,.022+.56*fres);','water+=vec3(.004,.036,.029)*max(vInner,vPocket*.52)*(.6+.4*lightThrough);vec3 color=mix(water,reflectedLight,.022+.56*fres);');
  }
+ // On the deeply folded physical hollow, a height-derived 2D flow
+ // coordinate has a seam whenever the lower and upper contact switch
+ // branches. Use continuous world-space volume noise instead: water
+ // detail is evaluated on the 3D surface and cannot stretch across
+ // that seam. The recorded horizontal velocity still advects the ripples.
+ if(data.swell==='hollow'&&smoothMotion&&optical){
+   shader.fragmentShader=shader.fragmentShader.replace('vec3 skyReflection(vec3 ray){', `
+   float hash3(vec3 q){
+     q=fract(q*.1031);q+=dot(q,q.yzx+33.33);
+     return fract((q.x+q.y)*q.z);
+   }
+   vec4 volumeGrad(vec3 q){
+     vec3 i=floor(q),f=fract(q),u=f*f*(3.-2.*f),du=6.*f*(1.-f);
+     float a=hash3(i),b=hash3(i+vec3(1,0,0)),c=hash3(i+vec3(0,1,0)),d=hash3(i+vec3(1,1,0));
+     float e=hash3(i+vec3(0,0,1)),g=hash3(i+vec3(1,0,1)),h=hash3(i+vec3(0,1,1)),j=hash3(i+vec3(1,1,1));
+     float l=mix(mix(a,b,u.x),mix(c,d,u.x),u.y),k=mix(mix(e,g,u.x),mix(h,j,u.x),u.y);
+     return vec4(mix(l,k,u.z),
+       du.x*mix(mix(b-a,d-c,u.y),mix(g-e,j-h,u.y),u.z),
+       du.y*mix(mix(c-a,d-b,u.x),mix(h-e,j-g,u.x),u.z),
+       du.z*(k-l));
+   }
+   vec3 skyReflection(vec3 ray){`);
+   const from=shader.fragmentShader.indexOf('vec2 uv=vFlow-advection*phase*1.12;');
+   const to=shader.fragmentShader.indexOf('vec3 sun=normalize',from);
+   if(from>=0&&to>from)shader.fragmentShader=shader.fragmentShader.slice(0,from)+`
+     vec3 drift=vec3(advection.x,-.25-vSurf.y*.58,-advection.y);
+     vec3 q1=p-drift*phase*.84, q2=p-drift*phase2*.84+vec3(.48,.24,-.36);
+     // Crossfade two advected continuous samples; alongline stretching
+     // is modest and uses the local captured reflected flow.
+     vec3 axis=vec3(1.08,1.10,1.-.24*current.b);
+     vec4 w=mix(volumeGrad(q1*.62*axis),volumeGrad(q2*.62*axis),blendFlow);
+     vec4 m=mix(volumeGrad(q1*2.12*axis),volumeGrad(q2*2.12*axis),blendFlow);
+     vec4 s=mix(volumeGrad(q1*5.7*axis),volumeGrad(q2*5.7*axis),blendFlow);
+     vec3 wide=vec3(w.x,w.yz),mid=vec3(m.x,m.yz),small=vec3(s.x,s.yz);
+     // Project the continuous gradient into the measured local tangent
+     // plane. No discontinuous UV derivatives or stretched bands.
+     float pix=max(length(dFdx(p)),length(dFdy(p)));
+     vec3 grad=.10*w.yzw*axis+.115*m.yzw*axis*nearFade*(1.-smoothstep(.10,.32,pix))+
+       .045*s.yzw*axis*nearFade*(1.-smoothstep(.035,.14,pix));
+     grad-=norm*dot(norm,grad);
+     vec3 N=normalize(norm+grad);
+   `+shader.fragmentShader.slice(to);
+   // Foam remains a different, advected physical field; its detailed
+   // bubble pattern uses world coordinates and no height-field seam.
+   // The original foam shader uses the flow variables later; restore
+   // only the world-based coordinate for that separate visual channel.
+   shader.fragmentShader=shader.fragmentShader.replace('vec3 sun=normalize','vec2 uv=vec2(p.x+.25*p.y,-p.z)-velocity*phase*.8;vec2 uv2=vec2(p.x+.25*p.y,-p.z)-velocity*phase2*.8+vec2(.48,.36);vec3 sun=normalize');
+ }
  const initialFlow=shader.uniforms.flowMap.value;
  const mesh=new THREE.Mesh(new THREE.BufferGeometry(),shader);mesh.frustumCulled=false;scene.add(mesh);
  const mat=shader.clone();mat.uniforms=shader.uniforms;mat.polygonOffset=smoothMotion;mat.polygonOffsetFactor=1;mat.polygonOffsetUnits=2;

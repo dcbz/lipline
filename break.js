@@ -187,11 +187,14 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
 function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
   const V=(x,y,z)=>new THREE.Vector3(x,y,z),sea=r.sea,phone=aspect<1;
   const anchor=V(r.x,r.y,-r.z),subject=V(r.x,r.y+.35,-r.z);
-  const same=previous?.r===r&&previous.stable,old=same?previous.offset:V(sea.data?.bounds[3]>25?1.8:1.05,sea.data?.bounds[3]>25?0.9:1.10,phone?(sea.data?.bounds[3]>25?3.05:2.85):2.55);
+  const long=sea.data?.bounds[3]>25, hollow=sea.data?.swell==='hollow';
+  const desired=V(hollow?Surf.clamp(1.5-1.45*Math.sin(yaw),.42,2.3):long?1.8:1.05,
+    hollow?1.04:long?.9:1.10,hollow?3.65:phone?(long?3.05:2.85):2.55);
+  const same=previous?.r===r&&previous.stable,old=same?previous.offset:desired.clone();
   const points=anchors?.length?anchors:[subject,V(r.x,r.y+.28,-r.z-.5),V(r.x,r.y+.22,-r.z+.27)];
   const core=points.length>18?[0,1,2,3,8,9,10,11,12,13].map(i=>points[i]):points;
   const ahead=V(r.x+.1,sea.height(r.x+.1,r.z+4.3)+.6,-r.z-4.3);
-  const desired=V(sea.data?.bounds[3]>25?1.8:1.05,sea.data?.bounds[3]>25?0.9:1.10,phone?(sea.data?.bounds[3]>25?3.05:2.85):2.55);
+
   // Separate gently from the falling lip as the actual air pocket closes.
   const aperture=sea.aperture(r.x,r.z);
   const squeeze=r.inTube?Surf.clamp((2.3-aperture)/1.5):0;
@@ -199,7 +202,18 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
   const alpha=1-Math.exp(-Math.max(.001,dt)*3.0);
   const preferred=old.clone().lerp(desired,alpha);
   const legal=p=>p.x<14.35&&surface.dry(p);
-  const targetFor=o=>V(r.x-o.x*2.25/Math.max(1.7,o.z)*.78,r.y+.68,-r.z-2.25);
+  const targetFor=o=>{
+    const lookZ=r.z+2.25,subjectX=r.x-o.x*2.25/Math.max(1.7,o.z)*.78;
+    if(!hollow)return V(subjectX,r.y+.68,-lookZ);
+    // Read a real air aperture ahead, not the fixed world axis. Blend
+    // toward it only when the body-sized gap exists and the path is dry.
+    const pocket=surface.pocketAt?.(lookZ);
+    const has=r.inTube&&pocket?.width>1.5&&pocket.roof-pocket.floor>1.2;
+    const aim=has?Surf.clamp(pocket.x,subjectX-1.2,subjectX+1.2):subjectX;
+    const height=has?Surf.clamp(pocket.floor+(pocket.roof-pocket.floor)*.38,r.y+.35,r.y+1.7):r.y+.68;
+    const weight=phone?.27:.52;
+    return V(subjectX+(aim-subjectX)*weight,(r.y+.68)*(1-weight)+height*weight,-lookZ);
+  };
   const coneOK=(p,target)=>{
     const dir=target.clone().sub(p).normalize(),right=V(dir.z,0,-dir.x).normalize(),up=right.clone().cross(dir).normalize(),end=p.clone().addScaledVector(dir,.32);
     return [[0,0],[-.17,0],[.17,0],[0,.13],[0,-.13]].every(([a,b])=>!surface.rayBlocked(p,end.clone().addScaledVector(right,a).addScaledVector(up,b),null,.008));
@@ -246,6 +260,26 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
   }
   const p=best.p,o=best.o;
   let target=best.target;
+  const lens=phone?(hollow?82:79):(hollow?67:63);
+  if(hollow){
+    const view=new THREE.PerspectiveCamera(lens,aspect,.035,600);
+    view.position.copy(p);
+    // Use the entire articulated model, including both fin tips and rail
+    // corners. Move the aim, not the physical rider or the water mesh.
+    for(let i=0;i<3;i++){
+      view.lookAt(target);view.updateMatrixWorld(true);
+      const q=points.map(v=>v.clone().project(view));
+      const lo=Math.min(...q.map(v=>v.x)),hi=Math.max(...q.map(v=>v.x));
+      const low=Math.min(...q.map(v=>v.y)),high=Math.max(...q.map(v=>v.y));
+      const mid=(lo+hi)*.5;
+      const u=phone?Surf.clamp(mid,-.8,.8):Surf.clamp(mid,-.4,.4);
+      const v=low<-.86?low+.86:high>.75?high-.75:0;
+      const scale=p.distanceTo(target)*Math.tan(lens*Math.PI/360);
+      const right=V(1,0,0).applyQuaternion(view.quaternion),up=V(0,1,0).applyQuaternion(view.quaternion);
+      const next=target.clone().addScaledVector(right,u*scale*aspect*.82).addScaledVector(up,v*scale*.9);
+      if(coneOK(p,next))target=next;
+    }
+  }
   // Fixed lens, aim softly follows relative shoulder framing, not the
   // jumping mid-point of each individual barrel cross-section.
   if(same&&previous.targetOffset){
@@ -253,7 +287,7 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
     if(coneOK(p,t))target=t;
   }
   const cone=coneOK(p,target),hidden=visible(p,points),coreHidden=visible(p,core);
-  return {r,stable:true,position:p,target,subject,ahead,fov:phone?79:63,
+  return {r,stable:true,position:p,target,subject,ahead,fov:lens,
     blocked:surface.rayBlocked(p,subject),obstructed:hidden,coreOccluded:coreHidden,visibleOccluded:hidden,coreTotal:coreHidden,
     coneClear:cone,dry:legal(p),fallback:coreHidden>0||hidden>=3,offset:o,targetOffset:target.clone().sub(anchor)};
 }

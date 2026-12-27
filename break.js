@@ -325,10 +325,11 @@ const BreakView = (() => {
     const rim = new THREE.DirectionalLight(0xffdec0, 0.51);
     rim.position.set(-4, 5, 3);
     scene.add(rim);
-    await coast(scene);
-    const lighting=buildDaylight(renderer,mobile);
     const options=new URLSearchParams(location.search),experimental=options.has('volume');
-    const volume=experimental&&options.get('volume')!=='shell'&&typeof UnifiedWave!=='undefined'?await UnifiedWave.load():experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
+    await coast(scene,{cfd:options.get('volume')==='cfd'});
+    const lighting=buildDaylight(renderer,mobile);
+    const volume=options.get('volume')==='cfd'&&typeof CFDWave!=='undefined'?await CFDWave.load():experimental&&options.get('volume')!=='shell'&&typeof UnifiedWave!=='undefined'?await UnifiedWave.load():experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
+    if(volume?.kind==='cfd')CFDWave.activate(volume);
     if(volume?.kind==='union')UnifiedWave.activate(volume);
     const surface = buildWater(scene, mobile, volume);
     const pose = buildSurfer(scene);
@@ -356,6 +357,7 @@ const BreakView = (() => {
       yaw = 0,
       chase = null;
     return (r, dt, menu) => {
+      if(volume?.kind==='cfd'&&!r.sea.cfd)CFDWave.bindRide(r,volume);
       t += dt;
       if(scene.userData.shoreline)scene.userData.shoreline.uniforms.time.value=t;
       const a = r.sea.sample(r.x, r.z);

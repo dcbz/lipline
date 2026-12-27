@@ -49,7 +49,8 @@ function start() {
   clock = 40;
   total = waveEnd = 0;
   state = Line.startRide('wedge',0,1+Math.floor(Math.random()*65534));
-  if(typeof UnifiedWave!=='undefined')UnifiedWave.bindRide(state);
+  if(typeof CFDWave!=='undefined'&&CFDWave.source())CFDWave.bindRide(state);
+  else if(typeof UnifiedWave!=='undefined')UnifiedWave.bindRide(state);
   el('startOverlay').hidden = true;
   el('hud').hidden = false;
   resetControls();
@@ -59,7 +60,8 @@ function nextWave() {
   const wide = state.wide;
   simAccumulator = 0;
   state = Line.startRide('wedge', state.wave + 1,1+((state.seed??state.wave)%65534));
-  if(typeof UnifiedWave!=='undefined')UnifiedWave.bindRide(state);
+  if(typeof CFDWave!=='undefined'&&CFDWave.source())CFDWave.bindRide(state);
+  else if(typeof UnifiedWave!=='undefined')UnifiedWave.bindRide(state);
   state.wide = wide;
   waveEnd = 0;
   lip = legsTap = false;lipPointer=-1;el('btnLip').classList.remove('dn');
@@ -173,7 +175,7 @@ function controls() {
   input.legsTap = legsTap;
 }
 function hud(r) {
-  el('speed').textContent = Math.round(r.speed * 3.6);
+  el('speed').textContent = Math.round((r.sea?.cfd?Math.hypot(r.vx,r.vz):r.speed) * 3.6);
   el('score').textContent = Math.floor(total + r.points).toLocaleString('en-US');
   el('timer').textContent = '00:' + String(Math.ceil(clock)).padStart(2, '0');
   el('power').style.clipPath = 'inset(0 ' + (100 - 100 * r.boost) + '% 0 0)';

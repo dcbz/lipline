@@ -1,0 +1,184 @@
+// Offline CFD recorded-wave playback. All geometry, board support and roof
+// use the same quantized water/air interface. No analytic lip or ramp.
+const CFDWave=(()=>{
+  const clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x)),mix=(a,b,t)=>a+(b-a)*t;
+  const smooth=(a,b,x)=>{let t=clamp((x-a)/(b-a));return t*t*(3-2*t)};
+  const S=1.30, OX=-2, OZ=20, TIME=Math.sqrt(S);
+  const rawX=x=>(x-OX)/S,rawZ=z=>(z-OZ)/S,worldX=x=>OX+x*S,worldZ=z=>OZ+z*S;
+  let source=null;
+  function decode(bytes){
+    const v=new DataView(bytes),n=v.getUint32(0,true),m=v.getUint32(4,true);
+    if(!n||m%3||bytes.byteLength!==8+n*6+m*4)throw Error('Invalid CFD mesh');
+    return {n,p:new Int16Array(bytes,8,n*3),ix:new Uint32Array(bytes.slice(8+n*6))};
+  }
+  function decodeBundle(bytes){
+    const d=new DataView(bytes),magic=d.getUint32(0,false);if(magic!==0x43464431&&magic!==0x43464432)throw Error('Invalid recorded CFD archive');
+    let at=8;const size=d.getUint32(4,true),manifest=JSON.parse(new TextDecoder().decode(bytes.slice(at,at+size)));at+=size;
+    const next=()=>{const n=d.getUint32(at,true);at+=4;let b=bytes.slice(at,at+n);at+=n;if(b.byteLength!==n)throw Error('Truncated CFD archive');return b};
+    const frames=manifest.frames.map(f=>{const q={...f,...decode(next()),support:new Int16Array(next()),aperture:new Uint16Array(next()),velocity:decodeVelocity(next()),top:new Int16Array(next())};if(magic===0x43464432){q.aeration=new Uint8Array(next());q.droplets=new Int16Array(next());if(q.aeration.length!==q.n||q.droplets.length%4)throw Error('Invalid CFD spray channels');}return q;});
+    if(at!==bytes.byteLength)throw Error('Unexpected CFD archive trailing bytes');
+    return prepare({...manifest,frames,kind:'cfd'});
+  }
+  async function load(base='wave-assets/cfd/'){
+    const r=await fetch(base+'bank.cfd.gz');if(!r.ok)throw Error('Missing recorded CFD wave');
+    let bytes=await r.arrayBuffer();
+    const u=new Uint8Array(bytes,0,2);
+    if(u[0]===0x1f&&u[1]===0x8b){
+      if(typeof DecompressionStream==='undefined')throw Error('This browser cannot decompress the recorded wave');
+      bytes=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    }
+    return decodeBundle(bytes);
+  }
+  function decodeVelocity(b){
+    const d=new DataView(b),nx=d.getUint32(0,true),nz=d.getUint32(4,true),x=d.getFloat32(8,true),z=d.getFloat32(12,true),step=d.getFloat32(16,true);
+    if(!nx||!nz||b.byteLength!==20+nx*nz*10)throw Error('Invalid CFD velocity');
+    return {nx,nz,x,z,step,values:new Int16Array(b,20)};
+  }
+  function prepare(data){
+    const [x0,x1,z0,z1]=data.bounds,[nx,nz]=data.supportGrid,dx=(x1-x0)/(nx-1),dz=(z1-z0)/(nz-1);
+    data.dx=dx;data.dz=dz;
+    let previousRows=null,previousTime=null;for(const f of data.frames){
+      if(f.rows){previousRows=f.rows;previousTime=f.time;continue;}
+      let tops=new Float32Array(nz).fill(-20),peakX=new Float32Array(nz),rows=[];
+      // Track the true high surface around the measured principal peak.
+      // No crest-relative shear or independent peak is applied to vertices.
+      for(let i=0;i<f.n;i++){
+        const x=f.p[i*3]*.001,y=f.p[i*3+1]*.001,z=f.p[i*3+2]*.001;
+        if(Math.abs(x-f.peak[0])>4.4)continue;
+        const k=clamp(Math.round((z-z0)/dz),0,nz-1);
+        if(y>tops[k]){tops[k]=y;peakX[k]=x;}
+      }
+      for(let j=0;j<nz;j++){
+        let top=tops[j],peak=peakX[j],start=-1,end=-1,best=0,bestI=0;
+        if(top< -10){const k=j>0?j-1:Math.min(nz-1,j+1);top=tops[k];peak=peakX[k];}
+        for(let i=1;i<nx-1;i++){
+          const x=x0+i*dx,a=f.aperture[j*nx+i]*.001;
+          if(Math.abs(x-peak)>4.5)continue;
+          if(a>best){best=a;bestI=i;}
+          if(a>.85){if(start<0)start=i;end=i;}
+        }
+        const has=start>=0;
+        const highX=has?x0+start*dx:peak+.22;
+        let lower=has?f.support[j*nx+bestI]*.001:f.support[j*nx+clamp(Math.round((highX-x0)/dx),0,nx-1)]*.001;
+        let roof=lower+best;
+        const width=has?(end-start+1)*dx:0;
+        rows.push({top,peak,highX,roof,lower,width,mid:has?x0+(start+end)*.5*dx:highX,ap:best,endX:has?x0+end*dx:highX});
+      }
+      // Two passes with measured-neighbour averaging for stable crest control.
+      for(let pass=0;pass<2;pass++){
+        const old=rows.map(x=>({...x}));
+        for(let j=1;j<nz-1;j++)for(const k of ['highX','peak','top'])rows[j][k]=.25*old[j-1][k]+.5*old[j][k]+.25*old[j+1][k];
+      }
+      for(let j=0;j<nz;j++){
+        const r=rows[j],old=previousRows?.[j];
+        if(old){const stepRatio=(f.time-previousTime)/.0625;r.highX=clamp(r.highX,old.highX-.42*stepRatio,old.highX+.80*stepRatio);}
+        r.maxAp=Math.max(old?.maxAp||0,r.ap);
+        // Track where the actual hanging lip was, then its disappearance.
+        r.impactX=r.ap>.45?r.endX:old?.impactX??r.endX;
+        const collapsing=r.maxAp>.9?smooth(.4,1.25,r.maxAp)*(1-smooth(.22,.85,r.ap)):0;
+        r.closure=Math.max(collapsing,(old?.closure||0)*Math.pow(.96,previousTime===null?1:(f.time-previousTime)/.0625));
+      }
+      f.rows=rows;previousRows=rows;previousTime=f.time;
+    }
+    return data;
+  }
+  function frameAt(data,time){const t=time/TIME,frames=data.frames;let lo=0,hi=frames.length-1;while(hi-lo>1){const mid=(hi+lo)>>1;if(frames[mid].time<t)lo=mid;else hi=mid;}return Math.abs(frames[lo].time-t)<=Math.abs(frames[hi].time-t)?frames[lo]:frames[hi];}
+  function rowAt(data,f,z){let u=clamp((rawZ(z)-data.bounds[2])/data.dz,0,f.rows.length-1.00001),i=Math.floor(u),t=u-i,b=f.rows[i+1],a=f.rows[i],out={};for(const k in a)out[k]=mix(a[k],b[k],t);return out}
+  function field(data,f,x,z,arr){
+    const [x0,x1,z0,z1]=data.bounds,[nx,nz]=data.supportGrid;
+    const q=clamp((rawX(x)-x0)/data.dx,0,nx-1.00001),v=clamp((rawZ(z)-z0)/data.dz,0,nz-1.00001),i=Math.floor(q),j=Math.floor(v),a=q-i,b=v-j,k=j*nx+i;
+    return mix(mix(arr[k],arr[k+1],a),mix(arr[k+nx],arr[k+nx+1],a),b)*.001*S;
+  }
+  function contactExact(data,f,x,z){
+    const X=rawX(x),Z=rawZ(z),[x0,x1,z0,z1]=data.bounds,cell=.32;
+    if(X<=x0||X>=x1||Z<=z0||Z>=z1)return null;
+    if(!f.contactBins){
+      const nx=Math.ceil((x1-x0)/cell),nz=Math.ceil((z1-z0)/cell),bins=Array.from({length:nx*nz},()=>[]),p=f.p,ix=f.ix;
+      for(let i=0;i<ix.length;i+=3){
+        const a=ix[i]*3,b=ix[i+1]*3,c=ix[i+2]*3;
+        const loX=Math.min(p[a],p[b],p[c])*.001,hiX=Math.max(p[a],p[b],p[c])*.001,loZ=Math.min(p[a+2],p[b+2],p[c+2])*.001,hiZ=Math.max(p[a+2],p[b+2],p[c+2])*.001;
+        for(let j=clamp(Math.floor((loZ-z0)/cell),0,nz-1);j<=clamp(Math.floor((hiZ-z0)/cell),0,nz-1);j++)
+          for(let k=clamp(Math.floor((loX-x0)/cell),0,nx-1);k<=clamp(Math.floor((hiX-x0)/cell),0,nx-1);k++)bins[j*nx+k].push(i);
+      }
+      f.contactBins={nx,nz,bins};
+    }
+    if(f.lastContact?.x===x&&f.lastContact?.z===z)return f.lastContact.value;
+    const {nx,nz,bins}=f.contactBins,p=f.p,ix=f.ix;
+    const list=bins[clamp(Math.floor((Z-z0)/cell),0,nz-1)*nx+clamp(Math.floor((X-x0)/cell),0,nx-1)];
+    let lower=Infinity,upper=-Infinity,roof=-Infinity;
+    for(let i of list){
+      const a=ix[i]*3,b=ix[i+1]*3,c=ix[i+2]*3;
+      const ax=p[a]*.001,az=p[a+2]*.001,abx=(p[b]-p[a])*.001,abz=(p[b+2]-p[a+2])*.001,acx=(p[c]-p[a])*.001,acz=(p[c+2]-p[a+2])*.001;
+      const den=abx*acz-abz*acx;if(Math.abs(den)<1e-10)continue;
+      const dx=X-ax,dz=Z-az,t=(dx*acz-dz*acx)/den,u=(abx*dz-abz*dx)/den;
+      if(t<-.00001||u<-.00001||t+u>1.00001)continue;
+      const h=(p[a+1]+t*(p[b+1]-p[a+1])+u*(p[c+1]-p[a+1]))*.001*S;
+      if(den<0){lower=Math.min(lower,h);upper=Math.max(upper,h)}else roof=Math.max(roof,h);
+    }
+    const value=Number.isFinite(lower)?{lower,upper,aperture:Math.max(0,roof-lower)}:null;
+    f.lastContact={x,z,value};return value;
+  }
+  function outside(data,x,z){return Math.max(0,data.bounds[0]-rawX(x),rawX(x)-data.bounds[1],data.bounds[2]-rawZ(z),rawZ(z)-data.bounds[3])*S}
+  function velocity(f,x,z){
+    if(!f.velocity)return {ux:0,uy:0,uz:0,pressure:0};
+    const v=f.velocity,q=clamp((rawX(x)-v.x)/v.step,0,v.nx-1.00001),w=clamp((rawZ(z)-v.z)/v.step,0,v.nz-1.00001),i=Math.floor(q),j=Math.floor(w),a=q-i,b=w-j,k=(j*v.nx+i)*5;
+    const s=n=>mix(mix(v.values[k+n],v.values[k+5+n],a),mix(v.values[k+v.nx*5+n],v.values[k+v.nx*5+5+n],a),b);
+    const decay=1-smooth(0,2,outside({bounds:[-9,8,-5.6,10.5]},x,z));
+    return {ux:s(1)*.001*TIME*decay,uy:s(2)*.001*TIME*decay,uz:s(3)*.001*TIME*decay,pressure:s(4)*10*S};
+  }
+  class RecordedOcean{
+    constructor(data,seed=0){this.data=data;this.seed=seed;this.time=0;this.acc=0;this.cfd=true;this.spot={...Surf.spots.wedge,length:data.frames.at(-1).time*TIME};this.terminalWall=true;this.frame=data.frames[0]}
+    advance(dt){this.time+=dt;this.frame=frameAt(this.data,this.time)}
+    height(x,z){const d=outside(this.data,x,z);return (contactExact(this.data,this.frame,x,z)?.lower??field(this.data,this.frame,x,z,this.frame.support))*(1-smooth(0,4,d))}
+    heightUnderVolume(x,z){return this.height(x,z)}
+    airHeight(x,z){return contactExact(this.data,this.frame,x,z)?.upper??(this.frame.top?field(this.data,this.frame,x,z,this.frame.top)*(1-smooth(0,4,outside(this.data,x,z))):this.height(x,z)+this.aperture(x,z))}
+    hitsBreakwall(x,z){return rawZ(z)<-5.85&&rawX(x)>-10.8&&x<15;}
+    finished(x,z){return this.time>(this.data.frames.at(-1).time*TIME+.06)||rawZ(z)>this.data.bounds[3]+.25||rawX(x)>this.data.bounds[1]+.25;}
+    aperture(x,z){return outside(this.data,x,z)>.01?0:(contactExact(this.data,this.frame,x,z)?.aperture??field(this.data,this.frame,x,z,this.frame.aperture))}
+    row(z){return rowAt(this.data,this.frame,z)}
+    ridge(z){return worldX(this.row(z).highX)-1.0}
+    liquidContact(z){return 1.0}
+    crestRate(z,vz){
+      // Derivative of the physical highline from neighbouring saved frames.
+      const curr=this.frame.frame,ii=this.data.frames.indexOf(this.frame),lo=this.data.frames[Math.max(0,ii-1)],hi=this.data.frames[Math.min(this.data.frames.length-1,ii+1)],dt=(hi.time-lo.time)*TIME;
+      const speed=dt>0?(rowAt(this.data,hi,z).highX-rowAt(this.data,lo,z).highX)*S/dt:0;
+      const dz=(this.ridge(z+.4)-this.ridge(z-.4))/.8;
+      return clamp(speed+dz*vz,-10,11.5);
+    }
+    terminalFoam(x,z){
+      const d=outside(this.data,x,z),row=this.row(z),q=rawX(x)-row.impactX;
+      return row.closure*(smooth(-1.2,.0,q)*(1-smooth(3.0,6.0,q)))*.98*(1-smooth(0,4,d));
+    }
+    lip(z){
+      const row=this.row(z),x=this.ridge(z),h=row.top*S,base=this.height(x+1,z),gap=row.ap*S;
+      const b=clamp(Math.max(smooth(.25,1.2,gap),smooth(.3,1.9,h-base)*.8));
+      const endFoam=row.closure,reach=Math.max(1.5,worldX(row.endX)-x);
+      const flow=velocity(this.frame,x+1,z),wedge=smooth(.05,1.3,Math.max(0,flow.uz))*b;
+      return {x,h,b,reach,wedge,closeout:row.closure,endFoam,contact:1,fall:reach};
+    }
+    sample(x,z){
+      const y=this.height(x,z),left=Math.min(x,Math.max(x-.25,this.ridge(z)+1)),zp=z+.25,zm=z-.25;
+      const sx=clamp((this.height(x+.25,z)-this.height(left,z))/Math.max(.25,x+.25-left),-3,3);
+      const sz=clamp((this.height(Math.max(x,this.ridge(zp)+1),zp)-this.height(Math.max(x,this.ridge(zm)+1),zm))/.5,-3,3);
+      const v=velocity(this.frame,x,z);const rebound=Math.max(0,v.uz)*.30;
+      return {y,sx,sz,st:clamp(v.uy-v.ux*sx-v.uz*sz,-10,12),ux:v.ux,uz:v.uz,sideUx:v.ux,sideUz:v.uz,rebound,white:this.terminalFoam(x,z),pressure:v.pressure};
+    }
+    launchRamp(x,z){const w=this.sample(x,z),off=x-this.ridge(z);const slope=Math.max(0,-w.sx);
+      const clear=this.aperture(x,z),side=clear<.30?clamp(slope*.9,0,2):0;
+      return {height:side,side,end:this.terminalFoam(x,z)>.4?side:0,energy:clamp(slope*.6),peak:off};}
+    roofAhead(x,z,vx,vz){for(const t of [0,.09,.18,.27]){const frame=frameAt(this.data,this.time+t),zz=z+Math.max(0,vz)*t,xx=x+vx*t-.8*t;const a=contactExact(this.data,frame,xx,zz)?.aperture??field(this.data,frame,xx,zz,frame.aperture);if(a>.65)return true;}return false;}
+    preferredLine(z){const row=this.row(z);return row.ap>.8?clamp(worldX(row.mid)-this.ridge(z),1.05,5.2):2.15;}
+    tubeAt(x,z){return this.aperture(x,z)>.65}
+  }
+  function bindRide(r,data=source,options={}){
+    if(!data||r.sea.cfd)return r;const sea=new RecordedOcean(data,r.seed);
+    r.sea=sea;r.spot=sea.spot;
+    sea.advance((options.t??0.70)*TIME);r.z=worldZ(options.z??-1.0);
+    r.x=sea.ridge(r.z)+(r.fullRide?(options.off??6.4):2.7);r.lineTarget=r.x-sea.ridge(r.z);r.y=sea.height(r.x,r.z);
+    if(r.fullRide){r.speed=2.4;r.vz=2.0;r.vx=1.0;}
+    return r;
+  }
+  function activate(data){source=prepare(data)}
+  return {load,prepare,decode,decodeBundle,decodeVelocity,activate,bindRide,RecordedOcean,frameAt,worldX,worldZ,rawX,rawZ,scale:S,timeScale:TIME,field,outside,velocity,source:()=>source};
+})();
+if(typeof module==='object')module.exports=CFDWave;

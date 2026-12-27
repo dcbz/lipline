@@ -1,4 +1,4 @@
-function coast(scene) {
+function coast(scene,options={}) {
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(450, 36, 16),
     new THREE.ShaderMaterial({
@@ -249,6 +249,24 @@ function coast(scene) {
     put(leaf,21,4.2,z,3.2,1.65,3.1,0x6b7746,random());
   }
   for (let i = 0; i < 3; i++) put(box, 17.1, 5.06 + i * 0.41, 97, 0.076, 0.061, 235, 0xfde8bb);
+  // The CFD tank has a real cross-shore reflecting breakwall at
+  // z=-6 m in simulation coordinates, unlike the older shore-parallel
+  // wall. Put the water-facing rock face at that exact world boundary.
+  if(options.cfd&&typeof CFDWave!=='undefined'){
+    const wallZ=CFDWave.worldZ(-6),lo=CFDWave.worldX(-10.6),hi=16.5;
+    for(let row=0;row<4;row++)for(let x=lo+row*.35;x<hi;){
+      const len=1.55+random()*1.6,d=2.2+row*.16;
+      put(block,x+len*.5,row*.79-.66,wallZ-d*.5-.035,len-.04,.78,d,
+        [0xaaa29a,0xc5b8a5,0xdec9ab,0xe4d4ba][row],(random()-.5)*.035,(random()-.5)*.035);
+      x+=len;
+    }
+    for(let x=lo;x<hi;x+=1.1){
+      put(cliff,x,.08+random()*.23,wallZ-.25,.9+random()*.7,.5+random()*.65,.65+random()*.6,0xb6a994,random()*6.2);
+      if(x>lo+1)put(box,x,2.5,wallZ-1.2,.075,.92,.075,0xded5bf);
+    }
+    for(let row=0;row<2;row++)put(box,(lo+hi)/2,2.65+row*.35,wallZ-1.2,hi-lo,.068,.065,0xe6d9c5);
+  }
+
   for (let z=7; z<207; z+=10+random()*7) house(25+random()*3,4.4,z,6.0+random()*5);
   // A continuous coastal headland, not individual boulders in rows.
   // Cross sections share strip vertices; sandstone shelves rise out of

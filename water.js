@@ -413,6 +413,7 @@ function buildWater(scene, mobile, volumeFrames=null) {
       },
     };
   }
+  if(volumeFrames?.kind==='cfd')return buildCFDWater(scene,mobile,volumeFrames,shader);
   const face=grid(mobile?137:193,mobile?144:205),spray=[],sections=[];
   const volume=volumeFrames?.kind==='union'&&typeof UnifiedWave!=='undefined'?UnifiedWave.create(scene,shader,volumeFrames.frames):volumeFrames&&typeof VolumeWave!=='undefined'?VolumeWave.create(scene,shader,volumeFrames):null;
   // A separate plunging jet. A heightfield can't represent an aerated

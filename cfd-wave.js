@@ -54,6 +54,28 @@ const CFDWave=(()=>{
     if(at!==bytes.byteLength)throw Error('Invalid CFD appearance archive length');
     data.bakedFoam=true;return data;
   }
+  function decodeNormals(bytes,data){
+    const v=new DataView(bytes);
+    if(v.getUint32(0,false)!==0x4e524d31||v.getUint32(4,true)!==data.frames.length)throw Error('Invalid CFD normal archive');
+    let at=8;
+    for(const f of data.frames){
+      if(v.getUint32(at,true)!==f.frame||v.getUint32(at+4,true)!==f.n)throw Error('CFD normal frame mismatch');
+      at+=8;f.normals=new Int8Array(bytes,at,f.n*3);at+=f.n*3;
+    }
+    if(at!==bytes.byteLength)throw Error('Invalid CFD normal archive length');return data;
+  }
+  async function warmContacts(data){
+    if(!data.trackIncident)return;
+    const from=(data.spawn?.t??0)-.12;
+    let k=0;
+    for(const f of data.frames){
+      if(f.time<from)continue;
+      // Build the same exact CSR index used by the contact solver and
+      // camera once during loading, rather than in a live video frame.
+      if(!f.contactBins)contactExact(data,f,worldX((data.bounds[0]+data.bounds[1])*.5),worldZ((data.bounds[2]+data.bounds[3])*.5));
+      if(++k%8===0)await new Promise(resolve=>setTimeout(resolve,0));
+    }
+  }
   async function unpack(bytes){
     const u=new Uint8Array(bytes,0,2);
     if(u[0]===0x1f&&u[1]===0x8b){
@@ -67,12 +89,14 @@ const CFDWave=(()=>{
   async function fetchSwell(base='wave-assets/cfd/',stem='bank',withMotion=true){
     const motion=withMotion?fetch(base+stem+'-motion.gz?v=cfd49').then(async r=>{if(!r.ok)throw Error('Missing CFD motion');return r.arrayBuffer();}).catch(e=>{console.warn('CFD motion unavailable',e);return null;}):Promise.resolve(null);
     const look=(stem==='hollow'||stem==='aframe')?fetch(base+stem+'-look.gz?v=cfd49').then(async r=>{if(!r.ok)throw Error('Missing appearance archive');return r.arrayBuffer();}).catch(e=>{console.warn('Appearance fallback',e);return null;}):Promise.resolve(null);
+    const normals=stem==='aframe'?fetch(base+stem+'-normals.gz?v=cfd52').then(async r=>{if(!r.ok)throw Error('Missing CFD normal archive');return r.arrayBuffer();}).catch(e=>{console.warn('Normal calculation fallback',e);return null;}):Promise.resolve(null);
     const r=await fetch(base+stem+'.cfd.gz?v='+(stem==='aframe'?'cfd51':'cfd49'));if(!r.ok)throw Error('Missing recorded CFD wave');
-    return {bytes:await r.arrayBuffer(),motion:await motion,look:await look,stem};
+    return {bytes:await r.arrayBuffer(),motion:await motion,look:await look,normals:await normals,stem};
   }
   async function openSwell(asset){
     const data=decodeBundle(await unpack(asset.bytes));data.swell=asset.stem;
     if(asset.motion)decodeMotion(await unpack(asset.motion),data);
+    if(asset.normals)try{decodeNormals(await unpack(asset.normals),data);}catch(e){console.warn('Normal calculation fallback',e);for(const f of data.frames)delete f.normals;}
     if(asset.look)try{decodeLook(await unpack(asset.look),data);}
     catch(e){console.warn('Appearance decoding fallback',e);data.bakedFoam=false;data.lookScale=0;for(const f of data.frames){delete f.look;delete f.foamMap;delete f.impactMap;delete f.forwardMask;}}
     return data;
@@ -389,6 +413,6 @@ const CFDWave=(()=>{
     return r;
   }
   function activate(data){source=data?prepare(data):null}
-  return {load,fetchSwell,openSwell,prepare,decode,decodeBundle,decodeMotion,decodeLook,decodeVelocity,activate,bindRide,RecordedOcean,frameAt,contactExact,worldX,worldZ,rawX,rawZ,configureScale,get scale(){return S},get timeScale(){return TIME},field,fieldRow:rowAt,foamAt,outside,velocity,triangleBins(data,f){if(!f.contactBins)contactExact(data,f,worldX((data.bounds[0]+data.bounds[1])*.5),worldZ((data.bounds[2]+data.bounds[3])*.5));return f.contactBins;},source:()=>source};
+  return {load,fetchSwell,openSwell,prepare,decode,decodeBundle,decodeMotion,decodeLook,decodeNormals,warmContacts,decodeVelocity,activate,bindRide,RecordedOcean,frameAt,contactExact,worldX,worldZ,rawX,rawZ,configureScale,get scale(){return S},get timeScale(){return TIME},field,fieldRow:rowAt,foamAt,outside,velocity,triangleBins(data,f){if(!f.contactBins)contactExact(data,f,worldX((data.bounds[0]+data.bounds[1])*.5),worldZ((data.bounds[2]+data.bounds[3])*.5));return f.contactBins;},source:()=>source};
 })();
 if(typeof module==='object')module.exports=CFDWave;

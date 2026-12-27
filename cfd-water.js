@@ -11,12 +11,12 @@ function buildCFDWater(scene,mobile,data,shader){
  const smoothMotion=!!data.frames[0].motionPrev, optical=!!data.frames[0].foamMap,long=data.bounds[3]>11;
  if(smoothMotion){
    shader.extensions.derivatives=true;
-   shader.uniforms.frameMotion={value:0};
+   shader.uniforms.frameMotion={value:0};shader.uniforms.motionScale={value:CFDWave.scale*.001};
    shader.uniforms.flowBlend={value:0};
    shader.uniforms.motionBounds={value:new THREE.Vector4(CFDWave.worldX(data.bounds[0]),CFDWave.worldX(data.bounds[1]),CFDWave.worldZ(data.bounds[2]),CFDWave.worldZ(data.bounds[3]))};
    shader.uniforms.flowNeighbour={value:null};
-   shader.vertexShader=shader.vertexShader.replace('void main(){','attribute vec3 motionPrev,motionNext;uniform float frameMotion;uniform vec3 rider;uniform vec4 motionBounds;void main(){')
-     .replace('p=position;','float edge=min(min(position.x-motionBounds.x,motionBounds.y-position.x),min(-position.z-motionBounds.z,motionBounds.w+position.z));float safe=smoothstep(.12,.55,edge)*'+(data.trackIncident?'1.0':'smoothstep(.65,1.45,length(position-rider))')+'*smoothstep(.35,.80,length(position-cameraPosition));p=position+safe*(motionPrev*max(0.,-frameMotion)+motionNext*max(0.,frameMotion));')
+   shader.vertexShader=shader.vertexShader.replace('void main(){','attribute vec3 motionPrev,motionNext;uniform float frameMotion,motionScale;uniform vec3 rider;uniform vec4 motionBounds;void main(){')
+     .replace('p=position;','float edge=min(min(position.x-motionBounds.x,motionBounds.y-position.x),min(-position.z-motionBounds.z,motionBounds.w+position.z));float safe=smoothstep(.12,.55,edge)*'+(data.trackIncident?'1.0':'smoothstep(.65,1.45,length(position-rider))')+'*smoothstep(.35,.80,length(position-cameraPosition));p=position+safe*(motionPrev*max(0.,-frameMotion)+motionNext*max(0.,frameMotion))*vec3(motionScale,motionScale,-motionScale);')
      .replace('vec4(position,1.)','vec4(p,1.)');
    shader.fragmentShader=shader.fragmentShader.replace('uniform sampler2D flowMap;', 'uniform sampler2D flowMap,flowNeighbour;uniform float flowBlend;')
      .replace('vec4 current=texture2D(flowMap,flowCoord);','vec4 current=mix(texture2D(flowMap,flowCoord),texture2D(flowNeighbour,flowCoord),flowBlend);')
@@ -154,6 +154,24 @@ function buildCFDWater(scene,mobile,data,shader){
  const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
  const textureCache=new Map(),texturePool=[];
  let edgeLayout=null;
+ // One streaming mesh buffer per physical recording. The topology is
+ // still exactly the saved frame, but WebGL needn't destroy/recreate
+ // all attributes and index buffers ten times per second.
+ const reusable=optical&&long&&smoothMotion&&data.frames.every(f=>f.normals?.length===f.n*3);
+ let pool=null;
+ function makePool(){
+   const maxN=Math.max(...data.frames.map(f=>f.n)),maxI=Math.max(...data.frames.map(f=>f.ix.length)),g=new THREE.BufferGeometry();
+   const attr=(n,size,Type=Float32Array,normalized=false)=>{
+     const a=new THREE.BufferAttribute(new Type(maxN*size),size,normalized);a.setUsage(THREE.DynamicDrawUsage);g.setAttribute(n,a);return a;
+   };
+   attr('position',3);attr('surf',2);attr('flowUV',2);attr('inner',1);attr('ground',1);attr('crestQ',1);
+   attr('waterDepth',1);attr('openPocket',1);attr('motionPrev',3,Int16Array);attr('motionNext',3,Int16Array);attr('normal',3,Int8Array,true);
+   const index=new THREE.BufferAttribute(new Uint32Array(maxI),1);index.setUsage(THREE.DynamicDrawUsage);g.setIndex(index);
+   mesh.geometry.dispose();mesh.geometry=g;marked=new Uint32Array(maxI/3);
+   return {g,a:g.attributes,index};
+ }
+ function upload(a,count){a.updateRange.offset=0;a.updateRange.count=count;a.needsUpdate=true;}
+
  function lookup(x,z){return clamp(Math.floor((z-z0)/BS),0,nz-1)*nx+clamp(Math.floor((x-x0)/BS),0,nx-1)}
  function geometry(pos,ix,foams,flows,inside,ground,f=null,depth=null,pocket=null){
    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));
@@ -162,9 +180,10 @@ function buildCFDWater(scene,mobile,data,shader){
    g.setAttribute('crestQ',new THREE.BufferAttribute(new Float32Array(pos.length/3),1));
    if(optical)g.setAttribute('waterDepth',new THREE.BufferAttribute(depth||new Float32Array(pos.length/3).fill(3.0),1));if(optical&&long)g.setAttribute('openPocket',new THREE.BufferAttribute(pocket||new Float32Array(pos.length/3),1));
    if(smoothMotion){
-    const move=arr=>{const out=new Float32Array(pos.length);if(arr)for(let i=0;i<out.length;i++)out[i]=arr[i]*.001*CFDWave.scale*(i%3===2?-1:1);return new THREE.BufferAttribute(out,3);};
+    const move=arr=>new THREE.BufferAttribute(arr||new Int16Array(pos.length),3);
     g.setAttribute('motionPrev',move(f?.motionPrev));g.setAttribute('motionNext',move(f?.motionNext));
-   }g.setIndex(new THREE.BufferAttribute(ix,1));g.computeVertexNormals();
+   }g.setIndex(new THREE.BufferAttribute(ix,1));
+   if(f?.normals&&f.normals.length===pos.length)g.setAttribute('normal',new THREE.BufferAttribute(f.normals,3,true));else g.computeVertexNormals();
    return g;
  }
  function setFrame(f){
@@ -207,8 +226,10 @@ function buildCFDWater(scene,mobile,data,shader){
     shader.uniforms.flowTexel.value.set(.5/v.nx,.5/v.nz);
     if(smoothMotion){flowPrevious=textureFor(oldFrame);flowNext=textureFor(newFrame);}
   }
-  const n=f.n,pos=new Float32Array(n*3),ix=new Uint32Array(f.ix.length);
-  const foam=new Float32Array(n*2),flow=new Float32Array(n*2),inside=new Float32Array(n),ground=new Float32Array(n),depth=optical?new Float32Array(n):null,pocket=optical&&long?new Float32Array(n):null;
+  if(reusable&&!pool)pool=makePool();
+  const n=f.n,alloc=(name,count)=>pool?pool.a[name].array.subarray(0,count):new Float32Array(count);
+  const pos=alloc('position',n*3),ix=pool?pool.index.array.subarray(0,f.ix.length):new Uint32Array(f.ix.length);
+  const foam=alloc('surf',n*2),flow=alloc('flowUV',n*2),inside=alloc('inner',n),ground=alloc('ground',n),depth=optical?alloc('waterDepth',n):null,pocket=optical&&long?alloc('openPocket',n):null;
   const edges=[];
   // Analytic scalar styling from the actual mesh and recorded collapse;
   // the water silhouette and the board height remain entirely CFD.
@@ -282,8 +303,18 @@ function buildCFDWater(scene,mobile,data,shader){
   }
   // Coordinate reflection z -> -z reverses winding.
   for(let i=0;i<ix.length;i+=3){ix[i]=f.ix[i];ix[i+1]=f.ix[i+2];ix[i+2]=f.ix[i+1];}
-  mesh.geometry.dispose();mesh.geometry=geometry(pos,ix,foam,flow,inside,ground,f,depth,pocket);
-  positions=pos;indices=ix;marked=new Uint32Array(ix.length/3);
+  if(pool){
+    for(const name of ['motionPrev','motionNext']){
+      const out=pool.a[name].array,src=f[name];if(src)out.set(src,0);else out.fill(0,0,n*3);
+    }
+    pool.a.normal.array.set(f.normals,0);
+    for(const [name,a] of Object.entries(pool.a))if(name!=='crestQ')upload(a,n*a.itemSize);
+    upload(pool.index,ix.length);pool.g.setDrawRange(0,ix.length);
+  }else{
+    mesh.geometry.dispose();mesh.geometry=geometry(pos,ix,foam,flow,inside,ground,f,depth,pocket);
+    marked=new Uint32Array(ix.length/3);
+  }
+  positions=pos;indices=ix;
   // Reuse the same compact exact-triangle spatial index as physics;
   // no second array-of-arrays rebuild on every mobile playback frame.
   bins=CFDWave.triangleBins(data,f);
@@ -334,25 +365,39 @@ function buildCFDWater(scene,mobile,data,shader){
  }
  function covers(x,z){return x>=x0&&x<=x1&&z>=z0&&z<=z1}
  function hit(from,to,allHits,endMargin=.055){
-  if(!positions)return false;const dir=to.clone().sub(from),len=dir.length();if(len<.01)return false;
-  ray.origin.copy(from);ray.direction.copy(dir).normalize();const p=positions,ix=indices;
-  const minX=Math.min(from.x,to.x)-.02,maxX=Math.max(from.x,to.x)+.02,minY=Math.min(from.y,to.y)-.02,maxY=Math.max(from.y,to.y)+.02,minZ=Math.min(from.z,to.z)-.02,maxZ=Math.max(from.z,to.z)+.02;
-  if(maxX<x0||minX>x1||-minZ<z0||-maxZ>z1)return false;
+  if(!positions)return false;
+  const dx=to.x-from.x,dy=to.y-from.y,dz=to.z-from.z,len=Math.hypot(dx,dy,dz);
+  if(len<.01)return false;
+  ray.origin.copy(from);ray.direction.set(dx/len,dy/len,dz/len);
+  const p=positions,ix=indices,limit=(len-endMargin)*(len-endMargin);
+  const minX=Math.min(from.x,to.x)-.0001,maxX=Math.max(from.x,to.x)+.0001;
+  const minY=Math.min(from.y,to.y)-.0001,maxY=Math.max(from.y,to.y)+.0001;
+  const minZ=Math.min(-from.z,-to.z)-.0001,maxZ=Math.max(-from.z,-to.z)+.0001;
+  if(maxX<x0||minX>x1||maxZ<z0||minZ>z1)return false;
   stamp++;if(stamp>0xfffffffe){marked.fill(0);stamp=1}
-  const n=Math.max(1,Math.ceil(Math.hypot(dir.x,dir.z)/.37));
-  for(let s=0;s<=n;s++){
-    const t=s/n,x=from.x+dir.x*t,z=-(from.z+dir.z*t);
-    if(x<x0-BS||x>x1+BS||z<z0-BS||z>z1+BS)continue;
-    const i=lookup(x,z);
-    for(const offset of [-nx-1,-nx,-nx+1,-1,0,1,nx-1,nx,nx+1]){
-      const cell=i+offset;if(cell<0||cell>=bins.offsets.length-1)continue;
-      for(let k=bins.offsets[cell];k<bins.offsets[cell+1];k++){const j=bins.refs[k],id=j/3;if(marked[id]===stamp)continue;marked[id]=stamp;
-       const a=ix[j]*3,b=ix[j+1]*3,c=ix[j+2]*3;
-       if(Math.max(p[a],p[b],p[c])<minX||Math.min(p[a],p[b],p[c])>maxX||
-          Math.max(p[a+1],p[b+1],p[c+1])<minY||Math.min(p[a+1],p[b+1],p[c+1])>maxY||
-          Math.max(p[a+2],p[b+2],p[c+2])<minZ||Math.min(p[a+2],p[b+2],p[c+2])>maxZ)continue;
-       A.set(p[a],p[a+1],p[a+2]);B.set(p[b],p[b+1],p[b+2]);C.set(p[c],p[c+1],p[c+2]);
-       if(ray.intersectTriangle(A,B,C,false,P)&&from.distanceTo(P)<len-endMargin){if(!allHits)return true;allHits.push(P.y)}
+  const ax=from.x,az=-from.z,vz=-dz,ex=.0001;
+  const i0=Math.max(0,Math.floor((minX-x0)/BS)),i1=Math.min(nx-1,Math.floor((maxX-x0)/BS));
+  const j0=Math.max(0,Math.floor((minZ-z0)/BS)),j1=Math.min(nz-1,Math.floor((maxZ-z0)/BS));
+  // Each exact triangle is binned into every overlapping XZ cell. Walk
+  // only cells intersected by the finite ray segment, including both
+  // cells when travelling exactly on a shared boundary. The old 3x3
+  // neighborhood revisited up to nine cells at every .37m sample.
+  for(let j=j0;j<=j1;j++){
+    let zt0=0,zt1=1;
+    const zl=z0+j*BS-ex,zh=zl+BS+2*ex;
+    if(Math.abs(vz)>1e-12){const a=(zl-az)/vz,b=(zh-az)/vz;zt0=Math.max(0,Math.min(a,b));zt1=Math.min(1,Math.max(a,b));if(zt0>zt1)continue;}
+    else if(az<zl||az>zh)continue;
+    for(let i=i0;i<=i1;i++){
+      const xl=x0+i*BS-ex,xh=xl+BS+2*ex;
+      if(Math.abs(dx)>1e-12){const a=(xl-ax)/dx,b=(xh-ax)/dx;if(Math.max(zt0,Math.min(a,b))>Math.min(zt1,Math.max(a,b)))continue;}
+      else if(ax<xl||ax>xh)continue;
+      const cell=j*nx+i;
+      for(let k=bins.offsets[cell];k<bins.offsets[cell+1];k++){
+        const q=bins.refs[k],id=q/3;if(marked[id]===stamp)continue;marked[id]=stamp;
+        const a=ix[q]*3,b=ix[q+1]*3,c=ix[q+2]*3;
+        if(Math.max(p[a+1],p[b+1],p[c+1])<minY||Math.min(p[a+1],p[b+1],p[c+1])>maxY)continue;
+        A.set(p[a],p[a+1],p[a+2]);B.set(p[b],p[b+1],p[b+2]);C.set(p[c],p[c+1],p[c+2]);
+        if(ray.intersectTriangle(A,B,C,false,P)&&from.distanceToSquared(P)<limit){if(!allHits)return true;allHits.push(P.y);}
       }
     }
   }return false;

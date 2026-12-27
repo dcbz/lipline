@@ -218,6 +218,7 @@ function hud(r) {
 }
 let last = 0, simAccumulator = 0;
 const STEP = 1 / 90;
+const visual=typeof RenderInterpolation!=='undefined'&&typeof CFDWave!=='undefined'?RenderInterpolation.make(CFDWave.frameAt):null;
 function loop(now) {
   const dt = Math.min(0.1, (now - last) * 0.001);
   last = now;
@@ -226,6 +227,7 @@ function loop(now) {
     clock -= dt;
     simAccumulator += dt;
     while (simAccumulator + 1e-9 >= STEP) {
+      visual?.capture(state);
       Line.step(state, input, STEP);
       // Consume the button edge only once when an actual simulation tick runs.
       input.lip = lip = false;
@@ -251,11 +253,13 @@ function loop(now) {
       0.12,
     );
   }
-  if(!changingSwell)render(state, dt, !playing);
+  if(!changingSwell)render(playing&&visual?visual.view(state,simAccumulator/STEP):state, dt, !playing);
   requestAnimationFrame(loop);
 }
 document.addEventListener('visibilitychange', () => {
   resetControls();
+  visual?.reset();
+  simAccumulator=0;
   last = performance.now();
   if (sound && document.hidden) volume.gain.setTargetAtTime(0, sound.ctx.currentTime, 0.02);
 });

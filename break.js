@@ -270,14 +270,35 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
   };
   const visible=(p,arr)=>arr.reduce((n,q)=>n+(surface.rayBlocked(p,q)?1:0),0);
   let best=null,bestCost=Infinity,bestDry=null,bestDryCost=Infinity;
+  const tried=new Set();
   function consider(o){
-    const p=o.clone().add(anchor);if(!legal(p)||aframe&&(Math.abs(o.x)>5.4||o.y>5.0||o.z>4.6))return;
+    if(aframe&&(Math.abs(o.x)>5.4||o.y>5.0||o.z>4.6))return;
     const distance=o.distanceTo(old),base=o.distanceTo(desired)*.65+distance*3.6;
     if(base>=bestCost)return;
-    const target=framedAim(p,o),clear=coneOK(p,target),safe=future(p),hidden=visible(p,airCore),aheadBlocked=surface.rayBlocked(p,ahead);
+    const key=o.toArray().map(v=>v.toFixed(5)).join(',');
+    if(tried.has(key))return;tried.add(key);
+    const p=o.clone().add(anchor);
+    // The cost is the same sum of nonnegative terms as before. Reject
+    // candidates as soon as their lower bound cannot beat the current
+    // clear camera or best dry fallback; don't spend exact raycasts on
+    // dozens of already losing positions on a phone.
+    if(!legal(p))return;
+    const target=framedAim(p,o);
     const aimChange=aframe&&same&&r.phase==='ride'?target.clone().sub(p).normalize().angleTo(previous.target.clone().sub(previous.position).normalize()):0;
-    // A brief occluded hand/fin is not a reason to jump the camera.
-    const score=base+(aframe?safe*1.65:safe>0?2.4:0)+(clear?0:7)+hidden*(aframe?2.4:.42)+(aheadBlocked?.4:0)+(aframe?Math.max(0,frameCost(p,target)-.84)*18+sightRisk(o)*1.8+Math.max(0,aimChange-.085)*5.5:0);
+    let score=base+(aframe?Math.max(0,frameCost(p,target)-.84)*18+Math.max(0,aimChange-.085)*5.5:0);
+    const loses=()=>score>=bestCost&&score>=bestDryCost;
+    if(loses())return;
+    const safe=future(p);
+    score+=(aframe?safe*1.65:safe>0?2.4:0);
+    if(loses())return;
+    const clear=coneOK(p,target);
+    score+=clear?0:7;
+    if(loses())return;
+    let hidden=0;
+    for(const q of airCore)if(surface.rayBlocked(p,q)){hidden++;score+=aframe?2.4:.42;if(loses())return;}
+    score+=surface.rayBlocked(p,ahead)?.4:0;
+    if(loses())return;
+    if(aframe)score+=sightRisk(o)*1.8;
     if(score<bestDryCost){bestDry={p,o,target,clear,hidden};bestDryCost=score;}
     if(clear&&score<bestCost){best={p,o,target,clear,hidden};bestCost=score;}
   }
@@ -521,7 +542,7 @@ const BreakView = (() => {
     const lighting=buildDaylight(renderer,mobile);
     let volume=options.get('volume')==='cfd'&&typeof CFDWave!=='undefined'?await CFDWave.load(undefined,initialStem):experimental&&options.get('volume')!=='shell'&&typeof UnifiedWave!=='undefined'?await UnifiedWave.load():experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
     await coast(scene,{cfd:options.get('volume')==='cfd',wall:volume?.wall});
-    if(volume?.kind==='cfd'){CFDWave.activate(volume);if(CFDWave.scale>1.3&&typeof CFDFoam!=='undefined')CFDFoam.build(volume);}
+    if(volume?.kind==='cfd'){CFDWave.activate(volume);if(CFDWave.scale>1.3&&typeof CFDFoam!=='undefined')CFDFoam.build(volume);await CFDWave.warmContacts(volume);}
     if(volume?.kind==='union')UnifiedWave.activate(volume);
     let surface = buildWater(scene, mobile, volume);
     const pose = buildSurfer(scene);
@@ -533,7 +554,7 @@ const BreakView = (() => {
     let renderQuality=1,slowTime=0,lastQualityChange=-10;
     function resize() {
       renderer.setPixelRatio(
-        Math.min(devicePixelRatio, Math.sqrt((mobile ? 1150000 : 2550000)*renderQuality / (innerWidth * innerHeight))),
+        Math.min(devicePixelRatio, Math.sqrt((mobile ? 850000 : 2550000)*renderQuality / (innerWidth * innerHeight))),
       );
       renderer.setSize(innerWidth, innerHeight, false);
       camera.aspect = innerWidth / innerHeight;
@@ -558,7 +579,7 @@ const BreakView = (() => {
       // between positions. Adapt only render resolution, not physics.
       if(mobile&&!menu&&!r.crash){
         slowTime=dt>.038?slowTime+dt:Math.max(0,slowTime-2*dt);
-        if(slowTime>.55&&renderQuality>.53&&t-lastQualityChange>2.0){
+        if(slowTime>.28&&renderQuality>.53&&t-lastQualityChange>.75){
           renderQuality=Math.max(.50,renderQuality*.78);slowTime=0;lastQualityChange=t;resize();
         }
       }

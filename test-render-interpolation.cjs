@@ -1,0 +1,13 @@
+const assert=require('node:assert/strict'),{make}=require('./render-state');
+const frameAt=(d,t)=>Math.floor(t*16),v=make(frameAt);
+const r={x:0,y:0,z:0,t:0,vx:4,angle:Math.PI*2-.1,phase:'ride',air:0,crash:0,sea:{cfd:true,data:{},time:1,frame:16}};
+v.capture(r);r.x=1;r.y=.12;r.z=.5;r.t=1/90;r.angle=.1;r.sea.time=1+1/90;
+const a=v.view(r,.5);
+assert.ok(Math.abs(a.x-.5)<1e-9&&Math.abs(a.y-.06)<1e-9&&Math.abs(a.z-.25)<1e-9);
+assert.ok(Math.abs(Math.sin(a.angle))<1e-8,'angle wraps on the short arc');
+assert.equal(a.sea.time,1+1/180);assert.equal(a.sea.frame,frameAt(a.sea.data,a.sea.time));
+assert.equal(r.x,1);assert.equal(r.sea.time,1+1/90);assert.equal(r.angle,.1);
+const b=v.view(r,.75);assert.equal(a,b,'camera and rig see one identity over the entire ride');
+v.capture(r);r.air=.01;r.y=2;assert.equal(v.view(r,.3).y,2,'never blend across a launch discontinuity');
+v.reset();assert.equal(v.view(r,.5).y,2);
+console.log('render-only interpolation, short-arc rotation, coherent wave time, stable identity and launch boundary passed');

@@ -1,11 +1,11 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),THREE=require('./three.min'),Surf=require('./ocean'),Line=require('./ride');
-const env={THREE,Surf,console,DataView,Uint8Array,Uint16Array,Uint32Array,Int16Array,Float32Array,TextDecoder};
+const env={THREE,Surf,console,DataView,Uint8Array,Int8Array,Uint16Array,Uint32Array,Int16Array,Float32Array,TextDecoder};
 vm.createContext(env);
 for(const [f,e] of [['rider-human.js',''],['cfd-wave.js','this.cfd=CFDWave'],['cfd-water.js',''],['water.js','this.water=buildWater'],['surfer.js','this.rig=buildSurfer'],['break.js','this.chase=chooseChase;this.heading=trimHeading']])vm.runInContext(fs.readFileSync(f,'utf8')+'\n'+e,env);
 env.cfd.configureScale(Number(process.env.SCALE||2.4));
 const b=require('zlib').gunzipSync(fs.readFileSync(process.env.PACKED||'wave-assets/cfd/aframe.cfd.gz')),data=env.cfd.decodeBundle(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength));
 data.swell='aframe';
-for(const [path,method] of [['wave-assets/cfd/aframe-look.gz','decodeLook'],['wave-assets/cfd/aframe-motion.gz','decodeMotion']]){
+for(const [path,method] of [['wave-assets/cfd/aframe-look.gz','decodeLook'],['wave-assets/cfd/aframe-motion.gz','decodeMotion'],['wave-assets/cfd/aframe-normals.gz','decodeNormals']]){
  const b=require('zlib').gunzipSync(fs.readFileSync(path));env.cfd[method](b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength),data);
 }
 let stats={frames:0,dry:0,core:0,cone:0,mouth:0,ground:0,maxGroundDelta:0,maxXJump:0,launches:0,landings:0,maxLaunchDelta:0};

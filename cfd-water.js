@@ -72,7 +72,7 @@ function buildCFDWater(scene,mobile,data,shader){
  // branches. Use continuous world-space volume noise instead: water
  // detail is evaluated on the 3D surface and cannot stretch across
  // that seam. The recorded horizontal velocity still advects the ripples.
- if(data.swell==='hollow'&&smoothMotion&&optical){
+ if(['hollow','aframe'].includes(data.swell)&&smoothMotion&&optical){
    shader.fragmentShader=shader.fragmentShader.replace('vec3 skyReflection(vec3 ray){', `
    float hash3(vec3 q){
      q=fract(q*.1031);q+=dot(q,q.yzx+33.33);

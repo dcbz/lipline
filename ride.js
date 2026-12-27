@@ -278,7 +278,8 @@
       // Fine trim is gentler inside the larger hollow; a committed
       // held rail, GO or armed launch retains the full carve authority.
       r.railHold=Math.abs(requested)>.62?(r.railHold||0)+dt:0;
-      const trimGain=sea.data?.swell==='hollow'&&!r.lip&&!c.up?.55+.45*clamp((r.railHold-.48)/.28):1;
+      const fineGain=sea.data?.swell==='aframe'?.40:.55;
+      const trimGain=['hollow','aframe'].includes(sea.data?.swell)&&!r.lip&&!c.up?fineGain+(1-fineGain)*clamp((r.railHold-.48)/.28):1;
       const intent = r.surfaceSpinning ? 0 : requested * (1 - .38 * r.legs)*trimGain;
       // Drop-to-bottom energy is retained in the board; pressure on the
       // inside rail redirects that speed up the face/down the line.
@@ -315,7 +316,7 @@
         else if(r.lip>0)railFloor=Math.max(.40,lipLine-.58);
       }
       r.lineTarget=clamp(r.lineTarget+intent*railRate*dt,railFloor,10.3*ds);
-      if(sea.cfd&&Math.abs(intent)<.15&&!r.surfaceSpinning){const trim=sea.data?.swell==='hollow'?5.8:sea.data?.bounds[3]>11?4.3:2.2;r.lineTarget+=clamp(sea.preferredLine(r.z)-r.lineTarget,-trim*vs*dt,trim*vs*dt);}
+      if(sea.cfd&&Math.abs(intent)<.15&&!r.surfaceSpinning){const trim=sea.data?.swell==='aframe'?7.5:sea.data?.swell==='hollow'?5.8:sea.data?.bounds[3]>11?4.3:2.2;r.lineTarget+=clamp(sea.preferredLine(r.z)-r.lineTarget,-trim*vs*dt,trim*vs*dt);}
       // The loaded rail is what keeps a bodyboarder at the top. When
       // pressure is released without a queued launch, gravity brings the
       // board back under the open hollow instead of parking on the lip.
@@ -537,7 +538,8 @@
       // subsequent physical wipeout test still applies.
       const x0=r.x,z0=r.z,prior=r.cfdGround??r.y;
       let dx=r.vx*dt,dz=r.vz*dt;
-      const valid=(x,z)=>sea.height(x,z)-prior<=.65;
+      const limit=sea.data?.swell==='aframe'?.55:.65;
+      const valid=(x,z)=>sea.height(x,z)-prior<=limit;
       if(!valid(x0+dx,z0+dz)){
         let found=false;
         for(const [a,b] of [[.5,1],[0,1],[-.30,1],[.5,.7],[0,.7],[-.30,.7],[.1,.4]]){
@@ -705,7 +707,7 @@
         r.boost = clamp(r.boost + 0.26);
       }
     } else {
-      if(sea.cfd&&surface-(r.cfdGround??r.y)>.65){beginWipeout(r,'CAUGHT BY THE LIP');return;}
+      if(sea.cfd&&surface-(r.cfdGround??r.y)>(sea.data?.swell==='aframe'?.55:.65)){beginWipeout(r,'CAUGHT BY THE LIP');return;}
       settleGround(r,dt,surface);
     }
     r.points += dt * r.speed * (r.inTube ? 14 : 2.8);

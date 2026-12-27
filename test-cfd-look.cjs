@@ -4,7 +4,7 @@ vm.createContext(env);
 for(const [f,e] of [['cfd-wave.js','this.cfd=CFDWave'],['cfd-water.js',''],['water.js','this.water=buildWater']])vm.runInContext(fs.readFileSync(f,'utf8')+'\n'+e,env);
 const C=env.cfd,scale=Number(process.env.SCALE||2.2);C.configureScale(scale);
 const buf=p=>{const b=zlib.gunzipSync(fs.readFileSync(p));return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);};
-const d=C.decodeBundle(buf(process.argv[2]||'wave-assets/cfd/reef.cfd.gz'));d.swell=process.argv[2]?.includes('hollow')?'hollow':undefined;Foam.build(d);
+const d=C.decodeBundle(buf(process.argv[2]||'wave-assets/cfd/reef.cfd.gz'));d.swell=process.argv[2]?.includes('hollow')?'hollow':process.argv[2]?.includes('aframe')?'aframe':undefined;Foam.build(d);
 const r=C.bindRide(Line.startRide('wedge'),d,{t:1.5,z:5,off:6});
 const a=env.water(new THREE.Scene(),true,d);let t=performance.now();a(r,r.t);const fallbackMs=performance.now()-t;
 const attrs=a.mesh.geometry.attributes,base={};

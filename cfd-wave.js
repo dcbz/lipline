@@ -61,7 +61,7 @@ const CFDWave=(()=>{
   // during the ride on a memory-constrained phone.
   async function fetchSwell(base='wave-assets/cfd/',stem='bank',withMotion=true){
     const motion=withMotion?fetch(base+stem+'-motion.gz?v=cfd41').then(async r=>{if(!r.ok)throw Error('Missing CFD motion');return r.arrayBuffer();}).catch(e=>{console.warn('CFD motion unavailable',e);return null;}):Promise.resolve(null);
-    const look=stem==='hollow'?fetch(base+stem+'-look.gz?v=cfd46').then(async r=>{if(!r.ok)throw Error('Missing appearance archive');return r.arrayBuffer();}).catch(e=>{console.warn('Appearance fallback',e);return null;}):Promise.resolve(null);
+    const look=(stem==='hollow'||stem==='aframe')?fetch(base+stem+'-look.gz?v=cfd48').then(async r=>{if(!r.ok)throw Error('Missing appearance archive');return r.arrayBuffer();}).catch(e=>{console.warn('Appearance fallback',e);return null;}):Promise.resolve(null);
     const r=await fetch(base+stem+'.cfd.gz?v=cfd41');if(!r.ok)throw Error('Missing recorded CFD wave');
     return {bytes:await r.arrayBuffer(),motion:await motion,look:await look,stem};
   }
@@ -108,6 +108,13 @@ const CFDWave=(()=>{
           if(a>best){best=a;bestI=i;}
           if(a>.85){if(start<0)start=i;end=i;}
         }
+        // A single physically connected pocket, not the span between
+        // unrelated bubbles or a distant opposing crest.
+        if(data.trackIncident&&start>=0){
+          start=end=bestI;
+          while(start>1&&f.aperture[j*nx+start-1]>.85*1000)start--;
+          while(end<nx-2&&f.aperture[j*nx+end+1]>.85*1000)end++;
+        }
         const has=start>=0;
         if(long){
           // The largest actual air opening is the primary crest indicator.
@@ -118,9 +125,9 @@ const CFDWave=(()=>{
             const span=Math.round(1.15/dx);let score=-Infinity;
             for(let i=1;i<nx-span-1;i++){
               const x=x0+i*dx,h=f.support[j*nx+i]*.001,down=f.support[j*nx+i+span]*.001;
-              if(x>5||x< -8.9)continue;
-              const prior=previousRows?.[j]?.peak??x;
-              const q=h-down+.07*h-.035*Math.min(3,Math.abs(x-prior));
+              if(x>5||x<(data.trackIncident?x0+dx:-8.9))continue;
+              const prior=previousRows?.[j]?.peak??(data.trackIncident?peak:x);
+              const q=data.trackIncident?h-down+.19*h-.17*Math.min(5,Math.abs(x-prior)):h-down+.07*h-.035*Math.min(3,Math.abs(x-prior));
               if(q>score){score=q;centreI=i;}
             }
           }
@@ -223,6 +230,7 @@ const CFDWave=(()=>{
     advance(dt){this.time+=dt;this.frame=frameAt(this.data,this.time)}
     height(x,z){const d=outside(this.data,x,z);return (contactExact(this.data,this.frame,x,z)?.lower??field(this.data,this.frame,x,z,this.frame.support))*(1-smooth(0,4,d))}
     heightUnderVolume(x,z){return this.height(x,z)}
+    heightAt(x,z,t=0){const f=frameAt(this.data,this.time+t);return (contactExact(this.data,f,x,z)?.lower??field(this.data,f,x,z,f.support))*(1-smooth(0,4,outside(this.data,x,z)));}
     cameraAirAt(x,y,z,t=0){
       const f=frameAt(this.data,this.time+t),q=contactExact(this.data,f,x,z);
       if(!q)return y>this.height(x,z)+.1;
@@ -320,9 +328,9 @@ const CFDWave=(()=>{
   function bindRide(r,data=source,options={}){
     if(!data||r.sea.cfd)return r;const sea=new RecordedOcean(data,r.seed);
     r.sea=sea;r.spot=sea.spot;
-    const big=S>1.3,long=data.bounds[3]>11,peak=data.swell==='peak',reef=data.swell==='reef',hollow=data.swell==='hollow';
-    sea.advance((options.t??(hollow?.35:reef?.05:peak?.30:long?.15:big?.66:.70))*TIME);r.z=worldZ(options.z??(hollow?1:reef?-3:peak?-1:long?2:big?-1.5:-1.0));
-    r.x=sea.ridge(r.z)+(r.fullRide?(options.off??(hollow?6:reef||peak?7:long?6:big?6.5:6.4)):2.7);r.lineTarget=r.x-sea.ridge(r.z);r.y=sea.height(r.x,r.z);
+    const big=S>1.3,long=data.bounds[3]>11,peak=data.swell==='peak',reef=data.swell==='reef',hollow=data.swell==='hollow',aframe=data.swell==='aframe';
+    sea.advance((options.t??(aframe?.25:hollow?.35:reef?.05:peak?.30:long?.15:big?.66:.70))*TIME);r.z=worldZ(options.z??(aframe?-3:hollow?1:reef?-3:peak?-1:long?2:big?-1.5:-1.0));
+    r.x=sea.ridge(r.z)+(r.fullRide?(options.off??(aframe?10:hollow?6:reef||peak?7:long?6:big?6.5:6.4)):2.7);r.lineTarget=r.x-sea.ridge(r.z);r.y=sea.height(r.x,r.z);
     if(r.fullRide){r.speed=2.4;r.vz=2.0;r.vx=1.0;}
     return r;
   }

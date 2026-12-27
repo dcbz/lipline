@@ -187,18 +187,20 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
 function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
   const V=(x,y,z)=>new THREE.Vector3(x,y,z),sea=r.sea,phone=aspect<1;
   const anchor=V(r.x,r.y,-r.z),subject=V(r.x,r.y+.35,-r.z);
-  const long=sea.data?.bounds[3]>25, hollow=sea.data?.swell==='hollow';
-  const desired=V(hollow?Surf.clamp(1.5-1.45*Math.sin(yaw),.42,2.3):long?1.8:1.05,
+  const long=sea.data?.bounds[3]>25, aframe=sea.data?.swell==='aframe',hollow=['hollow','aframe'].includes(sea.data?.swell);
+  const desired=V(hollow?(aframe?Surf.clamp(2.45-.65*Math.sin(yaw),1.75,2.9):Surf.clamp(1.5-1.45*Math.sin(yaw),.42,2.3)):long?1.8:1.05,
     hollow?1.04:long?.9:1.10,hollow?3.65:phone?(long?3.05:2.85):2.55);
   const same=previous?.r===r&&previous.stable,old=same?previous.offset:desired.clone();
   const points=anchors?.length?anchors:[subject,V(r.x,r.y+.28,-r.z-.5),V(r.x,r.y+.22,-r.z+.27)];
   const core=points.length>18?[0,1,2,3,8,9,10,11,12,13].map(i=>points[i]):points;
+  const airCore=aframe&&surface.pointAir?core.filter(p=>surface.pointAir(p)):core;
   const ahead=V(r.x+.1,sea.height(r.x+.1,r.z+4.3)+.6,-r.z-4.3);
 
   // Separate gently from the falling lip as the actual air pocket closes.
   const aperture=sea.aperture(r.x,r.z);
   const squeeze=r.inTube?Surf.clamp((2.3-aperture)/1.5):0;
   desired.x+=.85*squeeze;desired.y+=.12*squeeze;
+  if(aframe&&!phone&&r.lip>0){desired.x+=.95;desired.y+=.36;}
   const alpha=1-Math.exp(-Math.max(.001,dt)*3.0);
   const preferred=old.clone().lerp(desired,alpha);
   const legal=p=>p.x<14.35&&surface.dry(p);
@@ -218,16 +220,21 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
     const dir=target.clone().sub(p).normalize(),right=V(dir.z,0,-dir.x).normalize(),up=right.clone().cross(dir).normalize(),end=p.clone().addScaledVector(dir,.32);
     return [[0,0],[-.17,0],[.17,0],[0,.13],[0,-.13]].every(([a,b])=>!surface.rayBlocked(p,end.clone().addScaledVector(right,a).addScaledVector(up,b),null,.008));
   };
-  const future=p=>[.12,.24].every(t=>!sea.cameraAirAt||sea.cameraAirAt(p.x+r.vx*t,p.y,-p.z+r.vz*t,t));
+  const prediction=(aframe?[.10,.20,.32,.44]:[.12,.24]).map(t=>({t,x:r.vx*t,z:r.vz*t,h:aframe?Surf.clamp((sea.heightAt?.(r.x+r.vx*t,r.z+r.vz*t,t)??r.y)-r.y,-.75,.75):0}));
+  const future=p=>prediction.every(q=>{
+    if(!sea.cameraAirAt)return true;
+    const x=p.x+q.x,z=-p.z+q.z;
+    return sea.cameraAirAt(x,p.y+q.h,z,q.t)&&(!aframe||sea.cameraAirAt(x-.17,p.y+q.h-.13,z,q.t));
+  });
   const visible=(p,arr)=>arr.reduce((n,q)=>n+(surface.rayBlocked(p,q)?1:0),0);
   let best=null,bestCost=Infinity,bestDry=null,bestDryCost=Infinity;
   function consider(o){
     const p=o.clone().add(anchor);if(!legal(p))return;
     const distance=o.distanceTo(old),base=o.distanceTo(desired)*.65+distance*3.6;
     if(base>=bestCost)return;
-    const target=targetFor(o),clear=coneOK(p,target),safe=future(p),hidden=visible(p,core),aheadBlocked=surface.rayBlocked(p,ahead);
+    const target=targetFor(o),clear=coneOK(p,target),safe=future(p),hidden=visible(p,airCore),aheadBlocked=surface.rayBlocked(p,ahead);
     // A brief occluded hand/fin is not a reason to jump the camera.
-    const score=base+(safe?0:2.4)+(clear?0:7)+hidden*.42+(aheadBlocked?.4:0);
+    const score=base+(safe?0:aframe?5.5:2.4)+(clear?0:7)+hidden*(aframe?.68:.42)+(aheadBlocked?.4:0);
     if(score<bestDryCost){bestDry={p,o,target,clear,hidden};bestDryCost=score;}
     if(clear&&score<bestCost){best={p,o,target,clear,hidden};bestCost=score;}
   }
@@ -247,7 +254,7 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
     const o=V(Math.max(1.4,old.x),Math.max(1.2,old.y),old.z);
     const p=o.clone().add(anchor),shelf=surface.shelfAt(-p.z);
     p.y=Math.max(p.y,shelf.top+.55,sea.height(p.x,-p.z)+.55);
-    o.copy(p).sub(anchor);best={p,o,target:targetFor(o),clear:false,hidden:visible(p,core)};
+    o.copy(p).sub(anchor);best={p,o,target:targetFor(o),clear:false,hidden:visible(p,airCore)};
   }
   // Do not relocate farther than needed: a camera still in dry air
   // can take the shorter, clear intermediate step toward the exit.
@@ -255,7 +262,7 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
     const distance=best.o.distanceTo(old),limit=Math.max(.045,dt*10.2);
     if(distance>limit){
       const o=old.clone().lerp(best.o,limit/distance),p=o.clone().add(anchor),target=targetFor(o);
-      if(legal(p)&&coneOK(p,target))best={p,o,target,clear:true,hidden:visible(p,core)};
+      if(legal(p)&&coneOK(p,target))best={p,o,target,clear:true,hidden:visible(p,airCore)};
     }
   }
   const p=best.p,o=best.o;
@@ -283,10 +290,10 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
   // Fixed lens, aim softly follows relative shoulder framing, not the
   // jumping mid-point of each individual barrel cross-section.
   if(same&&previous.targetOffset){
-    const t=previous.targetOffset.clone().lerp(target.clone().sub(anchor),1-Math.exp(-Math.max(.001,dt)*4.2)).add(anchor);
+    const t=previous.targetOffset.clone().lerp(target.clone().sub(anchor),1-Math.exp(-Math.max(.001,dt)*(aframe?2.8:4.2))).add(anchor);
     if(coneOK(p,t))target=t;
   }
-  const cone=coneOK(p,target),hidden=visible(p,points),coreHidden=visible(p,core);
+  const cone=coneOK(p,target),hidden=visible(p,points),coreHidden=visible(p,airCore);
   return {r,stable:true,position:p,target,subject,ahead,fov:lens,
     blocked:surface.rayBlocked(p,subject),obstructed:hidden,coreOccluded:coreHidden,visibleOccluded:hidden,coreTotal:coreHidden,
     coneClear:cone,dry:legal(p),fallback:coreHidden>0||hidden>=3,offset:o,targetOffset:target.clone().sub(anchor)};
@@ -437,9 +444,9 @@ const BreakView = (() => {
     const rim = new THREE.DirectionalLight(0xffdec0, 0.51);
     rim.position.set(-4, 5, 3);
     scene.add(rim);
-    const options=new URLSearchParams(location.search),experimental=options.has('volume'),swellMode=options.get('swell'),waveMix=options.get('volume')==='cfd'&&options.get('big')==='1'&&swellMode==='mixed',longSwell=options.get('volume')==='cfd'&&(swellMode==='peel'||swellMode==='peak'||swellMode==='reef'||swellMode==='hollow'||waveMix);
-    const initialStem=waveMix||swellMode==='hollow'?'hollow':swellMode==='reef'?'reef':swellMode==='peak'?'peak':swellMode==='peel'?'peel':'bank';
-    if(options.get('volume')==='cfd'&&options.get('big')==='1'&&typeof CFDWave!=='undefined')CFDWave.configureScale(initialStem==='hollow'?2.4:longSwell?2.2:1.9);
+    const options=new URLSearchParams(location.search),experimental=options.has('volume'),swellMode=options.get('swell'),waveMix=options.get('volume')==='cfd'&&options.get('big')==='1'&&swellMode==='mixed',longSwell=options.get('volume')==='cfd'&&(swellMode==='peel'||swellMode==='peak'||swellMode==='reef'||swellMode==='hollow'||swellMode==='aframe'||waveMix);
+    const initialStem=waveMix||swellMode==='aframe'?'aframe':swellMode==='hollow'?'hollow':swellMode==='reef'?'reef':swellMode==='peak'?'peak':swellMode==='peel'?'peel':'bank';
+    if(options.get('volume')==='cfd'&&options.get('big')==='1'&&typeof CFDWave!=='undefined')CFDWave.configureScale((initialStem==='hollow'||initialStem==='aframe')?2.4:longSwell?2.2:1.9);
     await coast(scene,{cfd:options.get('volume')==='cfd'});
     const lighting=buildDaylight(renderer,mobile);
     let volume=options.get('volume')==='cfd'&&typeof CFDWave!=='undefined'?await CFDWave.load(undefined,initialStem):experimental&&options.get('volume')!=='shell'&&typeof UnifiedWave!=='undefined'?await UnifiedWave.load():experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
@@ -472,7 +479,7 @@ const BreakView = (() => {
       yaw = 0,
       chase = null;
     let stem=initialStem,prefetch=null;
-    const queue=()=>{if(waveMix){const next=stem==='hollow'?'reef':'hollow';prefetch=CFDWave.fetchSwell(undefined,next,true).catch(e=>{console.warn('Next swell unavailable',e);return null;});}};
+    const queue=()=>{if(waveMix){const next=stem==='aframe'?'hollow':stem==='hollow'?'reef':'aframe';prefetch=CFDWave.fetchSwell(undefined,next,true).catch(e=>{console.warn('Next swell unavailable',e);return null;});}};
     const draw=(r, dt, menu) => {
       if(volume?.kind==='cfd'&&!r.sea.cfd)CFDWave.bindRide(r,volume);
       t += dt;
@@ -562,10 +569,10 @@ const BreakView = (() => {
     };
     if(waveMix)draw.nextSwell=async()=>{
       const asset=await prefetch;if(!asset){prefetch=null;return false;}
-      const next=stem==='hollow'?'reef':'hollow';
+      const next=stem==='aframe'?'hollow':stem==='hollow'?'reef':'aframe';
       // Decode while the current data is valid, then atomically swap.
       // Only the one active decoded archive remains after this returns.
-      const oldScale=CFDWave.scale;CFDWave.configureScale(next==='hollow'?2.4:next==='bank'?1.9:2.2);
+      const oldScale=CFDWave.scale;CFDWave.configureScale((next==='hollow'||next==='aframe')?2.4:next==='bank'?1.9:2.2);
       let incoming;try{incoming=await CFDWave.openSwell(asset);CFDFoam.build(incoming);}
       catch(e){CFDWave.configureScale(oldScale);console.warn('Could not decode next swell',e);prefetch=null;return false;}
       surface.dispose();

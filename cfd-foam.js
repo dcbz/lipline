@@ -39,7 +39,7 @@
     // inject only where the recorded velocity actually turns back
     // downline (+z), then advect with the physical current.
     let wallSource=0;
-    if(data.swell==='hollow'&&z<-4.4&&prevFrame.velocity){
+    if(['hollow','aframe'].includes(data.swell)&&z<-4.4&&prevFrame.velocity){
       const prevVz=prevFrame.velocity.values[k*5+3]*.001;
       const proximity=clamp((-4.4-z)/1.25);
       const reflected=clamp((vz-prevVz)/Math.max(.03,dt)*.22)*clamp(vz/.75);

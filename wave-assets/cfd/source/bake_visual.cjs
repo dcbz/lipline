@@ -6,7 +6,7 @@ const base=path.resolve(__dirname,'../../..');
 global.Surf=require(path.join(base,'ocean.js'));
 const C=require(path.join(base,'cfd-wave.js')),Foam=require(path.join(base,'cfd-foam.js'));
 const [source,out,scaleArg,forwardDir]=process.argv.slice(2),scale=Number(scaleArg||2.4);C.configureScale(scale);
-const bytes=zlib.gunzipSync(fs.readFileSync(source)),data=C.decodeBundle(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));data.swell=path.basename(source).startsWith('hollow')?'hollow':undefined;Foam.build(data);
+const bytes=zlib.gunzipSync(fs.readFileSync(source)),data=C.decodeBundle(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));data.swell=path.basename(source).startsWith('hollow')?'hollow':path.basename(source).startsWith('aframe')?'aframe':undefined;Foam.build(data);
 const clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x)),u8=x=>Math.round(clamp(x)*255),long=data.bounds[3]>11;
 const head=Buffer.alloc(12);head.write(forwardDir?'LOK3':'LOK2');head.writeUInt32LE(data.frames.length,4);head.writeFloatLE(scale,8);
 const chunks=[head];

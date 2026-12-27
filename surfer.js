@@ -200,8 +200,21 @@ function buildHumanSkin(parent){
     const q=new THREE.Quaternion().setFromUnitVectors(info.dir.clone().normalize(),delta.clone().normalize());
     rigid(name,a,q,THREE.MathUtils.clamp(len/info.dir.length(),.72,1.32));
   };
-  const torsoMap=(name,torso)=>rest[name].head.clone().add(new THREE.Vector3(0,0,.24)).applyMatrix4(torso.matrix);
-  function body(torso,load,compress,fore){
+  // A small continuous lumbar/ribcage bend sits on top of the global
+  // torso lean. The pelvis stays on the deck; the neck and shoulder
+  // sockets follow the lifted ribcage, so the hand IK stays attached.
+  let spineLift=0;
+  const spineWeight=name=>{
+    const u=THREE.MathUtils.clamp((rest[name].head.z+.19)/.50,0,1);
+    return u*u*(3-2*u);
+  };
+  const torsoMap=(name,torso)=>{
+    const p=rest[name].head.clone(),w=spineWeight(name);
+    p.y+=spineLift*w;p.z-=spineLift*.16*w;
+    return p.add(new THREE.Vector3(0,0,.24)).applyMatrix4(torso.matrix);
+  };
+  function body(torso,load,compress,fore,lift=0){
+    spineLift=lift;
     // Pelvis stays low on the deck; ribcage and clavicles articulate
     // progressively while the shoulders steer. Blend rotations along spine.
     const names=['pelvis','spine_01','spine_02','spine_03','clavicle_l','clavicle_r'];
@@ -209,6 +222,7 @@ function buildHumanSkin(parent){
       const n=names[i],k=Math.min(1,i/3),p=torsoMap(n,torso);
       p.x+=load*.035*(1-k);p.y-=compress*.035*(1-k);p.z-=fore*.28*(1-k);
       const q=new THREE.Quaternion().slerp(torso.quaternion,.30+.70*k);
+      q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0),-spineLift*1.35*spineWeight(n)));
       rigid(n,p,q);
     }
   }
@@ -725,7 +739,7 @@ function buildSurfer(scene) {
     riderGrp.userData.human=human;
   }
   const v = (...a) => new THREE.Vector3(...a);
-  let previous, poseState={load:0,reach:0,arch:0,twist:0,legs:0,sway:0,compression:0,fore:0,fin:0,look:0,heave:0,boardClearance:0}, lastT=0;
+  let previous, poseState={load:0,reach:0,arch:0,twist:0,legs:0,sway:0,compression:0,fore:0,fin:0,look:0,heave:0,boardClearance:0,stroke:0,spine:0}, lastT=0;
   const smooth=(a,b,x)=>{const u=Surf.clamp((x-a)/(b-a));return u*u*(3-2*u);};
   const mix=(a,b,t)=>a+(b-a)*t;
   const draw=(r,pitch,bank,yaw) => {
@@ -748,6 +762,16 @@ function buildSurfer(scene) {
     // Independent upper-body mass shifts: compress into a loaded rail,
     // extend from the bottom turn, and absorb the moving water beneath.
     const drive=air?0:(r.bottomDrive||0),cut=air?0:(r.cutback||0),wash=air?0:(r.washDrive||0);
+    // The same real pump stroke that drives the board also compresses
+    // the rider's elbows/chest on descent, then extends and loads the
+    // inside rail during the climb. This is visual only.
+    const planing=!air&&!wiped&&r.phase==='ride'&&!r.surfaceSpinning&&(r.duck||0)<.12;
+    const stroke=planing?Surf.clamp(r.pumpStroke||0,-1,1):0;
+    poseState.stroke=mix(poseState.stroke,stroke,f);
+    const sink=Math.max(0,poseState.stroke),rise=Math.max(0,-poseState.stroke);
+    const chamber=r.inTube&&r.sea.aperture?smooth(1.30,2.50,r.sea.aperture(r.x,r.z)):1;
+    const profile=planing?(.040+.024*rise-.022*sink)*chamber:0;
+    poseState.spine=mix(poseState.spine,profile,f);
     const flow=r.sea.sample(r.x,r.z);
     const pulse=air?0:Surf.clamp(Math.abs(flow.st)*.11+Math.abs(flow.rebound)*.10,0,.32);
     poseState.heave=mix(poseState.heave,pulse,f);
@@ -756,8 +780,8 @@ function buildSurfer(scene) {
     poseState.look=mix(poseState.look,air?0:Surf.clamp((r.x-nextLip.x-3.5)*.055,-.21,.25),f);
     poseState.compression=mix(poseState.compression,Surf.clamp(compress),f);
     poseState.sway=mix(poseState.sway,air?0:-load*.108, f);
-    poseState.fore=mix(poseState.fore,air?-.018:.083*drive+.038*wash-.055*cut,f);
-    const supportedArch=r.inTube?.36+.06*drive-.10*poseState.compression:.47+.12*drive-.16*poseState.compression;
+    poseState.fore=mix(poseState.fore,air?-.018:.083*drive+.038*wash-.055*cut+(planing?.020*sink-.016*rise:0),f);
+    const supportedArch=(r.inTube?.36+.06*drive-.10*poseState.compression:.47+.12*drive-.16*poseState.compression)+(planing?(.035*rise-.024*sink)*chamber:0);
     const desiredArch=wiped?-.36:air?.26+.19*invert-.12*aerialTuck+.40*spinTuck:Math.max(.10,supportedArch-.48*(r.duck||0)-(paddling?.17:0));
     poseState.arch=mix(poseState.arch,desiredArch,f);
     poseState.twist=mix(poseState.twist,-load*.52-.35*cut+.18*invert,f);
@@ -811,7 +835,7 @@ function buildSurfer(scene) {
     torso.position.set(shift+.065*extension,-.027*crouch+.018*drive+.245*extension-.035*spinTuck,-.24+fore-.085*extension+.038*spinTuck);
     torso.rotation.set(mix(-poseState.arch,.14,extension),mix(poseState.twist,.30,extension),mix(-L*.39,.18,extension),'YXZ');
     torso.updateMatrix();
-    if(human)human.body(torso,L,crouch,fore);
+    if(human)human.body(torso,L,crouch,fore,poseState.spine);
     for(const p of riderGrp.userData.pairs){
       const s=p.side, leading=s===1,side=s===1?'l':'r';
       const shoulder=human?human.torsoMap('upperarm_'+side,torso):v(s*.174,.21,.35+.24).applyMatrix4(torso.matrix);
@@ -824,8 +848,8 @@ function buildSurfer(scene) {
       // Lead hand rides the rounded nose and slides inboard/outboard as
       // elbow and shoulder load the rail. Trailing hand slides along its
       // rail, then reaches free to counterbalance a carve or an invert.
-      const noseGrip=v(s*(.171+.034*pressure-.025*L),.066+.026*pressure+.045*cut,.52-.067*pressure+.04*invert);
-      const railGrip=v(s*(.248-.016*Math.abs(L)),.056-.012*cut,.17-.18*L-.045*pressure+.09*cut);
+      const noseGrip=v(s*(.171+.034*pressure-.025*L+(planing?.010*rise:0)),.066+.026*pressure+.045*cut,.52-.067*pressure+.04*invert+(planing?.020*sink-.025*rise:0));
+      const railGrip=v(s*(.248-.016*Math.abs(L)),.056-.012*cut,.17-.18*L-.045*pressure+.09*cut+(planing?-.048*sink+.052*rise:0));
       const free=v(s*(.38+.19*reach),.12+.18*invert+.12*Math.max(0,-L),-.07+.29*invert+.10*cut);
       let target=leading?noseGrip:railGrip.lerp(free,reach);
       if(r.airTrick==='invert'){
@@ -843,8 +867,8 @@ function buildSurfer(scene) {
       if(wiped)target=shoulder.clone().add(v(s*(.26+.08*Math.sin(t*7+s)),.14+.07*Math.cos(t*5+s),-.16+.18*Math.sin(t*4+s)));
       if(r.duck)target.y+=.015*r.duck;
       if(!p.grip||snap)p.grip=target.clone();else p.grip.lerp(target,1-Math.exp(-dt*(leading?15:10)));
-      const hint=leading?v(s*(.19+.065*crouch),.065+.04*drive,.13-.045*L):
-        v(s*(.25+.045*crouch),.055+.07*L,-.055-.08*cut);
+      const hint=leading?v(s*(.19+.065*crouch+(planing?.015*sink:0)),.065+.04*drive+(planing?.018*rise:0),.13-.045*L):
+        v(s*(.25+.045*crouch+(planing?.022*sink:0)),.055+.07*L+(planing?.022*rise:0),-.055-.08*cut);
       hint.lerp(v(s*.36,.18,.36),extension);
       const [elbow,handEnd]=riderGrp.userData.ik(shoulder,p.grip,hint,human?human.rest['upperarm_'+side].dir.length():.285,human?human.rest['lowerarm_'+side].dir.length():.268);
       riderGrp.userData.pose(p.arm,shoulder,elbow,handEnd);
@@ -918,7 +942,7 @@ function buildSurfer(scene) {
       p.finGroup.position.z=ankle.distanceTo(knee);
       p.finGroup.quaternion.copy(p.leg.group.quaternion).multiply(p.leg.lower.quaternion).invert();
       p.finGroup.rotateY(Math.PI+s*.08+invert*s*.36);
-      p.finGroup.rotateX(kick*2.1+.026+invert*s*.28-.72*lift-.22*aerialTuck-.48*spinTuck+s*L*.11);
+      p.finGroup.rotateX(kick*2.1+.026+invert*s*.28-.72*lift-.22*aerialTuck-.48*spinTuck+s*L*.11+(planing&&lift<.1?.065*rise-.048*sink:0));
       if(Math.max(scissor,spinTuck)>.001){
         // Point the real fin down the extended shin, with its blade plane
         // following the leg instead of staying fixed to the board.
@@ -951,7 +975,7 @@ function buildSurfer(scene) {
     if(human){
       // Human neck/head extends from prone into forward gaze. The neck
       // raises first, then the head articulates separately to read the lip.
-      const qNeck=torso.quaternion.clone().multiply(new THREE.Quaternion().setFromAxisAngle(v(1,0,0),(-.42-.10*drive+.10*crouch)));
+      const qNeck=torso.quaternion.clone().multiply(new THREE.Quaternion().setFromAxisAngle(v(1,0,0),(-.42-.10*drive+.10*crouch-(planing?.045*rise-.028*sink:0))));
       const origin=human.torsoMap('neck_01',torso),end=origin.clone().add(human.rest.neck_01.dir.clone().applyQuaternion(qNeck));
       human.rigid('neck_01',origin,qNeck);
       const qHead=torso.quaternion.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-.91+poseState.arch*.27+pitch*.18+.15*spinTuck,-L*.61-.38*cut+poseState.look,-bank*.31,'YXZ')));

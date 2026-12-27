@@ -3,9 +3,10 @@ const env={THREE,Surf,console,DataView,Uint8Array,Int8Array,Uint16Array,Uint32Ar
 vm.createContext(env);
 for(const [f,e] of [['rider-human.js',''],['cfd-wave.js','this.cfd=CFDWave'],['cfd-water.js',''],['water.js','this.water=buildWater'],['surfer.js','this.rig=buildSurfer'],['break.js','this.chase=chooseChase;this.heading=trimHeading']])vm.runInContext(fs.readFileSync(f,'utf8')+'\n'+e,env);
 env.cfd.configureScale(Number(process.env.SCALE||2.4));
-const b=require('zlib').gunzipSync(fs.readFileSync(process.env.PACKED||'wave-assets/cfd/aframe-107.cfd.gz')),data=env.cfd.decodeBundle(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength));
+const stem=process.env.STEM||'aframe-107';
+const b=require('zlib').gunzipSync(fs.readFileSync(process.env.PACKED||'wave-assets/cfd/'+stem+'.cfd.gz')),data=env.cfd.decodeBundle(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength));
 data.swell='aframe';
-for(const [path,method] of [['wave-assets/cfd/aframe-107-look.gz','decodeLook'],['wave-assets/cfd/aframe-107-motion.gz','decodeMotion'],['wave-assets/cfd/aframe-107-normals.gz','decodeNormals']]){
+for(const [path,method] of [['wave-assets/cfd/'+stem+'-look.gz','decodeLook'],['wave-assets/cfd/'+stem+'-motion.gz','decodeMotion'],['wave-assets/cfd/'+stem+'-normals.gz','decodeNormals']]){
  const b=require('zlib').gunzipSync(fs.readFileSync(path));env.cfd[method](b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength),data);
 }
 let stats={frames:0,dry:0,core:0,cone:0,mouth:0,ground:0,maxGroundDelta:0,maxXJump:0,launches:0,landings:0,maxLaunchDelta:0};
@@ -16,8 +17,8 @@ for(const [t,z,off] of !process.env.PACKED||process.env.AUTO?[[Number(process.en
    const c={up:false,steer:0};
    if(r.phase==='ride'&&mode==='escape'){const t=r.rideTime,q=t-.2;
    if(r.openShoulder&&!openAt)openAt=t;
-   if(q>=0&&q<3*.75){const down=q%.75<.35;c.up=down;c.railAnalog=down?.5:-.9;c.downFace=down;c.back=!down;}
-   else if(openAt&&t>=openAt+.35){c.railAnalog=-.9;c.back=true;c.lipHeld=true;}
+   if(q>=0&&q<(stem==='aframe-1035'?2:3)*.75){const down=q%.75<.35;c.up=down;c.railAnalog=down?.5:-.9;c.downFace=down;c.back=!down;}
+   else if(openAt&&t>=openAt+(stem==='aframe-1035'?.25:.35)){c.railAnalog=-.9;c.back=true;c.lipHeld=true;}
    }
    Line.step(r,c,1/90);
    stats.maxXJump=Math.max(stats.maxXJump,Math.abs(r.x-priorX));priorX=r.x;

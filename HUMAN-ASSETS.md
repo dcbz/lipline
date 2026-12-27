@@ -39,3 +39,23 @@ from the clothed CC0 head surface and parented to the existing head bone.
 The board's deck, rail and slick and the fin rubber/blade have separate
 physical material responses. Run `node test-rider-surface.cjs` to validate
 the material hooks, invariant bind-pose coordinates, geometry and attachments.
+
+## Grounded rider articulation (CFD61)
+
+Visual-only lumbar/ribcage lift keeps the pelvis on the deck; the actual
+recorded aperture controls the extra lift so the heavy closeout can still
+force a low profile. The physical pump stroke drives compress/extend,
+independent rail grip slides and fin pitch, rather than a generic
+cyclical animation. Existing arm/leg IK and aerial tucks remain supported.
+No board root, wave mesh, physical ride or camera code changed.
+
+On the real approved wide swell, neutral chest-to-hip separation rises
+from 0.151–0.168m to 0.166–0.183m; the climb phase reaches 0.199m.
+The two pump phases move the trailing hand about 0.039m and the leading
+hand about 0.033m while retaining its exact IK grip. Hip heights and
+actual riding scores are unchanged. Run `node test-wide-posture.cjs`,
+`ASPECT=.462 EASED=1 node test-wide-camera.cjs` (or `STEM=aframe-1035`
+for the heavier recording), and `node test-wide-tricks.cjs`.
+Both camera layouts and all six aerial moves passed. A private 390x844
+browser baseline/candidate completed the same 2,300-point heat with
+matching frame pacing. No direct iPhone hardware benchmark.

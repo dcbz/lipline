@@ -107,7 +107,7 @@
     if(t>2.85)r.ended=true;
   }
   function paddle(r,c,dt){
-    const sea=r.sea,l=sea.lip(r.z),water=sea.sample(r.x,r.z);
+    const sea=r.sea,l=sea.lip(r.z),water=sea.sample(r.x,r.z),ds=sea.waveScale||1,vs=Math.sqrt(ds);
     r.phaseTime+=dt;
     if(r.phase==='paddle'){
       const drive=c.up?1:0,brake=c.dive;
@@ -118,20 +118,20 @@
       r.vx+=(vx-r.vx)*Math.min(1,dt*3);r.vz+=(vz-r.vz)*Math.min(1,dt*3);
       r.x+=r.vx*dt;r.z+=r.vz*dt;r.y=sea.height(r.x,r.z);r.speed=Math.hypot(r.vx,r.vz);
       const next=sea.lip(r.z),off=r.x-next.x;
-      if(off<4.35&&next.h>.72&&water.sx<-.09&&!brake){
-        r.phase='drop';r.phaseTime=0;r.lineTarget=clamp(off,2.9,4.8);r.cue='DROP IN';
+      if(off<4.35*ds&&next.h>.72&&water.sx<-.09&&!brake){
+        r.phase='drop';r.phaseTime=0;r.lineTarget=clamp(off,2.9*ds,4.8*ds);r.cue='DROP IN';
       }else if(off<next.contact+.02||r.phaseTime>4.0){beginWipeout(r,'MISSED THE TAKEOFF');}
     }else{
       // Gravity and the moving crest pull the board into planing trim.
       r.cue='DROP IN';
-      const off=r.x-l.x,goal=(sea.cfd?8.0:8.9)+(.35*(c.up?1:0));
+      const off=r.x-l.x,goal=(sea.cfd?8.0*(1+.12*(ds-1)):8.9)+(.35*(c.up?1:0));
       r.vz+=(goal-r.vz)*Math.min(1,dt*5.0);
-      const raw=sea.crestRate(r.z,r.vz)+(r.lineTarget-off)*4.8+.34,desired=sea.cfd?clamp(raw,-8.0,11.5):raw;
+      const raw=sea.crestRate(r.z,r.vz)+(r.lineTarget-off)*4.8+.34,desired=sea.cfd?clamp(raw,-8.0*vs,11.5*vs):raw;
       r.vx+=(desired-r.vx)*Math.min(1,dt*8);
       r.x+=r.vx*dt;r.z+=r.vz*dt;
       const crest=sea.lip(r.z);
       if(!sea.cfd)r.x=Math.max(r.x,crest.x+crest.contact+.40);r.y=sea.height(r.x,r.z);r.speed=r.vz;
-      if(r.phaseTime>(sea.cfd?.30:.65)){r.phase='ride';r.phaseTime=0;r.lineTarget=clamp(r.x-crest.x,crest.contact+.5,7.5);r.cue='RIDE THE WEDGE';r.dropCharge=.58;}
+      if(r.phaseTime>(sea.cfd?.30*vs:.65)){r.phase='ride';r.phaseTime=0;r.lineTarget=clamp(r.x-crest.x,crest.contact+.5,7.5*ds);r.cue='RIDE THE WEDGE';r.dropCharge=.58;}
     }
   }
   function runout(r,dt){
@@ -188,7 +188,7 @@
     // The underside of the connected curling section rejoins the riding
     // face at +1.65 m. Keep the board's leading rail on the face, not on
     // the artificial heightfield beneath/above the pitching crest.
-    const lipLine=lip.contact;
+    const lipLine=lip.contact,ds=sea.waveScale||1,vs=Math.sqrt(ds);
     r.lipContact=false;
     r.closeout = lip.endFoam || 0;
     r.inTube = sea.cfd ? !r.air&&sea.tubeAt(r.x,r.z) : off > lipLine-.12 && off < lip.reach && lip.b > 0.20 && lip.h + lip.b * 1.4 > water.y + 0.35 && !r.air;
@@ -260,7 +260,7 @@
       const crestV0=sea.crestRate(r.z,r.vz);
       const descent=Math.max(0,-water.sx*(r.vx-crestV0));
       r.dropCharge=clamp(r.dropCharge+dt*(descent*.85-.19));
-      const bottomAmount=clamp((-intent-.18)/.65)*clamp((off-lipLine+.35)/1.15)*clamp((9.6-off)/1.5);
+      const bottomAmount=clamp((-intent-.18)/.65)*clamp((off-lipLine+.35)/1.15)*clamp((9.6*ds-off)/(1.5*ds));
       const bend=bottomAmount*(.54+.46*r.dropCharge);
       r.bottomDrive += (bend-r.bottomDrive)*Math.min(1,dt*(bend>r.bottomDrive?7:2.2));
       if(bend>.2)r.dropCharge=Math.max(0,r.dropCharge-dt*.35);
@@ -268,8 +268,8 @@
       // The opposite rail turns back toward the broken pocket. A light
       // adjustment still trims; a committed outside carve bends the actual
       // velocity around, then release/inside rail brings it back downline.
-      const cutIntent=!r.surfaceSpinning&&intent>.68&&off<8.2&&
-        (off<5.7||r.cutbackReady||r.cutback>.12);
+      const cutIntent=!r.surfaceSpinning&&intent>.68&&off<8.2*ds&&
+        (off<5.7*ds||r.cutbackReady||r.cutback>.12);
       if(r.bottomDrive>.28)r.cutbackReady=true;
       r.cutback += ((cutIntent?clamp((intent-.57)/.43):0)-r.cutback)*Math.min(1,dt*(cutIntent?5.8:5));
       r.cutbackPeak=Math.max(r.cutbackPeak,r.cutback);
@@ -279,7 +279,7 @@
       const commitUp=clamp((-intent-.32)/.57);
       // Committed bottom turn requests real relative motion up the face;
       // don't slow the final climb just when the board approaches the lip.
-      const railRate=3.55+r.bottomDrive*3.2+commitUp*2.8+r.cutback*1.75;
+      const railRate=(3.55+r.bottomDrive*3.2+commitUp*2.8+r.cutback*1.75)*vs;
       let railFloor=lipLine+.015,guardedClimb=false;
       if(sea.cfd&&r.lip>0&&intent<-.18){
         // A held LIP arms the attempt; while a real hanging roof is
@@ -289,8 +289,8 @@
         if(guardedClimb)railFloor=Math.max(railFloor,sea.preferredLine(r.z)-.10);
         else railFloor=Math.max(.40,lipLine-.58);
       }
-      r.lineTarget=clamp(r.lineTarget+intent*railRate*dt,railFloor,10.3);
-      if(sea.cfd&&Math.abs(intent)<.15&&!r.surfaceSpinning)r.lineTarget+=clamp(sea.preferredLine(r.z)-r.lineTarget,-2.2*dt,2.2*dt);
+      r.lineTarget=clamp(r.lineTarget+intent*railRate*dt,railFloor,10.3*ds);
+      if(sea.cfd&&Math.abs(intent)<.15&&!r.surfaceSpinning)r.lineTarget+=clamp(sea.preferredLine(r.z)-r.lineTarget,-2.2*vs*dt,2.2*vs*dt);
       // The loaded rail is what keeps a bodyboarder at the top. When
       // pressure is released without a queued launch, gravity brings the
       // board back under the open hollow instead of parking on the lip.
@@ -307,18 +307,18 @@
       const reflect=Math.max(water.rebound,ahead.rebound);
       const washTarget=clamp(positiveFlow*.85+reflect*.43)*clamp(reflect/.22)*(1-r.cutback);
       r.washDrive+=(washTarget-r.washDrive)*Math.min(1,dt*(washTarget>r.washDrive?6:2.8));
-      const targetSpeed = (sea.cfd?8.4:9.36) + r.washDrive*1.65 + (drive ? 0.23 : 0) + (boost ? 0.66 : 0) + r.bottomDrive*(sea.cfd?(guardedClimb?1.0:3.6):4.55) + Math.min(.65,descent*.35) - r.cutback*1.1
+      const targetSpeed = (sea.cfd?8.4*(1+.12*(ds-1)):9.36) + r.washDrive*1.65 + (drive ? 0.23 : 0) + (boost ? 0.66 : 0) + r.bottomDrive*(sea.cfd?(guardedClimb?1.0:3.6):4.55) + Math.min(.65,descent*.35) - r.cutback*1.1
         - r.duck * 3.1 - Math.abs(steer) * .55 - (r.surfaceSpinning ? .72 : 0) + .12*r.legs;
       const az = (targetSpeed - r.speed) * 2.65 - g * water.sz * 0.23;
-      r.speed = clamp(r.speed + az * dt, 0, 13.4);
+      r.speed = clamp(r.speed + az * dt, 0, 13.4*vs);
       const vzTarget=r.speed*(1-1.32*r.cutback);
       r.vz += (vzTarget-r.vz)*Math.min(1,dt*8);
       const crestV = sea.crestRate(r.z, r.vz);
       const railIntent=guardedClimb?0:intent;
-      const relativeV=clamp((r.lineTarget-off)*(4.1+r.bottomDrive*2.4)+railIntent*(1.1+r.bottomDrive*1.4+r.cutback*.7+commitUp*1.5),-7.6,5.6);
+      const relativeV=clamp((r.lineTarget-off)*(4.1+r.bottomDrive*2.4)+railIntent*(1.1+r.bottomDrive*1.4+r.cutback*.7+commitUp*1.5),-7.6*vs,5.6*vs);
       const desiredVx=crestV+relativeV;
       const ax = (desiredVx - r.vx) * (7.4+4.0*r.bottomDrive+2*r.cutback) - g * water.sx * 0.12 + 0.07 * water.ux;
-      r.vx = clamp(r.vx + ax * dt, -10.0, sea.cfd?11.3:7.3);
+      r.vx = clamp(r.vx + ax * dt, -10.0, sea.cfd?11.3*vs:7.3);
       if(backwardRecovery){
         // Landing backwards bleeds speed and slides with the foam instead
         // of forcing the normal high-speed rail target through the crest.
@@ -372,13 +372,16 @@
       const cfdSlope=sea.cfd&&Math.hypot(water.sx,water.sz)>.32&&sea.aperture(r.x,r.z)<.6;
       const cfdRise=cfdSlope&&contactRise>2.65&&contactRise-water.st>.75;
       if(sea.cfd)r.cfdRiseTime=cfdRise?(r.cfdRiseTime||0)+dt:0;
-      const cfdReady=sea.cfd&&wantCrest&&cfdRise&&r.cfdRiseTime>.025&&r.groundRise>1.0;
+      const releaseRise=clamp(contactRise,0,9*vs);
+      const releaseVx=clamp(Math.abs(r.vx)*.25+Math.max(0,water.ux)*.30+releaseRise*.25,1.5,4.2*vs);
+      const cfdReady=sea.cfd&&wantCrest&&cfdRise&&r.cfdRiseTime>.025&&r.groundRise>1.0&&
+        (ds<=1||sea.clearRelease(r.x,water.y,r.z,releaseVx,releaseRise*1.02+.2*r.bottomDrive,r.vz));
       const sideReady=sea.cfd ? cfdReady&&sideRamp : sideRamp&&shape.side>.68&&shape.energy>.32&&off<7.18&&off>5.60&&
         Math.max(forwardRise,r.groundRise,faceRise)>3.05&&r.groundRise>1.15&&
         (forwardRise>1.2||actualClimb>1.35);
       const endReady=sea.cfd?cfdReady&&endRamp:endRamp&&shape.end>1.28&&Math.max(forwardRise,r.groundRise)>2.9&&r.groundRise>1.85;
       const ready=sea.cfd?cfdReady:endReady||sideReady||lipReady;
-      const approach=!r.surfaceSpinning&&(sea.cfd?wantCrest||cfdSlope:sideRamp||endRamp||wantCrest&&lip.b>.15)&&r.speed>6&&r.duck<.4&&!r.cool&&(sea.cfd?off>=-1.0&&off<9:off>=lipLine-.15&&off<9);
+      const approach=!r.surfaceSpinning&&(sea.cfd?wantCrest||cfdSlope:sideRamp||endRamp||wantCrest&&lip.b>.15)&&r.speed>6&&r.duck<.4&&!r.cool&&(sea.cfd?off>=-1.0&&off<9*ds:off>=lipLine-.15&&off<9);
       if(approach){
         r.rampApproach=true;
         r.ramp=ready?1:-1;
@@ -391,7 +394,7 @@
         // or nearby section. The initial height is the sampled board
         // contact and the vertical velocity comes from the rising face.
         if(r.lip>0&&ready&&Math.abs(water.y-r.y)<.35){
-          const rise=sea.cfd?clamp(contactRise,0,9):Math.max(0,r.groundRise,forwardRise,lipReady||sideReady?faceRise:0);
+          const rise=sea.cfd?releaseRise:Math.max(0,r.groundRise,forwardRise,lipReady||sideReady?faceRise:0);
           r.launchOff=off;r.fromLip=lipReady;
           r.launchDiagnostics={x:r.x,z:r.z,height:water.y,priorY:r.y,rise,groundRise:r.groundRise,
             forwardRise,faceRise,side:shape.side,end:shape.end,energy:shape.energy,contact:lipReady,off};
@@ -401,11 +404,11 @@
           // measured upward trajectory and physical reflected pressure
           // add vertical impulse; there is no speed-proportional jump.
           const pressure=endReady?1.15+1.15*power:sideReady?(1.45+.55*shape.side)*power:.95*power;
-          r.launch=r.vy=clamp(sea.cfd?rise*1.02+.2*r.bottomDrive:rise*1.02+.42+pressure+.36*r.bottomDrive,2.65,9.0);
+          r.launch=r.vy=clamp(sea.cfd?rise*1.02+.2*r.bottomDrive:rise*1.02+.42+pressure+.36*r.bottomDrive,2.65,9.0*vs);
           r.air=.001;
           // The outer shoulder is already closer to shore, so its exit
           // redirects less lateral speed than a full lip release.
-          r.vx=sea.cfd?clamp(Math.abs(r.vx)*.25+Math.max(0,water.ux)*.30+rise*.25,1.5,4.2):sideReady&&!lipReady?clamp(.88+power*.52+Math.abs(r.vx)*.075,1.05,1.95):
+          r.vx=sea.cfd?releaseVx:sideReady&&!lipReady?clamp(.88+power*.52+Math.abs(r.vx)*.075,1.05,1.95):
             clamp(.85+power*1.25+Math.abs(r.vx)*.20+r.bottomDrive*.36,1.05,3.30);
           r.launchVx=r.vx;
           r.airTrick='';r.invertStage='';r.invertReleased=true;r.trickStart=r.trickProgress=0;r.trickDone=false;
@@ -423,7 +426,7 @@
       if(!approach&&r.lip>0&&!r.surfaceSpinning&&!r.cool&&!r.air){
         r.cue=off<lipLine+.55?'DROP THEN CARVE UP':'LIP ARMED — CARVE LEFT / DOWN';
       }
-      const lost = ((!r.backflipRecovery&&!r.closeoutLanded&&r.closeout<(r.fullRide?.63:.8))&&(off < (sea.cfd?-.65:lipLine-.18) || off > (r.fullRide?8.85:10))) || r.speed < 4.6 || r.x > WALL - 1;
+      const lost = ((!r.backflipRecovery&&!r.closeoutLanded&&r.closeout<(r.fullRide?.63:.8))&&(off < (sea.cfd?-.65:lipLine-.18) || off > (r.fullRide?8.85:10)*ds)) || r.speed < 4.6 || r.x > WALL - 1;
       r.danger = clamp(r.danger + dt * (lost ? 1.65 : -2.3));
       if (!r.cue && r.washDrive>.26) r.cue='SIDEWASH DRIVE';
       if (!r.cue && r.bottomTurn) r.cue='BOTTOM TURN';

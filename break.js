@@ -326,6 +326,7 @@ const BreakView = (() => {
     rim.position.set(-4, 5, 3);
     scene.add(rim);
     const options=new URLSearchParams(location.search),experimental=options.has('volume');
+    if(options.get('volume')==='cfd'&&options.get('big')==='1'&&typeof CFDWave!=='undefined')CFDWave.configureScale(1.9);
     await coast(scene,{cfd:options.get('volume')==='cfd'});
     const lighting=buildDaylight(renderer,mobile);
     const volume=options.get('volume')==='cfd'&&typeof CFDWave!=='undefined'?await CFDWave.load():experimental&&options.get('volume')!=='shell'&&typeof UnifiedWave!=='undefined'?await UnifiedWave.load():experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
@@ -406,8 +407,17 @@ const BreakView = (() => {
       camera.rotateZ(Surf.clamp(-bank*.035,-.035,.035));
       // No water cutaway: camera remains outside the crest.
       if (r.wide) {
-        camera.position.set(r.x + 8, 16, -r.z + 6);
-        camera.lookAt(r.x + 4, 1, -r.z - 5);
+        if(r.sea.cfd&&r.sea.waveScale>1){
+          // Diagnostic overview frames the actual connected crest and
+          // rider together, rather than panning away from the larger wave.
+          const p=r.sea.frame.peak,fx=(r.x+CFDWave.worldX(p[0]))*.5,fz=(r.z+CFDWave.worldZ(p[2]))*.5;
+          camera.fov=camera.aspect<1?66:57;camera.updateProjectionMatrix();
+          camera.position.set(fx+1.5,camera.aspect<1?31:25,-fz+5);
+          camera.lookAt(fx,.5,-fz);
+        }else{
+          camera.position.set(r.x + 8, 16, -r.z + 6);
+          camera.lookAt(r.x + 4, 1, -r.z - 5);
+        }
       }
       lighting.begin();
       renderer.render(scene, camera);

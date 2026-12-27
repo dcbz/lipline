@@ -1,12 +1,12 @@
 // Use the same pointer and keyboard event listeners as the browser UI.
 // No wave-field queries, hidden thresholds or scripted ramp pilot.
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),Line=require('./ride');
-global.Surf=require('./ocean');const CFD=require('./cfd-wave');
+global.Surf=require('./ocean');const CFD=require('./cfd-wave');if(process.env.SCALE)CFD.configureScale(Number(process.env.SCALE));
 const dataPath=process.argv[2]||'../baked-bank-top',velPath=process.argv[3]||'../bank-contacts';
 const buf=p=>{const b=fs.readFileSync(p);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength)};
 let data;
 if(process.env.PACKED){
- const b=require('node:zlib').gunzipSync(fs.readFileSync(__dirname+'/wave-assets/cfd/bank.cfd.gz'));data=CFD.decodeBundle(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength));
+ const b=require('node:zlib').gunzipSync(fs.readFileSync(process.env.PACKED==='1'?__dirname+'/wave-assets/cfd/bank.cfd.gz':process.env.PACKED));data=CFD.decodeBundle(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength));
 }else{
 data=JSON.parse(fs.readFileSync(dataPath+'/manifest.json'));
 data.frames=data.frames.map(f=>{const id=String(f.frame).padStart(3,'0');return {...f,...CFD.decode(buf(dataPath+'/mesh-'+id+'.bin')),support:new Int16Array(buf(dataPath+'/contact-'+id+'.bin')),aperture:new Uint16Array(buf(dataPath+'/aperture-'+id+'.bin')),top:new Int16Array(buf(dataPath+'/top-'+id+'.bin')),velocity:CFD.decodeVelocity(buf(velPath+'/velocity-'+id+'.bin'))}});
@@ -38,7 +38,7 @@ function run(seed,mode,device,spawn={},go=false){
   now+=1000/90;r=env.r();const t=r.rideTime||0;
   if(r.phase==='ride'&&!r.air&&!air){
    if(!drag){if(device==='touch')ptr('pointerdown',1,'c');drag=true;}
-   const lead=mode==='direct'?.22:mode==='bottom'?.33:mode==='outer'?.45:mode==='late'?.58:999;
+   const lead=(process.env.LONG?({direct:.35,bottom:.50,outer:.70,late:.92})[mode]:({direct:.22,bottom:.33,outer:.45,late:.58})[mode])??999;
    const out=mode==='bottom'||mode==='outer';
    if(device==='touch'){
      const x=t<lead&&out?105:75,y=t>=lead&&mode!=='neutral'?450:400;
@@ -59,9 +59,9 @@ function run(seed,mode,device,spawn={},go=false){
  }
  if(held)offLip();if(go){if(device==='touch')ptr('pointerup',3,'btnGo',298,570);else key('keyup','KeyW');}
  if(drag&&device==='touch')ptr('pointerup',1,'c');
- return {air,peak,landing,launch,diag,launchTime,reason:r.reason,barrel:r.tube};
+ return {air,peak,landing,launch,diag,launchTime,reason:r.reason,barrel:r.tube,rideTime:r.rideTime};
 }
-let launch=0,clean=0,neutral=0,failed=[],maxPeak=0,barrel=0;
+let launch=0,clean=0,neutral=0,failed=[],maxPeak=0,barrel=0,neutralRide=0;
 for(const mode of ['direct','bottom','outer','late']){
  let l=0,c=0;for(const seed of [0,1,8,27,88,1024,12245,45931]){
   const r=run(seed,mode,'touch',process.env.SPAWN?JSON.parse(process.env.SPAWN):{},seed%2===0);l+=r.air;c+=r.air&&!r.reason&&/AIR/.test(r.landing);maxPeak=Math.max(maxPeak,r.peak);if(!r.air||r.reason||!/AIR/.test(r.landing))failed.push({mode,seed,reason:r.reason||(!r.landing?'NO CLEAN LANDING':r.landing),air:r.air});
@@ -69,5 +69,5 @@ for(const mode of ['direct','bottom','outer','late']){
  }
  console.log('touch',mode,l,'/8 launch',c,'clean');launch+=l;clean+=c;
 }
-for(const seed of [0,1,27,88]){const r=run(seed,'neutral','touch',process.env.SPAWN?JSON.parse(process.env.SPAWN):{},seed%2===0);neutral+=r.air;barrel+=r.barrel;}
-console.log({launch,clean,neutral,meanBarrel:barrel/4,maxPeak,failed});
+for(const seed of [0,1,27,88]){const r=run(seed,'neutral','touch',process.env.SPAWN?JSON.parse(process.env.SPAWN):{},seed%2===0);neutral+=r.air;barrel+=r.barrel;neutralRide+=r.rideTime;}
+console.log({launch,clean,neutral,meanBarrel:barrel/4,meanNeutralRide:neutralRide/4,maxPeak,failed});

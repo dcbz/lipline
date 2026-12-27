@@ -3,7 +3,11 @@
 const CFDWave=(()=>{
   const clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x)),mix=(a,b,t)=>a+(b-a)*t;
   const smooth=(a,b,x)=>{let t=clamp((x-a)/(b-a));return t*t*(3-2*t)};
-  const S=1.30, OX=-2, OZ=20, TIME=Math.sqrt(S);
+  let S=1.30, OX=-2, OZ=20, TIME=Math.sqrt(S);
+  // Uniform Froude similitude: enlarge the physical wave and domain
+  // together; the water remains the recorded volume, no axis stretch.
+  function configureScale(s=1.30){S=clamp(s,1.30,2.0);TIME=Math.sqrt(S);OX=-2-(S-1.30)*2;return S;}
+
   const rawX=x=>(x-OX)/S,rawZ=z=>(z-OZ)/S,worldX=x=>OX+x*S,worldZ=z=>OZ+z*S;
   let source=null;
   function decode(bytes){
@@ -93,20 +97,32 @@ const CFDWave=(()=>{
     const X=rawX(x),Z=rawZ(z),[x0,x1,z0,z1]=data.bounds,cell=.32;
     if(X<=x0||X>=x1||Z<=z0||Z>=z1)return null;
     if(!f.contactBins){
-      const nx=Math.ceil((x1-x0)/cell),nz=Math.ceil((z1-z0)/cell),bins=Array.from({length:nx*nz},()=>[]),p=f.p,ix=f.ix;
-      for(let i=0;i<ix.length;i+=3){
-        const a=ix[i]*3,b=ix[i+1]*3,c=ix[i+2]*3;
-        const loX=Math.min(p[a],p[b],p[c])*.001,hiX=Math.max(p[a],p[b],p[c])*.001,loZ=Math.min(p[a+2],p[b+2],p[c+2])*.001,hiZ=Math.max(p[a+2],p[b+2],p[c+2])*.001;
-        for(let j=clamp(Math.floor((loZ-z0)/cell),0,nz-1);j<=clamp(Math.floor((hiZ-z0)/cell),0,nz-1);j++)
-          for(let k=clamp(Math.floor((loX-x0)/cell),0,nx-1);k<=clamp(Math.floor((hiX-x0)/cell),0,nx-1);k++)bins[j*nx+k].push(i);
+      // Compact CSR cell lists instead of thousands of JS arrays per
+      // frame. Retain the exact same triangles and query ordering.
+      const nx=Math.ceil((x1-x0)/cell),nz=Math.ceil((z1-z0)/cell),p=f.p,ix=f.ix;
+      const offsets=new Uint32Array(nx*nz+1),bounds=new Uint16Array(ix.length/3*4);
+      const bx=x=>clamp(Math.floor((x*.001-x0)/cell),0,nx-1);
+      const bz=z=>clamp(Math.floor((z*.001-z0)/cell),0,nz-1);
+      for(let i=0,b=0;i<ix.length;i+=3,b+=4){
+        const a=ix[i]*3,c=ix[i+1]*3,d=ix[i+2]*3;
+        const k0=bx(Math.min(p[a],p[c],p[d])),k1=bx(Math.max(p[a],p[c],p[d]));
+        const j0=bz(Math.min(p[a+2],p[c+2],p[d+2])),j1=bz(Math.max(p[a+2],p[c+2],p[d+2]));
+        bounds[b]=k0;bounds[b+1]=k1;bounds[b+2]=j0;bounds[b+3]=j1;
+        for(let j=j0;j<=j1;j++)for(let k=k0;k<=k1;k++)offsets[j*nx+k+1]++;
       }
-      f.contactBins={nx,nz,bins};
+      for(let j=1;j<offsets.length;j++)offsets[j]+=offsets[j-1];
+      const refs=new Uint32Array(offsets.at(-1)),write=offsets.slice(0,-1);
+      for(let i=0,b=0;i<ix.length;i+=3,b+=4){
+        for(let j=bounds[b+2];j<=bounds[b+3];j++)for(let k=bounds[b];k<=bounds[b+1];k++)refs[write[j*nx+k]++]=i;
+      }
+      f.contactBins={nx,nz,offsets,refs};
     }
     if(f.lastContact?.x===x&&f.lastContact?.z===z)return f.lastContact.value;
-    const {nx,nz,bins}=f.contactBins,p=f.p,ix=f.ix;
-    const list=bins[clamp(Math.floor((Z-z0)/cell),0,nz-1)*nx+clamp(Math.floor((X-x0)/cell),0,nx-1)];
+    const {nx,nz,offsets,refs}=f.contactBins,p=f.p,ix=f.ix;
+    const bin=clamp(Math.floor((Z-z0)/cell),0,nz-1)*nx+clamp(Math.floor((X-x0)/cell),0,nx-1);
     let lower=Infinity,upper=-Infinity,roof=-Infinity;
-    for(let i of list){
+    for(let j=offsets[bin];j<offsets[bin+1];j++){
+      const i=refs[j];
       const a=ix[i]*3,b=ix[i+1]*3,c=ix[i+2]*3;
       const ax=p[a]*.001,az=p[a+2]*.001,abx=(p[b]-p[a])*.001,abz=(p[b+2]-p[a+2])*.001,acx=(p[c]-p[a])*.001,acz=(p[c+2]-p[a+2])*.001;
       const den=abx*acz-abz*acx;if(Math.abs(den)<1e-10)continue;
@@ -127,7 +143,7 @@ const CFDWave=(()=>{
     return {ux:s(1)*.001*TIME*decay,uy:s(2)*.001*TIME*decay,uz:s(3)*.001*TIME*decay,pressure:s(4)*10*S};
   }
   class RecordedOcean{
-    constructor(data,seed=0){this.data=data;this.seed=seed;this.time=0;this.acc=0;this.cfd=true;this.spot={...Surf.spots.wedge,length:data.frames.at(-1).time*TIME};this.terminalWall=true;this.frame=data.frames[0]}
+    constructor(data,seed=0){this.data=data;this.seed=seed;this.time=0;this.acc=0;this.cfd=true;this.waveScale=S/1.30;this.spot={...Surf.spots.wedge,length:data.frames.at(-1).time*TIME};this.terminalWall=true;this.frame=data.frames[0]}
     advance(dt){this.time+=dt;this.frame=frameAt(this.data,this.time)}
     height(x,z){const d=outside(this.data,x,z);return (contactExact(this.data,this.frame,x,z)?.lower??field(this.data,this.frame,x,z,this.frame.support))*(1-smooth(0,4,d))}
     heightUnderVolume(x,z){return this.height(x,z)}
@@ -143,7 +159,7 @@ const CFDWave=(()=>{
       const curr=this.frame.frame,ii=this.data.frames.indexOf(this.frame),lo=this.data.frames[Math.max(0,ii-1)],hi=this.data.frames[Math.min(this.data.frames.length-1,ii+1)],dt=(hi.time-lo.time)*TIME;
       const speed=dt>0?(rowAt(this.data,hi,z).highX-rowAt(this.data,lo,z).highX)*S/dt:0;
       const dz=(this.ridge(z+.4)-this.ridge(z-.4))/.8;
-      return clamp(speed+dz*vz,-10,11.5);
+      return clamp(speed+dz*vz,-10*Math.sqrt(this.waveScale),11.5*Math.sqrt(this.waveScale));
     }
     terminalFoam(x,z){
       const d=outside(this.data,x,z),row=this.row(z),q=rawX(x)-row.impactX;
@@ -167,18 +183,30 @@ const CFDWave=(()=>{
       const clear=this.aperture(x,z),side=clear<.30?clamp(slope*.9,0,2):0;
       return {height:side,side,end:this.terminalFoam(x,z)>.4?side:0,energy:clamp(slope*.6),peak:off};}
     roofAhead(x,z,vx,vz){for(const t of [0,.09,.18,.27]){const frame=frameAt(this.data,this.time+t),zz=z+Math.max(0,vz)*t,xx=x+vx*t-.8*t;const a=contactExact(this.data,frame,xx,zz)?.aperture??field(this.data,frame,xx,zz,frame.aperture);if(a>.65)return true;}return false;}
-    preferredLine(z){const row=this.row(z);return row.ap>.8?clamp(worldX(row.mid)-this.ridge(z),1.05,5.2):2.15;}
+    clearRelease(x,y,z,vx,vy,vz){
+      // Only reject immediate recontact with the *recorded* upper
+      // surface. Longer-term landing remains a player's responsibility.
+      for(const t of [.09,.17]){
+        const f=frameAt(this.data,this.time+t);
+        const xx=x+vx*(1-Math.exp(-.43*t))/.43,zz=z+vz*t;
+        const top=contactExact(this.data,f,xx,zz)?.upper??field(this.data,f,xx,zz,f.top)*(1-smooth(0,4,outside(this.data,xx,zz)));
+        if(y+.025+vy*t-4.905*t*t<top+.015)return false;
+      }
+      return true;
+    }
+    preferredLine(z){const row=this.row(z);return row.ap>.8?clamp(worldX(row.mid)-this.ridge(z),1.05,5.2*this.waveScale):2.15*this.waveScale;}
     tubeAt(x,z){return this.aperture(x,z)>.65}
   }
   function bindRide(r,data=source,options={}){
     if(!data||r.sea.cfd)return r;const sea=new RecordedOcean(data,r.seed);
     r.sea=sea;r.spot=sea.spot;
-    sea.advance((options.t??0.70)*TIME);r.z=worldZ(options.z??-1.0);
-    r.x=sea.ridge(r.z)+(r.fullRide?(options.off??6.4):2.7);r.lineTarget=r.x-sea.ridge(r.z);r.y=sea.height(r.x,r.z);
+    const big=S>1.3;
+    sea.advance((options.t??(big?.66:.70))*TIME);r.z=worldZ(options.z??(big?-1.5:-1.0));
+    r.x=sea.ridge(r.z)+(r.fullRide?(options.off??(big?6.5:6.4)):2.7);r.lineTarget=r.x-sea.ridge(r.z);r.y=sea.height(r.x,r.z);
     if(r.fullRide){r.speed=2.4;r.vz=2.0;r.vx=1.0;}
     return r;
   }
   function activate(data){source=prepare(data)}
-  return {load,prepare,decode,decodeBundle,decodeVelocity,activate,bindRide,RecordedOcean,frameAt,worldX,worldZ,rawX,rawZ,scale:S,timeScale:TIME,field,outside,velocity,source:()=>source};
+  return {load,prepare,decode,decodeBundle,decodeVelocity,activate,bindRide,RecordedOcean,frameAt,worldX,worldZ,rawX,rawZ,configureScale,get scale(){return S},get timeScale(){return TIME},field,outside,velocity,source:()=>source};
 })();
 if(typeof module==='object')module.exports=CFDWave;

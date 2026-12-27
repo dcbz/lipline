@@ -2,9 +2,10 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert'),THREE=require('
 const env={THREE,Surf,console,DataView,Uint8Array,Uint16Array,Uint32Array,Int16Array,Float32Array,TextDecoder};
 vm.createContext(env);
 for(const [f,e] of [['rider-human.js',''],['cfd-wave.js','this.cfd=CFDWave'],['cfd-water.js',''],['water.js','this.water=buildWater'],['surfer.js','this.rig=buildSurfer'],['break.js','this.chase=chooseChase;this.heading=trimHeading']])vm.runInContext(fs.readFileSync(f,'utf8')+'\n'+e,env);
-const b=require('zlib').gunzipSync(fs.readFileSync('wave-assets/cfd/bank.cfd.gz')),data=env.cfd.decodeBundle(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength));
+if(process.env.SCALE)env.cfd.configureScale(Number(process.env.SCALE));
+const b=require('zlib').gunzipSync(fs.readFileSync(process.env.PACKED||'wave-assets/cfd/bank.cfd.gz')),data=env.cfd.decodeBundle(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength));
 let stats={frames:0,dry:0,core:0,cone:0,mouth:0,ground:0,maxGroundDelta:0,maxXJump:0,launches:0,landings:0,maxLaunchDelta:0};
-for(const [t,z,off] of [[.7,-1,6.4],[.7,-2.5,5.4],[.6,0,5.8]]){
+for(const [t,z,off] of (process.env.BIG?[[.66,-1.5,6.5]]:[[.7,-1,6.4],[.7,-2.5,5.4],[.6,0,5.8]])){
  for(const mode of ['neutral','bottom','late']){
   const r=Line.startRide('wedge',0,1);env.cfd.bindRide(r,data,{t,z,off});let prev=null,air=false,priorX=r.x;const scene=new THREE.Scene(),w=env.water(scene,true,data),rig=env.rig(scene);
   for(let i=0;i<520;i++){

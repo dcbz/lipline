@@ -46,6 +46,7 @@ function buildGPUWaveSpray(scene,mobile){
         vec3 v=vec3(.45+b*2.2,mix(.7+c*3.1,3.1+c*4.6,impact)*power,(a-.48)*2.65);
         v.y=mix(v.y,-.85-c*2.1,fall);
         v.x+=impact*(.5+a*1.65);
+        v+=impact*vec3(clamp(meta.y,-3.,3.)*.55,max(0.,-meta.z)*.25,clamp(meta.w,-3.,3.)*.45);
         vec3 start=em.xyz+vec3((a-.5)*(.10+impact*.25),.03+c*.14,(b-.5)*(.10+impact*.29));
         float drag=.65+min(3.,.018/max(.003,rad));
         float flight=(1.-exp(-drag*age))/drag;
@@ -90,8 +91,8 @@ function buildGPUWaveSpray(scene,mobile){
       // the actual crest/impact vertices by buildWater.
       const e=source.length?source[Math.min(source.length-1,Math.floor(t*source.length))]:null;
       const k=offset+i*4,m=offset+(slots+i)*4;
-      if(e){data[k]=e[0];data[k+1]=e[1];data[k+2]=e[2];data[k+3]=e[3];data[m]=e[4];}
-      else{data[k]=data[k+1]=data[k+2]=data[k+3]=data[m]=0;}
+      if(e){data[k]=e[0];data[k+1]=e[1];data[k+2]=e[2];data[k+3]=e[3];data[m]=e[4];data[m+1]=e[5]||0;data[m+2]=e[6]||0;data[m+3]=e[7]||0;}
+      else{data[k]=data[k+1]=data[k+2]=data[k+3]=data[m]=data[m+1]=data[m+2]=data[m+3]=0;}
     }
   };
   function update(r,dt,edges,pixels){

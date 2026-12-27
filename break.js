@@ -325,14 +325,14 @@ const BreakView = (() => {
     const rim = new THREE.DirectionalLight(0xffdec0, 0.51);
     rim.position.set(-4, 5, 3);
     scene.add(rim);
-    const options=new URLSearchParams(location.search),experimental=options.has('volume');
-    if(options.get('volume')==='cfd'&&options.get('big')==='1'&&typeof CFDWave!=='undefined')CFDWave.configureScale(1.9);
+    const options=new URLSearchParams(location.search),experimental=options.has('volume'),swellMode=options.get('swell'),waveMix=options.get('volume')==='cfd'&&options.get('big')==='1'&&swellMode==='mixed',longSwell=options.get('volume')==='cfd'&&(swellMode==='peel'||waveMix);
+    if(options.get('volume')==='cfd'&&options.get('big')==='1'&&typeof CFDWave!=='undefined')CFDWave.configureScale(longSwell?2.2:1.9);
     await coast(scene,{cfd:options.get('volume')==='cfd'});
     const lighting=buildDaylight(renderer,mobile);
-    const volume=options.get('volume')==='cfd'&&typeof CFDWave!=='undefined'?await CFDWave.load():experimental&&options.get('volume')!=='shell'&&typeof UnifiedWave!=='undefined'?await UnifiedWave.load():experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
+    let volume=options.get('volume')==='cfd'&&typeof CFDWave!=='undefined'?await CFDWave.load(undefined,longSwell?'peel':'bank'):experimental&&options.get('volume')!=='shell'&&typeof UnifiedWave!=='undefined'?await UnifiedWave.load():experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
     if(volume?.kind==='cfd'){CFDWave.activate(volume);if(CFDWave.scale>1.3&&typeof CFDFoam!=='undefined')CFDFoam.build(volume);}
     if(volume?.kind==='union')UnifiedWave.activate(volume);
-    const surface = buildWater(scene, mobile, volume);
+    let surface = buildWater(scene, mobile, volume);
     const pose = buildSurfer(scene);
     pose.root.traverse(o=>o.layers.set(1));
     scene.traverse(o=>{if(o.isLight)o.layers.enable(1);});
@@ -357,7 +357,9 @@ const BreakView = (() => {
       bank = 0,
       yaw = 0,
       chase = null;
-    return (r, dt, menu) => {
+    let stem=longSwell?'peel':'bank',prefetch=null;
+    const queue=()=>{if(waveMix){const next=stem==='peel'?'bank':'peel';prefetch=CFDWave.fetchSwell(undefined,next,true).catch(e=>{console.warn('Next swell unavailable',e);return null;});}};
+    const draw=(r, dt, menu) => {
       if(volume?.kind==='cfd'&&!r.sea.cfd)CFDWave.bindRide(r,volume);
       t += dt;
       if(scene.userData.shoreline)scene.userData.shoreline.uniforms.time.value=t;
@@ -412,7 +414,7 @@ const BreakView = (() => {
           // rider together, rather than panning away from the larger wave.
           const p=r.sea.frame.peak,fx=(r.x+CFDWave.worldX(p[0]))*.5,fz=(r.z+CFDWave.worldZ(p[2]))*.5;
           camera.fov=camera.aspect<1?66:57;camera.updateProjectionMatrix();
-          camera.position.set(fx+1.5,camera.aspect<1?31:25,-fz+5);
+          camera.position.set(fx+1.5,camera.aspect<1?(r.sea.data.bounds[3]>11?42:31):(r.sea.data.bounds[3]>11?34:25),-fz+5);
           camera.lookAt(fx,.5,-fz);
         }else{
           camera.position.set(r.x + 8, 16, -r.z + 6);
@@ -433,7 +435,21 @@ const BreakView = (() => {
         renderer.autoClear=true;
       }
       lighting.finish(camera);
+      // Start the next compressed download after the first complete frame.
+      if(waveMix&&!prefetch)queue();
     };
+    if(waveMix)draw.nextSwell=async()=>{
+      const asset=await prefetch;if(!asset){prefetch=null;return false;}
+      const next=stem==='peel'?'bank':'peel';
+      // Decode while the current data is valid, then atomically swap.
+      // Only the one active decoded archive remains after this returns.
+      let incoming;try{incoming=await CFDWave.openSwell(asset);CFDFoam.build(incoming);}
+      catch(e){console.warn('Could not decode next swell',e);prefetch=null;return false;}
+      surface.dispose();CFDWave.configureScale(next==='peel'?2.2:1.9);
+      volume=incoming;CFDWave.activate(incoming);surface=buildWater(scene,mobile,volume);
+      stem=next;prev=null;chase=null;prefetch=null;return true;
+    };
+    return draw;
   }
   return { create };
 })();

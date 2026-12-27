@@ -9,10 +9,10 @@
    x=clamp(x,0,nx-1.00001);z=clamp(z,0,nz-1.00001);const i=Math.floor(x),j=Math.floor(z),u=x-i,v=z-j,k=j*nx+i;
    return mix(mix(arr[k],arr[k+1],u),mix(arr[k+nx],arr[k+nx+1],u),v);
   };
-  const [x0,x1,z0,z1]=data.bounds,[sx,sz]=data.supportGrid,dx=(x1-x0)/(sx-1),dz=(z1-z0)/(sz-1);
+  const long=data.bounds[3]>11;const [x0,x1,z0,z1]=data.bounds,[sx,sz]=data.supportGrid,dx=(x1-x0)/(sx-1),dz=(z1-z0)/(sz-1);
   for(const f of data.frames){
    if(!f.velocity)continue;
-   const v=f.velocity,{nx,nz}=v;const field=new Float32Array(nx*nz),dt=f.time-prevTime,decay=Math.exp(-dt*.81);
+   const v=f.velocity,{nx,nz}=v;const field=new Float32Array(nx*nz),injection=new Uint8Array(nx*nz),dt=f.time-prevTime,decay=Math.exp(-dt*.81);
    for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){
     const k=j*nx+i,x=v.x+i*v.step,z=v.z+j*v.step,q=(x-x0)/dx,w=(z-z0)/dz;
     if(x<x0||x>x1||z<z0||z>z1||!previous)continue;
@@ -23,9 +23,18 @@
     const adv=grid(previous,nx,nz,a,b)*(1-spread)+spread*.25*(grid(previous,nx,nz,a+.7,b)+grid(previous,nx,nz,a-.7,b)+grid(previous,nx,nz,a,b+.7)+grid(previous,nx,nz,a,b-.7));
     const old=grid(prevFrame.aperture,sx,sz,q,w)*.001,now=grid(f.aperture,sx,sz,q,w)*.001;
     const dh=(grid(f.support,sx,sz,q,w)-grid(prevFrame.support,sx,sz,q,w))*.001;
-    const impact=clamp((old-now)/Math.max(.03,dt)*.15)*clamp(old/.7)*(1-.6*clamp(now/.9));
-    const plunge=clamp(dh/.30)*clamp(old/.65)*(1-clamp(now/.8));
-    field[k]=clamp(Math.max(adv*decay,impact*.83+plunge*.4));
+    let impact=clamp((old-now)/Math.max(.03,dt)*.15)*clamp(old/.7)*(1-.6*clamp(now/.9));
+    let plunge=clamp(dh/.30)*clamp(old/.65)*(1-clamp(now/.8));
+    if(long){
+      // The long barrel moves laterally; do not interpret a moving
+      // hollow as a collapse. Deposit only at genuinely closing rows
+      // and fully landed points, keeping the live face clean.
+      const row=Math.max(0,Math.min(sz-1,Math.round(w))),prior=prevFrame.rows[row],present=f.rows[row];
+      const closing=clamp((prior.ap-present.ap)/Math.max(.03,dt)*.35)+clamp(present.closure)*.45;
+      const landed=1-clamp(now/.55);
+      impact*=landed*clamp(closing);plunge*=landed*clamp(closing);
+    }
+    const source=clamp(impact*.83+plunge*.4);injection[k]=Math.round(255*source);field[k]=clamp(Math.max(adv*decay,source));
    }
    if(f.droplets)for(let k=0;k<f.droplets.length;k+=4){
     const x=f.droplets[k]*.001,y=f.droplets[k+1]*.001,z=f.droplets[k+2]*.001,r=f.droplets[k+3]*.001;
@@ -37,7 +46,7 @@
      const d=Math.hypot(i-ii,j-jj)/rad;field[j*nx+i]=Math.max(field[j*nx+i],clamp(1-d)*clamp(r*2));
     }
    }
-   f.foamMap=Uint8Array.from(field,x=>Math.round(255*x));
+   f.foamMap=Uint8Array.from(field,x=>Math.round(255*x));f.impactMap=injection;
    previous=field;prevTime=f.time;prevFrame=f;
   }
   return data;

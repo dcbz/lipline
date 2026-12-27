@@ -15,7 +15,7 @@ let state = Line.create('wedge'),
   total = 0,
   waveEnd = 0,
   render,
-  pending;
+  pending,changingSwell=false;
 let sound,
   volume,
   muted = false;
@@ -55,7 +55,15 @@ function start() {
   el('hud').hidden = false;
   resetControls();
 }
-function nextWave() {
+async function nextWave() {
+  if(changingSwell)return;
+  if(render?.nextSwell){
+    changingSwell=true;resetControls();
+    el('centerMsg').textContent='NEXT SWELL';
+    const wasPlaying=playing;
+    try{await render.nextSwell();}catch(e){console.warn('Swell transition failed',e);}
+    changingSwell=false;if(!wasPlaying||!playing)return;
+  }
   total += state.points;
   const wide = state.wide;
   simAccumulator = 0;
@@ -96,7 +104,7 @@ function resetControls() {
 addEventListener('blur', resetControls);
 addEventListener('orientationchange', resetControls);
 addEventListener('keydown', (e) => {
-  if (!playing) return;
+  if (!playing||changingSwell) return;
   if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
   keys.add(e.code);
   if (e.repeat) return;
@@ -109,7 +117,7 @@ addEventListener('keydown', (e) => {
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('pointerdown', (e) => {
-  if (!playing) return;
+  if (!playing||changingSwell) return;
   const button = e.target.closest('button');
   if (button) {
     button.setPointerCapture(e.pointerId);
@@ -131,7 +139,7 @@ addEventListener('pointerdown', (e) => {
   }
 });
 addEventListener('pointermove', (e) => {
-  if (!playing) return;
+  if (!playing||changingSwell) return;
   if (e.pointerType === 'mouse') {
     mouse = Line.clamp((e.clientX / innerWidth - 0.5) * 2.6, -1, 1);
     mouseAt = performance.now();
@@ -208,7 +216,7 @@ const STEP = 1 / 90;
 function loop(now) {
   const dt = Math.min(0.1, (now - last) * 0.001);
   last = now;
-  if (playing) {
+  if (playing&&!changingSwell) {
     controls();
     clock -= dt;
     simAccumulator += dt;
@@ -227,7 +235,7 @@ function loop(now) {
   const wash = playing
     ? Math.max(Line.clamp(waveEnd * 1.65), .18*Line.clamp((state.closeout-.72)/.28), Line.clamp(1 - state.t * 3) * (state.wave ? 1 : 0))
     : 0;
-  el('wash').style.opacity = wash;
+  el('wash').style.opacity = changingSwell?1:wash;
   if (sound) {
     const time = sound.ctx.currentTime;
     const level = playing && !muted && !document.hidden ? 0.22 + state.land * 0.32 + wash * 0.35 : 0;
@@ -238,7 +246,7 @@ function loop(now) {
       0.12,
     );
   }
-  render(state, dt, !playing);
+  if(!changingSwell)render(state, dt, !playing);
   requestAnimationFrame(loop);
 }
 document.addEventListener('visibilitychange', () => {

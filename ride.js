@@ -290,7 +290,7 @@
         else railFloor=Math.max(.40,lipLine-.58);
       }
       r.lineTarget=clamp(r.lineTarget+intent*railRate*dt,railFloor,10.3*ds);
-      if(sea.cfd&&Math.abs(intent)<.15&&!r.surfaceSpinning)r.lineTarget+=clamp(sea.preferredLine(r.z)-r.lineTarget,-2.2*vs*dt,2.2*vs*dt);
+      if(sea.cfd&&Math.abs(intent)<.15&&!r.surfaceSpinning){const trim=sea.data?.bounds[3]>11?4.3:2.2;r.lineTarget+=clamp(sea.preferredLine(r.z)-r.lineTarget,-trim*vs*dt,trim*vs*dt);}
       // The loaded rail is what keeps a bodyboarder at the top. When
       // pressure is released without a queued launch, gravity brings the
       // board back under the open hollow instead of parking on the lip.
@@ -307,7 +307,7 @@
       const reflect=Math.max(water.rebound,ahead.rebound);
       const washTarget=clamp(positiveFlow*.85+reflect*.43)*clamp(reflect/.22)*(1-r.cutback);
       r.washDrive+=(washTarget-r.washDrive)*Math.min(1,dt*(washTarget>r.washDrive?6:2.8));
-      const targetSpeed = (sea.cfd?8.4*(1+.12*(ds-1)):9.36) + r.washDrive*1.65 + (drive ? 0.23 : 0) + (boost ? 0.66 : 0) + r.bottomDrive*(sea.cfd?(guardedClimb?1.0:3.6):4.55) + Math.min(.65,descent*.35) - r.cutback*1.1
+      const targetSpeed = (sea.cfd?(sea.data?.bounds[3]>11?(8.4+2.4*clamp(Math.max(r.bottomDrive,commitUp,Math.abs(intent)*.65))):8.4)*(1+.12*(ds-1)):9.36) + r.washDrive*1.65 + (drive ? (sea.cfd&&sea.data?.bounds[3]>11?2.8:0.23) : 0) + (boost ? 0.66 : 0) + r.bottomDrive*(sea.cfd?(guardedClimb?1.0:3.6):4.55) + Math.min(.65,descent*.35) - r.cutback*1.1
         - r.duck * 3.1 - Math.abs(steer) * .55 - (r.surfaceSpinning ? .72 : 0) + .12*r.legs;
       const az = (targetSpeed - r.speed) * 2.65 - g * water.sz * 0.23;
       r.speed = clamp(r.speed + az * dt, 0, 13.4*vs);

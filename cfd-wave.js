@@ -6,7 +6,7 @@ const CFDWave=(()=>{
   let S=1.30, OX=-2, OZ=20, TIME=Math.sqrt(S);
   // Uniform Froude similitude: enlarge the physical wave and domain
   // together; the water remains the recorded volume, no axis stretch.
-  function configureScale(s=1.30){S=clamp(s,1.30,2.0);TIME=Math.sqrt(S);OX=-2-(S-1.30)*2;return S;}
+  function configureScale(s=1.30){S=clamp(s,1.30,2.3);TIME=Math.sqrt(S);OX=-2-(S-1.30)*2;OZ=20+Math.max(0,S-1.9)*6;return S;}
 
   const rawX=x=>(x-OX)/S,rawZ=z=>(z-OZ)/S,worldX=x=>OX+x*S,worldZ=z=>OZ+z*S;
   let source=null;
@@ -33,16 +33,28 @@ const CFDWave=(()=>{
     if(at!==bytes.byteLength)throw Error('Invalid CFD motion archive length');
     return data;
   }
-  async function load(base='wave-assets/cfd/'){
-    const motion=S>1.3?fetch(base+'bank-motion.gz?v=cfd38').then(async r=>{if(!r.ok)throw Error('Missing CFD motion');return new Response(new Blob([await r.arrayBuffer()]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();}).catch(e=>{console.warn('CFD motion unavailable',e);return null;}):Promise.resolve(null);
-    const r=await fetch(base+'bank.cfd.gz');if(!r.ok)throw Error('Missing recorded CFD wave');
-    let bytes=await r.arrayBuffer();
+  async function unpack(bytes){
     const u=new Uint8Array(bytes,0,2);
     if(u[0]===0x1f&&u[1]===0x8b){
       if(typeof DecompressionStream==='undefined')throw Error('This browser cannot decompress the recorded wave');
-      bytes=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+      return await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
     }
-    const data=decodeBundle(bytes),motionBytes=await motion;if(motionBytes)decodeMotion(motionBytes,data);return data;
+    return bytes;
+  }
+  // Prefetch only the compressed archive; do not hold two decoded oceans
+  // during the ride on a memory-constrained phone.
+  async function fetchSwell(base='wave-assets/cfd/',stem='bank',withMotion=true){
+    const motion=withMotion?fetch(base+stem+'-motion.gz?v=cfd41').then(async r=>{if(!r.ok)throw Error('Missing CFD motion');return r.arrayBuffer();}).catch(e=>{console.warn('CFD motion unavailable',e);return null;}):Promise.resolve(null);
+    const r=await fetch(base+stem+'.cfd.gz?v=cfd41');if(!r.ok)throw Error('Missing recorded CFD wave');
+    return {bytes:await r.arrayBuffer(),motion:await motion};
+  }
+  async function openSwell(asset){
+    const data=decodeBundle(await unpack(asset.bytes));
+    if(asset.motion)decodeMotion(await unpack(asset.motion),data);
+    return data;
+  }
+  async function load(base='wave-assets/cfd/',stem='bank'){
+    return openSwell(await fetchSwell(base,stem,S>1.3));
   }
   function decodeVelocity(b){
     const d=new DataView(b),nx=d.getUint32(0,true),nz=d.getUint32(4,true),x=d.getFloat32(8,true),z=d.getFloat32(12,true),step=d.getFloat32(16,true);
@@ -53,14 +65,19 @@ const CFDWave=(()=>{
     const [x0,x1,z0,z1]=data.bounds,[nx,nz]=data.supportGrid,dx=(x1-x0)/(nx-1),dz=(z1-z0)/(nz-1);
     data.dx=dx;data.dz=dz;
     let previousRows=null,previousTime=null;for(const f of data.frames){
+      f.bounds=data.bounds;
       if(f.rows){previousRows=f.rows;previousTime=f.time;continue;}
+      const long=data.bounds[3]>11;
       let tops=new Float32Array(nz).fill(-20),peakX=new Float32Array(nz),rows=[];
       // Track the true high surface around the measured principal peak.
       // No crest-relative shear or independent peak is applied to vertices.
       for(let i=0;i<f.n;i++){
         const x=f.p[i*3]*.001,y=f.p[i*3+1]*.001,z=f.p[i*3+2]*.001;
-        if(Math.abs(x-f.peak[0])>4.4)continue;
         const k=clamp(Math.round((z-z0)/dz),0,nz-1);
+        // Keep tracking the same local physical crest when a second
+        // lower/shoreward wave happens to become the global highest point.
+        const centre=long&&previousRows?previousRows[k].peak:f.peak[0];
+        if(!long&&Math.abs(x-centre)>4.4)continue;
         if(y>tops[k]){tops[k]=y;peakX[k]=x;}
       }
       for(let j=0;j<nz;j++){
@@ -68,11 +85,30 @@ const CFDWave=(()=>{
         if(top< -10){const k=j>0?j-1:Math.min(nz-1,j+1);top=tops[k];peak=peakX[k];}
         for(let i=1;i<nx-1;i++){
           const x=x0+i*dx,a=f.aperture[j*nx+i]*.001;
-          if(Math.abs(x-peak)>4.5)continue;
+          if(!long&&Math.abs(x-peak)>4.5)continue;
           if(a>best){best=a;bestI=i;}
           if(a>.85){if(start<0)start=i;end=i;}
         }
         const has=start>=0;
+        if(long){
+          // The largest actual air opening is the primary crest indicator.
+          // Before overturning, track the steepest shore-facing descent of
+          // the same connected surface, not another swell's global peak.
+          let centreI=bestI;
+          if(!has){
+            const span=Math.round(1.15/dx);let score=-Infinity;
+            for(let i=1;i<nx-span-1;i++){
+              const x=x0+i*dx,h=f.support[j*nx+i]*.001,down=f.support[j*nx+i+span]*.001;
+              if(x>5||x< -8.9)continue;
+              const prior=previousRows?.[j]?.peak??x;
+              const q=h-down+.07*h-.035*Math.min(3,Math.abs(x-prior));
+              if(q>score){score=q;centreI=i;}
+            }
+          }
+          const delta=Math.round(1.25/dx),lo=Math.max(0,centreI-delta),hi=Math.min(nx-1,centreI+delta);top=-20;
+          for(let i=lo;i<=hi;i++){const h=(f.top||f.support)[j*nx+i]*.001;if(h>top){top=h;peak=x0+i*dx}}
+          if(!has)peak=x0+centreI*dx;
+        }
         const highX=has?x0+start*dx:peak+.22;
         let lower=has?f.support[j*nx+bestI]*.001:f.support[j*nx+clamp(Math.round((highX-x0)/dx),0,nx-1)]*.001;
         let roof=lower+best;
@@ -86,7 +122,7 @@ const CFDWave=(()=>{
       }
       for(let j=0;j<nz;j++){
         const r=rows[j],old=previousRows?.[j];
-        if(old){const stepRatio=(f.time-previousTime)/.0625;r.highX=clamp(r.highX,old.highX-.42*stepRatio,old.highX+.80*stepRatio);}
+        if(old){const stepRatio=(f.time-previousTime)/.0625;const recovering=long&&r.ap>.85&&old.ap<.85;const limit=recovering?Math.max(.42,Math.abs(r.highX-old.highX)*.4):.42;r.highX=clamp(r.highX,old.highX-limit*stepRatio,old.highX+.80*stepRatio);}
         r.maxAp=Math.max(old?.maxAp||0,r.ap);
         // Track where the actual hanging lip was, then its disappearance.
         r.impactX=r.ap>.45?r.endX:old?.impactX??r.endX;
@@ -150,7 +186,7 @@ const CFDWave=(()=>{
     if(!f.velocity)return {ux:0,uy:0,uz:0,pressure:0};
     const v=f.velocity,q=clamp((rawX(x)-v.x)/v.step,0,v.nx-1.00001),w=clamp((rawZ(z)-v.z)/v.step,0,v.nz-1.00001),i=Math.floor(q),j=Math.floor(w),a=q-i,b=w-j,k=(j*v.nx+i)*5;
     const s=n=>mix(mix(v.values[k+n],v.values[k+5+n],a),mix(v.values[k+v.nx*5+n],v.values[k+v.nx*5+5+n],a),b);
-    const decay=1-smooth(0,2,outside({bounds:[-9,8,-5.6,10.5]},x,z));
+    const decay=1-smooth(0,2,outside({bounds:f.bounds||[-9,8,-5.6,10.5]},x,z));
     return {ux:s(1)*.001*TIME*decay,uy:s(2)*.001*TIME*decay,uz:s(3)*.001*TIME*decay,pressure:s(4)*10*S};
   }
   function foamAt(data,row,x,z){let q=rawX(x)-row.impactX;return row.closure*(smooth(-1.2,.0,q)*(1-smooth(3.0,6.0,q)))*.98*(1-smooth(0,4,outside(data,x,z)));}
@@ -211,13 +247,13 @@ const CFDWave=(()=>{
   function bindRide(r,data=source,options={}){
     if(!data||r.sea.cfd)return r;const sea=new RecordedOcean(data,r.seed);
     r.sea=sea;r.spot=sea.spot;
-    const big=S>1.3;
-    sea.advance((options.t??(big?.66:.70))*TIME);r.z=worldZ(options.z??(big?-1.5:-1.0));
-    r.x=sea.ridge(r.z)+(r.fullRide?(options.off??(big?6.5:6.4)):2.7);r.lineTarget=r.x-sea.ridge(r.z);r.y=sea.height(r.x,r.z);
+    const big=S>1.3,long=data.bounds[3]>11;
+    sea.advance((options.t??(long?.15:big?.66:.70))*TIME);r.z=worldZ(options.z??(long?2:big?-1.5:-1.0));
+    r.x=sea.ridge(r.z)+(r.fullRide?(options.off??(long?6:big?6.5:6.4)):2.7);r.lineTarget=r.x-sea.ridge(r.z);r.y=sea.height(r.x,r.z);
     if(r.fullRide){r.speed=2.4;r.vz=2.0;r.vx=1.0;}
     return r;
   }
-  function activate(data){source=prepare(data)}
-  return {load,prepare,decode,decodeBundle,decodeMotion,decodeVelocity,activate,bindRide,RecordedOcean,frameAt,worldX,worldZ,rawX,rawZ,configureScale,get scale(){return S},get timeScale(){return TIME},field,fieldRow:rowAt,foamAt,outside,velocity,triangleBins(data,f){if(!f.contactBins)contactExact(data,f,worldX((data.bounds[0]+data.bounds[1])*.5),worldZ((data.bounds[2]+data.bounds[3])*.5));return f.contactBins;},source:()=>source};
+  function activate(data){source=data?prepare(data):null}
+  return {load,fetchSwell,openSwell,prepare,decode,decodeBundle,decodeMotion,decodeVelocity,activate,bindRide,RecordedOcean,frameAt,worldX,worldZ,rawX,rawZ,configureScale,get scale(){return S},get timeScale(){return TIME},field,fieldRow:rowAt,foamAt,outside,velocity,triangleBins(data,f){if(!f.contactBins)contactExact(data,f,worldX((data.bounds[0]+data.bounds[1])*.5),worldZ((data.bounds[2]+data.bounds[3])*.5));return f.contactBins;},source:()=>source};
 })();
 if(typeof module==='object')module.exports=CFDWave;

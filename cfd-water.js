@@ -55,7 +55,17 @@ function buildCFDWater(scene,mobile,data,shader){
    shader.vertexShader=shader.vertexShader.replace('varying vec3 p,n;', 'varying vec3 p,n;attribute float openPocket;varying float vPocket;').replace('n=normal;','n=normal;vPocket=openPocket;');
    shader.fragmentShader=shader.fragmentShader.replace('varying vec3 p,n;', 'varying vec3 p,n;varying float vPocket;')
       .replace('current.a*1.62*vGround','current.a*1.62*vGround*(1.-.87*vPocket)')
-      .replace('vec3 color=mix(water,reflectedLight,.022+.56*fres);','water+=vec3(.002,.028,.031)*vInner*(.6+.4*lightThrough);vec3 color=mix(water,reflectedLight,.022+.56*fres);');
+      // Aperture is measured from exact upward and downward crossings,
+      // including the *lower* riding face. vInner alone only marked
+      // the detached roof; it left the inside face reflecting white sky.
+      .replace('float enclosure=clamp(vInner,0.,1.);','float enclosure=clamp(max(vInner,vPocket*(.42+.52*wall)),0.,1.);')
+      .replace('vec3(.025,.22,.29),vec3(.040,.43,.39)','vec3(.022,.24,.30),vec3(.035,.48,.42)')
+      .replace('vec3 wide=mix(noiseGrad(flow*vec2(.74,1.10)),noiseGrad(flow2*vec2(.74,1.10)),blendFlow);','vec2 alongStretch=vec2(1.,1.-.34*current.b);vec3 wide=mix(noiseGrad(flow*vec2(.74,1.10)*alongStretch),noiseGrad(flow2*vec2(.74,1.10)*alongStretch),blendFlow);')
+      .replace('flow*vec2(2.5,3.5)','flow*vec2(2.5,3.5)*alongStretch')
+      .replace('flow2*vec2(2.5,3.5)','flow2*vec2(2.5,3.5)*alongStretch')
+      .replace('flow*vec2(7.2,9.4)','flow*vec2(7.2,9.4)*alongStretch')
+      .replace('flow2*vec2(7.2,9.4)','flow2*vec2(7.2,9.4)*alongStretch')
+      .replace('vec3 color=mix(water,reflectedLight,.022+.56*fres);','water+=vec3(.004,.036,.029)*max(vInner,vPocket*.52)*(.6+.4*lightThrough);vec3 color=mix(water,reflectedLight,.022+.56*fres);');
  }
  const initialFlow=shader.uniforms.flowMap.value;
  const mesh=new THREE.Mesh(new THREE.BufferGeometry(),shader);mesh.frustumCulled=false;scene.add(mesh);
@@ -65,7 +75,9 @@ function buildCFDWater(scene,mobile,data,shader){
  const bounds=data.bounds.map((x,i)=>i<2?CFDWave.worldX(x):CFDWave.worldZ(x));
  const [x0,x1,z0,z1]=bounds,BS=.32*CFDWave.scale,nx=Math.ceil((x1-x0)/BS),nz=Math.ceil((z1-z0)/BS);
  const ray=new THREE.Ray(),A=new THREE.Vector3(),B=new THREE.Vector3(),C=new THREE.Vector3(),P=new THREE.Vector3();
- const clamp=Surf.clamp;
+ const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
+ const textureCache=new Map(),texturePool=[];
+ let edgeLayout=null;
  function lookup(x,z){return clamp(Math.floor((z-z0)/BS),0,nz-1)*nx+clamp(Math.floor((x-x0)/BS),0,nx-1)}
  function geometry(pos,ix,foams,flows,inside,ground,f=null,depth=null,pocket=null){
    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));
@@ -91,9 +103,9 @@ function buildCFDWater(scene,mobile,data,shader){
     }
     const buf=texture.image.data;
     for(let j=0;j<v.nz;j++){
-      const z=CFDWave.worldZ(v.z+j*v.step),row=CFDWave.fieldRow(data,frame,z);
+      const z=optical?0:CFDWave.worldZ(v.z+j*v.step),row=optical?null:CFDWave.fieldRow(data,frame,z);
       for(let i=0;i<v.nx;i++){
-       const index=j*v.nx+i,q=index*4,k=index*5,x=CFDWave.worldX(v.x+i*v.step);
+       const index=j*v.nx+i,q=index*4,k=index*5,x=optical?0:CFDWave.worldX(v.x+i*v.step);
        buf[q]=Math.round(255*clamp(.5+v.values[k+1]*.001*CFDWave.timeScale/12));
        buf[q+1]=Math.round(255*clamp(.5+v.values[k+3]*.001*CFDWave.timeScale/12));
        buf[q+2]=Math.round(255*clamp(Math.max(0,v.values[k+3])*.001/3));
@@ -104,13 +116,20 @@ function buildCFDWater(scene,mobile,data,shader){
   }
   if(f.velocity){
     const v=f.velocity;
-    flowTexture=updateTexture(f,flowTexture);
+    const oldFrame=data.frames[Math.max(0,activeIndex-1)],newFrame=data.frames[Math.min(data.frames.length-1,activeIndex+1)];
+    // Adjacent frames reuse two of three velocity textures. Only update
+    // the entering frame, rather than rebuilding all three on every tick.
+    const needed=new Set(smoothMotion?[oldFrame,f,newFrame]:[f]);
+    for(const [frame,tex] of textureCache)if(!needed.has(frame)){texturePool.push(tex);textureCache.delete(frame);}
+    const textureFor=frame=>{
+      let tex=textureCache.get(frame);
+      if(!tex){tex=updateTexture(frame,texturePool.pop()||null);textureCache.set(frame,tex);}
+      return tex;
+    };
+    flowTexture=textureFor(f);
     shader.uniforms.flowMap.value=flowTexture;shader.uniforms.flowBounds.value.set(CFDWave.worldX(v.x),CFDWave.worldZ(v.z),1/(v.step*CFDWave.scale*v.nx),1/(v.step*CFDWave.scale*v.nz));
     shader.uniforms.flowTexel.value.set(.5/v.nx,.5/v.nz);
-    if(smoothMotion){
-      flowPrevious=updateTexture(data.frames[Math.max(0,activeIndex-1)],flowPrevious);
-      flowNext=updateTexture(data.frames[Math.min(data.frames.length-1,activeIndex+1)],flowNext);
-    }
+    if(smoothMotion){flowPrevious=textureFor(oldFrame);flowNext=textureFor(newFrame);}
   }
   const n=f.n,pos=new Float32Array(n*3),ix=new Uint32Array(f.ix.length);
   const foam=new Float32Array(n*2),flow=new Float32Array(n*2),inside=new Float32Array(n),ground=new Float32Array(n),depth=optical?new Float32Array(n):null,pocket=optical&&long?new Float32Array(n):null;
@@ -118,7 +137,22 @@ function buildCFDWater(scene,mobile,data,shader){
   // Analytic scalar styling from the actual mesh and recorded collapse;
   // the water silhouette and the board height remain entirely CFD.
   const previous=data.frames[Math.max(0,data.frames.indexOf(f)-2)];
-  for(let i=0;i<n;i++){
+  // The optional baked byte channels are sampled from exactly the same
+  // mesh/flow fields as the fallback loop below. They avoid tens of
+  // thousands of repeated interpolations per changing mesh on phones.
+  const look=optical&&long&&f.look&&Math.abs(data.lookScale-CFDWave.scale)<.0001?f.look:null;
+  if(look){
+    const S=CFDWave.scale,ox=CFDWave.worldX(0),oz=CFDWave.worldZ(0);
+    for(let i=0;i<n;i++){
+      const x=ox+S*f.p[i*3]*.001,y=S*f.p[i*3+1]*.001,z=oz+S*f.p[i*3+2]*.001,k=i*8;
+      pos[i*3]=x;pos[i*3+1]=y;pos[i*3+2]=-z;
+      const dy=(look[k+6]|look[k+7]<<8)*.001,c=look[k+1]/255;
+      foam[i*2]=look[k]/255*1.9;foam[i*2+1]=c;inside[i]=look[k+2]/255;ground[i]=1-c;
+      depth[i]=(look[k+4]|look[k+5]<<8)*.001;pocket[i]=look[k+3]/255;
+      flow[i*2]=x+.45*dy;flow[i*2+1]=z;
+      if(i%31===0&&foam[i*2]>.25)edges.push([x,y,-z,foam[i*2],dy]);
+    }
+  }else for(let i=0;i<n;i++){
     const x=CFDWave.worldX(f.p[i*3]*.001),y=f.p[i*3+1]*.001*CFDWave.scale,z=CFDWave.worldZ(f.p[i*3+2]*.001),base=CFDWave.field(data,f,x,z,f.support);
     pos[i*3]=x;pos[i*3+1]=y;pos[i*3+2]=-z;
     const ap=CFDWave.field(data,f,x,z,f.aperture),old=CFDWave.field(data,previous,x,z,previous.aperture),dy=Math.max(0,y-base),impact=clamp((old-ap)*2.1)*clamp(old/.9);
@@ -180,7 +214,7 @@ function buildCFDWater(scene,mobile,data,shader){
   // The far-field sea is one stitched grid with a hole for the CFD
   // surface. Match the measured open-boundary heights and overlap a few
   // centimetres beneath its perimeter to prevent empty pixels.
-  const p=[],q=[],f2=[],f3=[],i2=[],g2=[],rows=[[],[],[],[]];
+  const rows=[[],[],[],[]];
   for(let i=0;i<n;i++){
     const x=pos[i*3],y=pos[i*3+1],z=-pos[i*3+2];
     if(Math.abs(x-x0)<.065)rows[0].push([z,y]);
@@ -192,23 +226,34 @@ function buildCFDWater(scene,mobile,data,shader){
   function edgeHeight(row,t){if(!row.length)return 0;let lo=0,hi=row.length-1;
     while(hi-lo>1){let k=(lo+hi)>>1;if(row[k][0]<t)lo=k;else hi=k}
     const a=row[lo],b=row[hi],f=clamp((t-a[0])/Math.max(.000001,b[0]-a[0]));return a[1]+(b[1]-a[1])*f}
-  const seq=(a,b,h)=>Array.from({length:h},(_,i)=>a+(b-a)*i/(h-1));
-  const xx=[-140,-70,-35,x0-10,x0-5,x0-4,x0-3,x0-2,x0-1,x0-.5,x0-.16,...seq(x0+.06,x1-.06,mobile?90:135),x1+.16,x1+.5,x1+1,x1+2,x1+3,x1+4,15].filter((x,i,a)=>i===0||x>a[i-1]);
-  const zz=[-100,-50,z0-10,z0-5,z0-4,z0-3,z0-2,z0-1,z0-.5,z0-.16,...seq(z0+.06,z1-.06,mobile?86:130),z1+.16,z1+.5,z1+1,z1+2,z1+3,z1+4,z1+10,z1+30,230];
-  const sx=xx.length,sz=zz.length,map=new Int32Array(sx*sz).fill(-1);
-  const used=new Uint8Array(sx*sz);for(let j=0;j<sz-1;j++)for(let i=0;i<sx-1;i++){if(xx[i]>=x0+.05&&xx[i+1]<=x1-.05&&zz[j]>=z0+.05&&zz[j+1]<=z1-.05)continue;const k=j*sx+i;for(let n of [k,k+1,k+sx,k+sx+1])used[n]=1;}
-  for(let j=0;j<sz;j++)for(let i=0;i<sx;i++){if(!used[j*sx+i])continue;const x=xx[i],z=zz[j];map[j*sx+i]=p.length/3;
-    const dx=Math.max(0,x0-x,x-x1),dz=Math.max(0,z0-z,z-z1),d=Math.max(dx,dz);
+  // The stitched surrounding sea has a fixed topology for the life
+  // of a swell. Reuse its buffers; only the boundary water height varies.
+  if(!edgeLayout){
+    const p=[],q=[],f2=[],f3=[],i2=[],g2=[],coords=[];
+    const seq=(a,b,h)=>Array.from({length:h},(_,i)=>a+(b-a)*i/(h-1));
+    const xx=[-140,-70,-35,x0-10,x0-5,x0-4,x0-3,x0-2,x0-1,x0-.5,x0-.16,...seq(x0+.06,x1-.06,mobile?90:135),x1+.16,x1+.5,x1+1,x1+2,x1+3,x1+4,15].filter((x,i,a)=>i===0||x>a[i-1]);
+    const zz=[-100,-50,z0-10,z0-5,z0-4,z0-3,z0-2,z0-1,z0-.5,z0-.16,...seq(z0+.06,z1-.06,mobile?86:130),z1+.16,z1+.5,z1+1,z1+2,z1+3,z1+4,z1+10,z1+30,230];
+    const sx=xx.length,sz=zz.length,map=new Int32Array(sx*sz).fill(-1);
+    const used=new Uint8Array(sx*sz);
+    for(let j=0;j<sz-1;j++)for(let i=0;i<sx-1;i++){if(xx[i]>=x0+.05&&xx[i+1]<=x1-.05&&zz[j]>=z0+.05&&zz[j+1]<=z1-.05)continue;const k=j*sx+i;used[k]=used[k+1]=used[k+sx]=used[k+sx+1]=1;}
+    for(let j=0;j<sz;j++)for(let i=0;i<sx;i++){if(!used[j*sx+i])continue;const x=xx[i],z=zz[j];map[j*sx+i]=p.length/3;coords.push(x,z);p.push(x,0,-z);f2.push(0,0);f3.push(x,z);i2.push(0);g2.push(1);}
+    for(let j=0;j<sz-1;j++)for(let i=0;i<sx-1;i++){
+      if(xx[i]>=x0+.05&&xx[i+1]<=x1-.05&&zz[j]>=z0+.05&&zz[j+1]<=z1-.05)continue;
+      const k=j*sx+i,a=map[k],b=map[k+1],c=map[k+sx],d=map[k+sx+1];q.push(a,b,c,c,b,d);
+    }
+    edgeMesh.geometry.dispose();edgeMesh.geometry=geometry(Float32Array.from(p),Uint32Array.from(q),Float32Array.from(f2),Float32Array.from(f3),Float32Array.from(i2),Float32Array.from(g2));
+    edgeLayout={coords:Float64Array.from(coords),pos:edgeMesh.geometry.attributes.position.array};
+  }
+  const {coords,pos:ep}=edgeLayout;
+  for(let i=0,j=0;i<coords.length;i+=2,j+=3){
+    const x=coords[i],z=coords[i+1],dx=Math.max(0,x0-x,x-x1),dz=Math.max(0,z0-z,z-z1),d=Math.max(dx,dz);
     const sideX=x<x0?0:1,sideZ=z<z0?2:3;
-    let edge=sea.height(x,z);
+    let edge;
     if(d>0){const w=dx+dz;edge=(edgeHeight(rows[sideX],z)*dx+edgeHeight(rows[sideZ],x)*dz)/Math.max(.00001,w);const t=clamp(d/4);edge*=1-t*t*(3-2*t);}
-    p.push(x,edge-.018,-z);f2.push(0,0);f3.push(x,z);i2.push(0);g2.push(1);
+    else edge=sea.height(x,z);
+    ep[j+1]=edge-.018;
   }
-  for(let j=0;j<sz-1;j++)for(let i=0;i<sx-1;i++){
-    if(xx[i]>=x0+.05&&xx[i+1]<=x1-.05&&zz[j]>=z0+.05&&zz[j+1]<=z1-.05)continue;
-    const k=j*sx+i,a=map[k],b=map[k+1],c=map[k+sx],d=map[k+sx+1];q.push(a,b,c,c,b,d)
-  }
-  edgeMesh.geometry.dispose();edgeMesh.geometry=geometry(Float32Array.from(p),Uint32Array.from(q),Float32Array.from(f2),Float32Array.from(f3),Float32Array.from(i2),Float32Array.from(g2));
+  edgeMesh.geometry.attributes.position.needsUpdate=true;edgeMesh.geometry.computeVertexNormals();
   active.sprayEdges=edges;
  }
  function covers(x,z){return x>=x0&&x<=x1&&z>=z0&&z<=z1}
@@ -259,7 +304,7 @@ function buildCFDWater(scene,mobile,data,shader){
  update.mesh=mesh;
  update.dispose=()=>{
    scene.remove(mesh,edgeMesh);mesh.geometry.dispose();edgeMesh.geometry.dispose();
-   shader.dispose();mat.dispose();const textures=new Set([initialFlow,flowTexture,flowPrevious,flowNext]);for(const t of textures)if(t)t.dispose();
+   shader.dispose();mat.dispose();const textures=new Set([initialFlow,...textureCache.values(),...texturePool]);for(const t of textures)if(t)t.dispose();textureCache.clear();texturePool.length=0;edgeLayout=null;
    active=sea=positions=indices=bins=marked=null;data=null;
  };
  return update;

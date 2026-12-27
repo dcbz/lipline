@@ -6,7 +6,7 @@ const CFDWave=(()=>{
   let S=1.30, OX=-2, OZ=20, TIME=Math.sqrt(S);
   // Uniform Froude similitude: enlarge the physical wave and domain
   // together; the water remains the recorded volume, no axis stretch.
-  function configureScale(s=1.30){S=clamp(s,1.30,2.3);TIME=Math.sqrt(S);OX=-2-(S-1.30)*2;OZ=20+Math.max(0,S-1.9)*6;return S;}
+  function configureScale(s=1.30){S=clamp(s,1.30,2.6);TIME=Math.sqrt(S);OX=S>2.2?13.8-8*S:-2-(S-1.30)*2;OZ=20+Math.max(0,S-1.9)*6;return S;}
 
   const rawX=x=>(x-OX)/S,rawZ=z=>(z-OZ)/S,worldX=x=>OX+x*S,worldZ=z=>OZ+z*S;
   let source=null;
@@ -33,6 +33,22 @@ const CFDWave=(()=>{
     if(at!==bytes.byteLength)throw Error('Invalid CFD motion archive length');
     return data;
   }
+  function decodeLook(bytes,data){
+    const v=new DataView(bytes);
+    const magic=v.getUint32(0,false),forward=magic===0x4c4f4b33;
+    if((!forward&&magic!==0x4c4f4b32)||v.getUint32(4,true)!==data.frames.length)throw Error('Invalid CFD appearance archive');
+    data.lookScale=v.getFloat32(8,true);let at=12;
+    for(const f of data.frames){
+      const n=v.getUint32(at+4,true),cells=v.getUint32(at+8,true);
+      if(v.getUint32(at,true)!==f.frame||n!==f.n||cells!==f.velocity.nx*f.velocity.nz)throw Error('CFD appearance frame mismatch');
+      at+=12;f.look=new Uint8Array(bytes,at,n*8);at+=n*8;
+      f.foamMap=new Uint8Array(bytes,at,cells);at+=cells;
+      f.impactMap=new Uint8Array(bytes,at,cells);at+=cells;
+      if(forward){const nmask=data.supportGrid[0]*data.supportGrid[1];f.forwardMask=new Uint8Array(bytes,at,nmask);at+=nmask;}
+    }
+    if(at!==bytes.byteLength)throw Error('Invalid CFD appearance archive length');
+    data.bakedFoam=true;return data;
+  }
   async function unpack(bytes){
     const u=new Uint8Array(bytes,0,2);
     if(u[0]===0x1f&&u[1]===0x8b){
@@ -45,12 +61,15 @@ const CFDWave=(()=>{
   // during the ride on a memory-constrained phone.
   async function fetchSwell(base='wave-assets/cfd/',stem='bank',withMotion=true){
     const motion=withMotion?fetch(base+stem+'-motion.gz?v=cfd41').then(async r=>{if(!r.ok)throw Error('Missing CFD motion');return r.arrayBuffer();}).catch(e=>{console.warn('CFD motion unavailable',e);return null;}):Promise.resolve(null);
+    const look=stem==='hollow'?fetch(base+stem+'-look.gz?v=cfd46').then(async r=>{if(!r.ok)throw Error('Missing appearance archive');return r.arrayBuffer();}).catch(e=>{console.warn('Appearance fallback',e);return null;}):Promise.resolve(null);
     const r=await fetch(base+stem+'.cfd.gz?v=cfd41');if(!r.ok)throw Error('Missing recorded CFD wave');
-    return {bytes:await r.arrayBuffer(),motion:await motion,stem};
+    return {bytes:await r.arrayBuffer(),motion:await motion,look:await look,stem};
   }
   async function openSwell(asset){
     const data=decodeBundle(await unpack(asset.bytes));data.swell=asset.stem;
     if(asset.motion)decodeMotion(await unpack(asset.motion),data);
+    if(asset.look)try{decodeLook(await unpack(asset.look),data);}
+    catch(e){console.warn('Appearance decoding fallback',e);data.bakedFoam=false;data.lookScale=0;for(const f of data.frames){delete f.look;delete f.foamMap;delete f.impactMap;delete f.forwardMask;}}
     return data;
   }
   async function load(base='wave-assets/cfd/',stem='bank'){
@@ -210,7 +229,7 @@ const CFDWave=(()=>{
       return y>q.upper+.16||(q.aperture>.44&&y>q.lower+.16&&y<q.lower+q.aperture-.16);
     }
     airHeight(x,z){return contactExact(this.data,this.frame,x,z)?.upper??(this.frame.top?field(this.data,this.frame,x,z,this.frame.top)*(1-smooth(0,4,outside(this.data,x,z))):this.height(x,z)+this.aperture(x,z))}
-    hitsBreakwall(x,z){return rawZ(z)<-5.85&&rawX(x)>-10.8&&x<15;}
+    hitsBreakwall(x,z){return rawZ(z)<-5.85&&rawX(x)>Math.min(-10.8,this.data.bounds[0]-.3)&&x<15;}
     finished(x,z){return this.time>(this.data.frames.at(-1).time*TIME+.06)||rawZ(z)>this.data.bounds[3]+.25||rawX(x)>this.data.bounds[1]+.25;}
     aperture(x,z){return outside(this.data,x,z)>.01?0:(contactExact(this.data,this.frame,x,z)?.aperture??field(this.data,this.frame,x,z,this.frame.aperture))}
     row(z){return rowAt(this.data,this.frame,z)}
@@ -288,18 +307,26 @@ const CFDWave=(()=>{
       return true;
     }
     preferredLine(z){const row=this.row(z);return row.ap>.8?clamp(worldX(row.mid)-this.ridge(z),1.05,5.2*this.waveScale):2.15*this.waveScale;}
+    // A measured body-sized forward air passage differs from a sealed
+    // or impossibly small trapped air pocket. The actual mesh remains
+    // authoritative for contact; this supplies contextual exit cues.
+    forwardOpenAt(x,z,t=0){
+      const f=frameAt(this.data,this.time+t);
+      if(!f.forwardMask)return true;
+      return field(this.data,f,x,z,f.forwardMask)>.255*S*.5;
+    }
     tubeAt(x,z){return this.aperture(x,z)>.65}
   }
   function bindRide(r,data=source,options={}){
     if(!data||r.sea.cfd)return r;const sea=new RecordedOcean(data,r.seed);
     r.sea=sea;r.spot=sea.spot;
-    const big=S>1.3,long=data.bounds[3]>11,peak=data.swell==='peak',reef=data.swell==='reef';
-    sea.advance((options.t??(reef?.05:peak?.30:long?.15:big?.66:.70))*TIME);r.z=worldZ(options.z??(reef?-3:peak?-1:long?2:big?-1.5:-1.0));
-    r.x=sea.ridge(r.z)+(r.fullRide?(options.off??(reef||peak?7:long?6:big?6.5:6.4)):2.7);r.lineTarget=r.x-sea.ridge(r.z);r.y=sea.height(r.x,r.z);
+    const big=S>1.3,long=data.bounds[3]>11,peak=data.swell==='peak',reef=data.swell==='reef',hollow=data.swell==='hollow';
+    sea.advance((options.t??(hollow?.35:reef?.05:peak?.30:long?.15:big?.66:.70))*TIME);r.z=worldZ(options.z??(hollow?1:reef?-3:peak?-1:long?2:big?-1.5:-1.0));
+    r.x=sea.ridge(r.z)+(r.fullRide?(options.off??(hollow?6:reef||peak?7:long?6:big?6.5:6.4)):2.7);r.lineTarget=r.x-sea.ridge(r.z);r.y=sea.height(r.x,r.z);
     if(r.fullRide){r.speed=2.4;r.vz=2.0;r.vx=1.0;}
     return r;
   }
   function activate(data){source=data?prepare(data):null}
-  return {load,fetchSwell,openSwell,prepare,decode,decodeBundle,decodeMotion,decodeVelocity,activate,bindRide,RecordedOcean,frameAt,worldX,worldZ,rawX,rawZ,configureScale,get scale(){return S},get timeScale(){return TIME},field,fieldRow:rowAt,foamAt,outside,velocity,triangleBins(data,f){if(!f.contactBins)contactExact(data,f,worldX((data.bounds[0]+data.bounds[1])*.5),worldZ((data.bounds[2]+data.bounds[3])*.5));return f.contactBins;},source:()=>source};
+  return {load,fetchSwell,openSwell,prepare,decode,decodeBundle,decodeMotion,decodeLook,decodeVelocity,activate,bindRide,RecordedOcean,frameAt,worldX,worldZ,rawX,rawZ,configureScale,get scale(){return S},get timeScale(){return TIME},field,fieldRow:rowAt,foamAt,outside,velocity,triangleBins(data,f){if(!f.contactBins)contactExact(data,f,worldX((data.bounds[0]+data.bounds[1])*.5),worldZ((data.bounds[2]+data.bounds[3])*.5));return f.contactBins;},source:()=>source};
 })();
 if(typeof module==='object')module.exports=CFDWave;

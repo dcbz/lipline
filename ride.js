@@ -212,6 +212,8 @@
     r.closeout = lip.endFoam || 0;
     r.inTube = sea.cfd ? !r.air&&sea.tubeAt(r.x,r.z) : off > lipLine-.12 && off < lip.reach && lip.b > 0.20 && lip.h + lip.b * 1.4 > water.y + 0.35 && !r.air;
     r.tube += r.inTube ? dt : 0;
+    r.openBarrel=r.inTube&&(!sea.forwardOpenAt||sea.forwardOpenAt(r.x,r.z));
+    r.openTube=(r.openTube||0)+(r.openBarrel?dt:0);
     r.lean += (clamp(c.steer || 0, -1, 1) - r.lean) * dt * 7;
     r.duck += ((c.dive && !r.air ? 1 : 0) - r.duck) * dt * 6;
     // A tap gives a brief tuck; holding keeps the fins clear. The spin
@@ -273,7 +275,11 @@
           r.lip = 0;
         }
       }
-      const intent = r.surfaceSpinning ? 0 : requested * (1 - .38 * r.legs);
+      // Fine trim is gentler inside the larger hollow; a committed
+      // held rail, GO or armed launch retains the full carve authority.
+      r.railHold=Math.abs(requested)>.62?(r.railHold||0)+dt:0;
+      const trimGain=sea.data?.swell==='hollow'&&!r.lip&&!c.up?.55+.45*clamp((r.railHold-.48)/.28):1;
+      const intent = r.surfaceSpinning ? 0 : requested * (1 - .38 * r.legs)*trimGain;
       // Drop-to-bottom energy is retained in the board; pressure on the
       // inside rail redirects that speed up the face/down the line.
       const crestV0=sea.crestRate(r.z,r.vz,Math.abs(intent));
@@ -309,7 +315,7 @@
         else if(r.lip>0)railFloor=Math.max(.40,lipLine-.58);
       }
       r.lineTarget=clamp(r.lineTarget+intent*railRate*dt,railFloor,10.3*ds);
-      if(sea.cfd&&Math.abs(intent)<.15&&!r.surfaceSpinning){const trim=sea.data?.bounds[3]>11?4.3:2.2;r.lineTarget+=clamp(sea.preferredLine(r.z)-r.lineTarget,-trim*vs*dt,trim*vs*dt);}
+      if(sea.cfd&&Math.abs(intent)<.15&&!r.surfaceSpinning){const trim=sea.data?.swell==='hollow'?5.8:sea.data?.bounds[3]>11?4.3:2.2;r.lineTarget+=clamp(sea.preferredLine(r.z)-r.lineTarget,-trim*vs*dt,trim*vs*dt);}
       // The loaded rail is what keeps a bodyboarder at the top. When
       // pressure is released without a queued launch, gravity brings the
       // board back under the open hollow instead of parking on the lip.
@@ -465,7 +471,7 @@
       }
       const lost = ((!r.backflipRecovery&&!r.closeoutLanded&&r.closeout<(r.fullRide?.63:.8))&&((!sea.cfd||!r.inTube)&&(off < (sea.cfd?-.65:lipLine-.18) || off > (r.fullRide?8.85:10)*ds))) || r.speed < 4.6 || (!sea.cfd&&r.x > WALL - 1);
       r.danger = clamp(r.danger + dt * (lost ? 1.65 : -2.3));
-      if (!r.cue && sea.cfd && r.inTube && sea.aperture(r.x,r.z)<1.4) r.cue='BARREL CLOSING — DRIVE OUT';
+      if (!r.cue && sea.cfd && r.inTube && (!r.openBarrel||sea.aperture(r.x,r.z)<1.4)) r.cue='BARREL CLOSING — DRIVE OUT';
       if (!r.cue && sea.cfd && !r.inTube && noseShape.side>.32 && r.speed>6) r.cue='RAMP AHEAD — CARVE UP + HOLD LIP';
       if (!r.cue && r.washDrive>.26) r.cue='SIDEWASH DRIVE';
       if (!r.cue && r.bottomTurn) r.cue='BOTTOM TURN';

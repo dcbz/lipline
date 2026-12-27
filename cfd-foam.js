@@ -3,6 +3,7 @@
 // droplets touching the fluid surface. It does not modify wave/board physics.
 (function(root){
  function build(data){
+  if(data.bakedFoam)return data;
   const clamp=(t,a=0,b=1)=>Math.max(a,Math.min(b,t)),mix=(a,b,t)=>a+(b-a)*t;
   let previous=null,prevTime=0,prevFrame=null;
   const grid=(arr,nx,nz,x,z)=>{
@@ -34,7 +35,17 @@
       const landed=1-clamp(now/.55);
       impact*=landed*clamp(closing);plunge*=landed*clamp(closing);
     }
-    const source=clamp(impact*.83+plunge*.4);injection[k]=Math.round(255*source);field[k]=clamp(Math.max(adv*decay,source));
+    // Foam generated at the measured reflecting cross-shore wall:
+    // inject only where the recorded velocity actually turns back
+    // downline (+z), then advect with the physical current.
+    let wallSource=0;
+    if(data.swell==='hollow'&&z<-4.4&&prevFrame.velocity){
+      const prevVz=prevFrame.velocity.values[k*5+3]*.001;
+      const proximity=clamp((-4.4-z)/1.25);
+      const reflected=clamp((vz-prevVz)/Math.max(.03,dt)*.22)*clamp(vz/.75);
+      wallSource=proximity*clamp(reflected*.78+clamp(dh/.30)*clamp(vz/.75)*.24);
+    }
+    const source=clamp(Math.max(impact*.83+plunge*.4,wallSource));injection[k]=Math.round(255*source);field[k]=clamp(Math.max(adv*decay,source));
    }
    if(f.droplets)for(let k=0;k<f.droplets.length;k+=4){
     const x=f.droplets[k]*.001,y=f.droplets[k+1]*.001,z=f.droplets[k+2]*.001,r=f.droplets[k+3]*.001;

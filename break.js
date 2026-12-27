@@ -403,9 +403,9 @@ const BreakView = (() => {
     const rim = new THREE.DirectionalLight(0xffdec0, 0.51);
     rim.position.set(-4, 5, 3);
     scene.add(rim);
-    const options=new URLSearchParams(location.search),experimental=options.has('volume'),swellMode=options.get('swell'),waveMix=options.get('volume')==='cfd'&&options.get('big')==='1'&&swellMode==='mixed',longSwell=options.get('volume')==='cfd'&&(swellMode==='peel'||swellMode==='peak'||swellMode==='reef'||waveMix);
-    const initialStem=waveMix||swellMode==='reef'?'reef':swellMode==='peak'?'peak':swellMode==='peel'?'peel':'bank';
-    if(options.get('volume')==='cfd'&&options.get('big')==='1'&&typeof CFDWave!=='undefined')CFDWave.configureScale(longSwell?2.2:1.9);
+    const options=new URLSearchParams(location.search),experimental=options.has('volume'),swellMode=options.get('swell'),waveMix=options.get('volume')==='cfd'&&options.get('big')==='1'&&swellMode==='mixed',longSwell=options.get('volume')==='cfd'&&(swellMode==='peel'||swellMode==='peak'||swellMode==='reef'||swellMode==='hollow'||waveMix);
+    const initialStem=waveMix||swellMode==='hollow'?'hollow':swellMode==='reef'?'reef':swellMode==='peak'?'peak':swellMode==='peel'?'peel':'bank';
+    if(options.get('volume')==='cfd'&&options.get('big')==='1'&&typeof CFDWave!=='undefined')CFDWave.configureScale(initialStem==='hollow'?2.4:longSwell?2.2:1.9);
     await coast(scene,{cfd:options.get('volume')==='cfd'});
     const lighting=buildDaylight(renderer,mobile);
     let volume=options.get('volume')==='cfd'&&typeof CFDWave!=='undefined'?await CFDWave.load(undefined,initialStem):experimental&&options.get('volume')!=='shell'&&typeof UnifiedWave!=='undefined'?await UnifiedWave.load():experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
@@ -438,7 +438,7 @@ const BreakView = (() => {
       yaw = 0,
       chase = null;
     let stem=initialStem,prefetch=null;
-    const queue=()=>{if(waveMix){const next=stem==='reef'?'peak':'reef';prefetch=CFDWave.fetchSwell(undefined,next,true).catch(e=>{console.warn('Next swell unavailable',e);return null;});}};
+    const queue=()=>{if(waveMix){const next=stem==='hollow'?'reef':'hollow';prefetch=CFDWave.fetchSwell(undefined,next,true).catch(e=>{console.warn('Next swell unavailable',e);return null;});}};
     const draw=(r, dt, menu) => {
       if(volume?.kind==='cfd'&&!r.sea.cfd)CFDWave.bindRide(r,volume);
       t += dt;
@@ -528,12 +528,13 @@ const BreakView = (() => {
     };
     if(waveMix)draw.nextSwell=async()=>{
       const asset=await prefetch;if(!asset){prefetch=null;return false;}
-      const next=stem==='reef'?'peak':'reef';
+      const next=stem==='hollow'?'reef':'hollow';
       // Decode while the current data is valid, then atomically swap.
       // Only the one active decoded archive remains after this returns.
+      const oldScale=CFDWave.scale;CFDWave.configureScale(next==='hollow'?2.4:next==='bank'?1.9:2.2);
       let incoming;try{incoming=await CFDWave.openSwell(asset);CFDFoam.build(incoming);}
-      catch(e){console.warn('Could not decode next swell',e);prefetch=null;return false;}
-      surface.dispose();CFDWave.configureScale(next==='bank'?1.9:2.2);
+      catch(e){CFDWave.configureScale(oldScale);console.warn('Could not decode next swell',e);prefetch=null;return false;}
+      surface.dispose();
       volume=incoming;CFDWave.activate(incoming);surface=buildWater(scene,mobile,volume);
       stem=next;prev=null;chase=null;prefetch=null;return true;
     };

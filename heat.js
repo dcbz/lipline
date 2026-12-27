@@ -207,7 +207,7 @@ function hud(r) {
   el('btnGo').textContent=r.phase==='paddle'?'PADDLE':'GO';
   // Give the player a stable, actionable instruction after dropping in.
   if(!waveEnd&&!r.crash&&!r.air&&!r.flash&&r.phase==='ride'&&!r.cue)
-    msg.textContent=r.inTube?'BARREL — HOLD YOUR LINE':'CARVE UP + HOLD LIP FOR AIR';
+    msg.textContent=r.inTube?(r.openBarrel===false?'EXIT CLOSING — DRIVE OUT':'BARREL — HOLD YOUR LINE'):'CARVE UP + HOLD LIP FOR AIR';
   const available=!r.crash&&(!r.phase||r.phase==='ride');
   const legButton=el('btnLegs');
   legButton.textContent=r.air?(r.airTrick==='roll'&&!r.trickDone?'ARS':'ROLL'):'FINS';

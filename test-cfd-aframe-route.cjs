@@ -76,7 +76,7 @@ function run(seed,mode,device,spawn={},go=false,trick=""){
 }
 
 
-const spawn={t:.65,z:7,off:9},route={escape:.8,climb:1.15};
+const spawn=data.spawn||{t:.65,z:7,off:9},route=data.validationRoute||{escape:.8,climb:1.15};
 for(const seed of [0,1,8,27,88,1024,12245,45931]){
  const r=run(seed,route,'touch',spawn,true);
  assert.ok(r.air&&r.peak>1.5&&r.barrel>1.5&&r.rideTime>4&&r.launchTime>3&&!r.reason&&!r.truncated&&/AIR/.test(r.landing)&&r.maximumSnap<.01,JSON.stringify(r));

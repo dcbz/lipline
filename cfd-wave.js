@@ -67,7 +67,7 @@ const CFDWave=(()=>{
   async function fetchSwell(base='wave-assets/cfd/',stem='bank',withMotion=true){
     const motion=withMotion?fetch(base+stem+'-motion.gz?v=cfd49').then(async r=>{if(!r.ok)throw Error('Missing CFD motion');return r.arrayBuffer();}).catch(e=>{console.warn('CFD motion unavailable',e);return null;}):Promise.resolve(null);
     const look=(stem==='hollow'||stem==='aframe')?fetch(base+stem+'-look.gz?v=cfd49').then(async r=>{if(!r.ok)throw Error('Missing appearance archive');return r.arrayBuffer();}).catch(e=>{console.warn('Appearance fallback',e);return null;}):Promise.resolve(null);
-    const r=await fetch(base+stem+'.cfd.gz?v=cfd49');if(!r.ok)throw Error('Missing recorded CFD wave');
+    const r=await fetch(base+stem+'.cfd.gz?v='+(stem==='aframe'?'cfd51':'cfd49'));if(!r.ok)throw Error('Missing recorded CFD wave');
     return {bytes:await r.arrayBuffer(),motion:await motion,look:await look,stem};
   }
   async function openSwell(asset){

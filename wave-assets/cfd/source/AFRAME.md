@@ -36,3 +36,11 @@ same physical aerial supports invert, forward/reverse 360, barrel roll,
 backflip and ARS. Neutral input enters actual closure foam, not a
 scripted second wave. See the route, contact, precision and runout
 regression tests.
+
+## Supported takeoff (CFD51)
+
+The underlying 91-frame physical recording and its optical/motion channels are unchanged. The bundle manifest now chooses a tested paddle-in at raw time 0.7, raw downline z 10.5 and 14.5 world metres from the moving ridge. Its validation route is lower-face drive at ride time 0.75 s, climb/arm at 1.0 s. These are test timings, not hidden gameplay automation.
+
+The neutral board remains supported throughout paddle-in, drop and ride (maximum surface separation 0.17 m versus the former 3.71 m and 0.87 s unsupported drop). All 43 ordinary steering patterns finish in actual whitewater, while a deliberately mistimed armed lip climb still produces a wipeout. The six tricks and four camera configurations pass on the unchanged measured ramp. Terminal whitewater transition uses actual landed foam and closure, not just the previous takeoff's time threshold.
+
+Recorded frame payload SHA-256 (uncompressed bytes following the CFD2 manifest): cb0fb6dfc9a80681f9ad94ced0db8ebd567dc253d9fd501e391e59a5e4d890f7. No mesh, contact, velocity, spray or aperture samples were altered.

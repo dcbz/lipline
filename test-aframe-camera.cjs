@@ -14,7 +14,7 @@ for(const [t,z,off] of !process.env.PACKED||process.env.AUTO?[[Number(process.en
   const r=Line.startRide('wedge',0,1);env.cfd.bindRide(r,data,{t,z,off});let prev=null,air=false,priorX=r.x,posePitch=0,poseBank=0,poseYaw=0;const scene=new THREE.Scene(),w=env.water(scene,true,data),rig=env.rig(scene);
   for(let i=0;i<(!process.env.PACKED||process.env.HOLLOW||process.env.REEF?950:520);i++){
    const c={up:false,steer:0};
-   if(r.phase==='ride'&&mode==='escape'){const t=r.rideTime;const escape=!process.env.PACKED||process.env.HOLLOW?Number(process.env.ESCAPE||.8):process.env.REEF?3.9:.8,climb=!process.env.PACKED||process.env.HOLLOW?Number(process.env.CLIMB||1.15):process.env.REEF?4.4:1.3;c.up=t>=escape;c.boost=c.up;c.downFace=t>=escape&&t<climb;c.back=t>=climb;c.lipHeld=t>=climb;}
+   if(r.phase==='ride'&&mode==='escape'){const t=r.rideTime;const escape=!process.env.PACKED||process.env.HOLLOW?Number(process.env.ESCAPE||data.validationRoute?.escape||.8):process.env.REEF?3.9:.8,climb=!process.env.PACKED||process.env.HOLLOW?Number(process.env.CLIMB||data.validationRoute?.climb||1.15):process.env.REEF?4.4:1.3;c.up=t>=escape;c.boost=c.up;c.downFace=t>=escape&&t<climb;c.back=t>=climb;c.lipHeld=t>=climb;}
    Line.step(r,c,1/90);
    stats.maxXJump=Math.max(stats.maxXJump,Math.abs(r.x-priorX));priorX=r.x;
    if(r.air&&!air){air=true;stats.launches++;const d=r.launchDiagnostics;assert.ok(d.frame!==undefined&&d.contactRise>2.65&&d.aperture<.6&&Math.abs(d.height-d.priorY)<.35);

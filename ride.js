@@ -730,9 +730,12 @@
           const gap=sea.aperture(x0,z0),depth=here-r.y;
           if(gap>1.0&&depth<.72&&r.y+.40<here+gap-.08){
             dx=dz=0;r.vx*=.45;r.vz*=.70;r.railSlide=true;
-          }else if(r.fullRide&&r.rideTime>2.7&&gap<.25&&sea.terminalFoam(x0,z0)>.18&&sea.lip(z0).endFoam>.20){
-            // The recorded lip has already landed here. Enter its
-            // foam as a runout instead of climbing the opposing rise.
+          }else if(r.fullRide&&gap<.25&&(r.rideTime>2.7&&sea.terminalFoam(x0,z0)>.18&&sea.lip(z0).endFoam>.20||r.rideTime>1.6&&!r.lip&&sea.terminalFoam(x0,z0)>.26&&sea.lip(z0).endFoam>.32)){
+            // A landed, aerated, closed lip is a runout. Its physical
+            // collapse can occur earlier with a different paddle-in;
+            // do not require the old route's 2.7 second timestamp.
+            // Before closure or when trying to hit the lip, contact
+            // remains a genuine wipeout rather than a teleport.
             r.phase='wash';r.phaseTime=0;r.lip=0;r.surfaceSpinning=false;
             runout(r,dt);return;
           }else{beginWipeout(r,'CAUGHT BY THE LIP');return;}

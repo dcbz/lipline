@@ -23,7 +23,18 @@ const CFDWave=(()=>{
     if(at!==bytes.byteLength)throw Error('Unexpected CFD archive trailing bytes');
     return prepare({...manifest,frames,kind:'cfd'});
   }
+  function decodeMotion(bytes,data){
+    const v=new DataView(bytes);if(v.getUint32(0,false)!==0x4d4f5431||v.getUint32(4,true)!==data.frames.length)throw Error('Invalid CFD motion archive');
+    let at=8;
+    for(const f of data.frames){
+      if(v.getUint32(at,true)!==f.frame||v.getUint32(at+4,true)!==f.n)throw Error('CFD motion frame mismatch');
+      at+=8;f.motionPrev=new Int16Array(bytes,at,f.n*3);at+=f.n*6;f.motionNext=new Int16Array(bytes,at,f.n*3);at+=f.n*6;
+    }
+    if(at!==bytes.byteLength)throw Error('Invalid CFD motion archive length');
+    return data;
+  }
   async function load(base='wave-assets/cfd/'){
+    const motion=S>1.3?fetch(base+'bank-motion.gz?v=cfd38').then(async r=>{if(!r.ok)throw Error('Missing CFD motion');return new Response(new Blob([await r.arrayBuffer()]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();}).catch(e=>{console.warn('CFD motion unavailable',e);return null;}):Promise.resolve(null);
     const r=await fetch(base+'bank.cfd.gz');if(!r.ok)throw Error('Missing recorded CFD wave');
     let bytes=await r.arrayBuffer();
     const u=new Uint8Array(bytes,0,2);
@@ -31,7 +42,7 @@ const CFDWave=(()=>{
       if(typeof DecompressionStream==='undefined')throw Error('This browser cannot decompress the recorded wave');
       bytes=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
     }
-    return decodeBundle(bytes);
+    const data=decodeBundle(bytes),motionBytes=await motion;if(motionBytes)decodeMotion(motionBytes,data);return data;
   }
   function decodeVelocity(b){
     const d=new DataView(b),nx=d.getUint32(0,true),nz=d.getUint32(4,true),x=d.getFloat32(8,true),z=d.getFloat32(12,true),step=d.getFloat32(16,true);
@@ -142,6 +153,7 @@ const CFDWave=(()=>{
     const decay=1-smooth(0,2,outside({bounds:[-9,8,-5.6,10.5]},x,z));
     return {ux:s(1)*.001*TIME*decay,uy:s(2)*.001*TIME*decay,uz:s(3)*.001*TIME*decay,pressure:s(4)*10*S};
   }
+  function foamAt(data,row,x,z){let q=rawX(x)-row.impactX;return row.closure*(smooth(-1.2,.0,q)*(1-smooth(3.0,6.0,q)))*.98*(1-smooth(0,4,outside(data,x,z)));}
   class RecordedOcean{
     constructor(data,seed=0){this.data=data;this.seed=seed;this.time=0;this.acc=0;this.cfd=true;this.waveScale=S/1.30;this.spot={...Surf.spots.wedge,length:data.frames.at(-1).time*TIME};this.terminalWall=true;this.frame=data.frames[0]}
     advance(dt){this.time+=dt;this.frame=frameAt(this.data,this.time)}
@@ -162,8 +174,7 @@ const CFDWave=(()=>{
       return clamp(speed+dz*vz,-10*Math.sqrt(this.waveScale),11.5*Math.sqrt(this.waveScale));
     }
     terminalFoam(x,z){
-      const d=outside(this.data,x,z),row=this.row(z),q=rawX(x)-row.impactX;
-      return row.closure*(smooth(-1.2,.0,q)*(1-smooth(3.0,6.0,q)))*.98*(1-smooth(0,4,d));
+      return foamAt(this.data,this.row(z),x,z);
     }
     lip(z){
       const row=this.row(z),x=this.ridge(z),h=row.top*S,base=this.height(x+1,z),gap=row.ap*S;
@@ -207,6 +218,6 @@ const CFDWave=(()=>{
     return r;
   }
   function activate(data){source=prepare(data)}
-  return {load,prepare,decode,decodeBundle,decodeVelocity,activate,bindRide,RecordedOcean,frameAt,worldX,worldZ,rawX,rawZ,configureScale,get scale(){return S},get timeScale(){return TIME},field,outside,velocity,source:()=>source};
+  return {load,prepare,decode,decodeBundle,decodeMotion,decodeVelocity,activate,bindRide,RecordedOcean,frameAt,worldX,worldZ,rawX,rawZ,configureScale,get scale(){return S},get timeScale(){return TIME},field,fieldRow:rowAt,foamAt,outside,velocity,triangleBins(data,f){if(!f.contactBins)contactExact(data,f,worldX((data.bounds[0]+data.bounds[1])*.5),worldZ((data.bounds[2]+data.bounds[3])*.5));return f.contactBins;},source:()=>source};
 })();
 if(typeof module==='object')module.exports=CFDWave;

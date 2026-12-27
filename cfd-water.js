@@ -4,38 +4,82 @@
 function buildCFDWater(scene,mobile,data,shader){
  // Brighter water for the sunlit, painterly coast (only this mode).
  shader.fragmentShader=shader.fragmentShader.replace('gl_FragColor=vec4(pow(max(color,vec3(0.)),vec3(2.2)),1.);','gl_FragColor=vec4(pow(max(color,vec3(0.)),vec3(1.55)),1.);');
+ // Temporal reconstruction is cosmetic only: nudge the recorded surface
+ // toward the neighbouring measured surface by a bounded local normal
+ // displacement. Exact recorded triangles still drive gameplay.
+ const smoothMotion=!!data.frames[0].motionPrev;
+ if(smoothMotion){
+   shader.extensions.derivatives=true;
+   shader.uniforms.frameMotion={value:0};
+   shader.uniforms.flowBlend={value:0};
+   shader.uniforms.motionBounds={value:new THREE.Vector4(CFDWave.worldX(data.bounds[0]),CFDWave.worldX(data.bounds[1]),CFDWave.worldZ(data.bounds[2]),CFDWave.worldZ(data.bounds[3]))};
+   shader.uniforms.flowNeighbour={value:null};
+   shader.vertexShader=shader.vertexShader.replace('void main(){','attribute vec3 motionPrev,motionNext;uniform float frameMotion;uniform vec3 rider;uniform vec4 motionBounds;void main(){')
+     .replace('p=position;','float edge=min(min(position.x-motionBounds.x,motionBounds.y-position.x),min(-position.z-motionBounds.z,motionBounds.w+position.z));float safe=smoothstep(.12,.55,edge)*smoothstep(.65,1.45,length(position-rider))*smoothstep(.35,.80,length(position-cameraPosition));p=position+safe*(motionPrev*max(0.,-frameMotion)+motionNext*max(0.,frameMotion));')
+     .replace('vec4(position,1.)','vec4(p,1.)');
+   shader.fragmentShader=shader.fragmentShader.replace('uniform sampler2D flowMap;', 'uniform sampler2D flowMap,flowNeighbour;uniform float flowBlend;')
+     .replace('vec4 current=texture2D(flowMap,flowCoord);','vec4 current=mix(texture2D(flowMap,flowCoord),texture2D(flowNeighbour,flowCoord),flowBlend);')
+     // Texture footprint fades ripple frequencies before they alias in
+     // distant pixels. Broaden the specular lobe rather than flashing
+     // hard glints when the discrete triangulation changes.
+     .replace('float phase=fract(time*.71)', 'float footprint=max(length(dFdx(vFlow)),length(dFdy(vFlow)));float phase=fract(time*.71)')
+     .replace('.095*small.yz*nearFade+.055*cap.yz*fineFade', '.075*small.yz*nearFade*(1.-smoothstep(.04,.13,footprint))+.035*cap.yz*fineFade*(1.-smoothstep(.02,.06,footprint))')
+     .replace('float rough=.085+.13*small.x;', 'float rough=.145+.12*small.x+.07*(1.-nearFade);')
+     .replace('0.,1.6);','0.,.95);')
+     .replace('vec2 flow2=uv2+warp*(.46+.37*current.b);','vec2 warp2=vec2(brush(uv2*vec2(.44,.31)),brush(uv2*vec2(.37,.47)+19.))-0.5;vec2 flow2=uv2+warp2*(.46+.37*current.b);');
+ }
  const mesh=new THREE.Mesh(new THREE.BufferGeometry(),shader);mesh.frustumCulled=false;scene.add(mesh);
- const mat=shader.clone();mat.uniforms=shader.uniforms;
+ const mat=shader.clone();mat.uniforms=shader.uniforms;mat.polygonOffset=smoothMotion;mat.polygonOffsetFactor=1;mat.polygonOffsetUnits=2;
  const edgeMesh=new THREE.Mesh(new THREE.BufferGeometry(),mat);edgeMesh.frustumCulled=false;scene.add(edgeMesh);
- let sea=null,active=null,bins=[],positions=null,indices=null,stamp=0,marked=null,flowTexture=null;
+ let sea=null,active=null,bins=[],positions=null,indices=null,stamp=0,marked=null,flowTexture=null,flowPrevious=null,flowNext=null,activeIndex=0;
  const bounds=data.bounds.map((x,i)=>i<2?CFDWave.worldX(x):CFDWave.worldZ(x));
- const [x0,x1,z0,z1]=bounds,BS=.65,nx=Math.ceil((x1-x0)/BS),nz=Math.ceil((z1-z0)/BS);
+ const [x0,x1,z0,z1]=bounds,BS=.32*CFDWave.scale,nx=Math.ceil((x1-x0)/BS),nz=Math.ceil((z1-z0)/BS);
  const ray=new THREE.Ray(),A=new THREE.Vector3(),B=new THREE.Vector3(),C=new THREE.Vector3(),P=new THREE.Vector3();
  const clamp=Surf.clamp;
  function lookup(x,z){return clamp(Math.floor((z-z0)/BS),0,nz-1)*nx+clamp(Math.floor((x-x0)/BS),0,nx-1)}
- function geometry(pos,ix,foams,flows,inside,ground){
+ function geometry(pos,ix,foams,flows,inside,ground,f=null){
    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));
    g.setAttribute('surf',new THREE.BufferAttribute(foams,2));g.setAttribute('flowUV',new THREE.BufferAttribute(flows,2));
    g.setAttribute('inner',new THREE.BufferAttribute(inside,1));g.setAttribute('ground',new THREE.BufferAttribute(ground,1));
-   g.setAttribute('crestQ',new THREE.BufferAttribute(new Float32Array(pos.length/3),1));g.setIndex(new THREE.BufferAttribute(ix,1));g.computeVertexNormals();
+   g.setAttribute('crestQ',new THREE.BufferAttribute(new Float32Array(pos.length/3),1));
+   if(smoothMotion){
+    const move=arr=>{const out=new Float32Array(pos.length);if(arr)for(let i=0;i<out.length;i++)out[i]=arr[i]*.001*CFDWave.scale*(i%3===2?-1:1);return new THREE.BufferAttribute(out,3);};
+    g.setAttribute('motionPrev',move(f?.motionPrev));g.setAttribute('motionNext',move(f?.motionNext));
+   }g.setIndex(new THREE.BufferAttribute(ix,1));g.computeVertexNormals();
    return g;
  }
  function setFrame(f){
   if(active===f)return;active=f;
-  if(f.velocity){
-    const v=f.velocity,N=v.nx*v.nz,buf=new Uint8Array(N*4);
-    for(let i=0;i<N;i++){
-      const ix=i%v.nx,jz=Math.floor(i/v.nx),x=CFDWave.worldX(v.x+ix*v.step),z=CFDWave.worldZ(v.z+jz*v.step);
-      const q=i*4,k=i*5;
-      buf[q]=Math.round(255*clamp(.5+v.values[k+1]*.001*CFDWave.timeScale/12));
-      buf[q+1]=Math.round(255*clamp(.5+v.values[k+3]*.001*CFDWave.timeScale/12));
-      buf[q+2]=Math.round(255*clamp(Math.max(0,v.values[k+3])*.001/3));
-      buf[q+3]=Math.round(255*clamp(sea.terminalFoam(x,z)));
+  activeIndex=data.frames.indexOf(f);
+  function updateTexture(frame,texture){
+    const v=frame.velocity,N=v.nx*v.nz;
+    if(!texture||texture.image.width!==v.nx||texture.image.height!==v.nz){
+      if(texture)texture.dispose();
+      texture=new THREE.DataTexture(new Uint8Array(N*4),v.nx,v.nz,THREE.RGBAFormat);
+      texture.magFilter=texture.minFilter=THREE.LinearFilter;texture.wrapS=texture.wrapT=THREE.ClampToEdgeWrapping;
     }
-    if(flowTexture)flowTexture.dispose();flowTexture=new THREE.DataTexture(buf,v.nx,v.nz,THREE.RGBAFormat);
-    flowTexture.magFilter=flowTexture.minFilter=THREE.LinearFilter;flowTexture.wrapS=flowTexture.wrapT=THREE.ClampToEdgeWrapping;flowTexture.needsUpdate=true;
+    const buf=texture.image.data;
+    for(let j=0;j<v.nz;j++){
+      const z=CFDWave.worldZ(v.z+j*v.step),row=CFDWave.fieldRow(data,frame,z);
+      for(let i=0;i<v.nx;i++){
+       const index=j*v.nx+i,q=index*4,k=index*5,x=CFDWave.worldX(v.x+i*v.step);
+       buf[q]=Math.round(255*clamp(.5+v.values[k+1]*.001*CFDWave.timeScale/12));
+       buf[q+1]=Math.round(255*clamp(.5+v.values[k+3]*.001*CFDWave.timeScale/12));
+       buf[q+2]=Math.round(255*clamp(Math.max(0,v.values[k+3])*.001/3));
+       buf[q+3]=Math.round(255*clamp(CFDWave.foamAt(data,row,x,z)));
+      }
+    }
+    texture.needsUpdate=true;return texture;
+  }
+  if(f.velocity){
+    const v=f.velocity;
+    flowTexture=updateTexture(f,flowTexture);
     shader.uniforms.flowMap.value=flowTexture;shader.uniforms.flowBounds.value.set(CFDWave.worldX(v.x),CFDWave.worldZ(v.z),1/(v.step*CFDWave.scale*v.nx),1/(v.step*CFDWave.scale*v.nz));
     shader.uniforms.flowTexel.value.set(.5/v.nx,.5/v.nz);
+    if(smoothMotion){
+      flowPrevious=updateTexture(data.frames[Math.max(0,activeIndex-1)],flowPrevious);
+      flowNext=updateTexture(data.frames[Math.min(data.frames.length-1,activeIndex+1)],flowNext);
+    }
   }
   const n=f.n,pos=new Float32Array(n*3),ix=new Uint32Array(f.ix.length);
   const foam=new Float32Array(n*2),flow=new Float32Array(n*2),inside=new Float32Array(n),ground=new Float32Array(n);
@@ -73,15 +117,11 @@ function buildCFDWater(scene,mobile,data,shader){
   }
   // Coordinate reflection z -> -z reverses winding.
   for(let i=0;i<ix.length;i+=3){ix[i]=f.ix[i];ix[i+1]=f.ix[i+2];ix[i+2]=f.ix[i+1];}
-  mesh.geometry.dispose();mesh.geometry=geometry(pos,ix,foam,flow,inside,ground);
+  mesh.geometry.dispose();mesh.geometry=geometry(pos,ix,foam,flow,inside,ground,f);
   positions=pos;indices=ix;marked=new Uint32Array(ix.length/3);
-  bins=Array.from({length:nx*nz},()=>[]);
-  for(let i=0;i<ix.length;i+=3){
-    const a=ix[i]*3,b=ix[i+1]*3,c=ix[i+2]*3;
-    const loX=Math.min(pos[a],pos[b],pos[c]),hiX=Math.max(pos[a],pos[b],pos[c]),loZ=-Math.max(pos[a+2],pos[b+2],pos[c+2]),hiZ=-Math.min(pos[a+2],pos[b+2],pos[c+2]);
-    for(let j=clamp(Math.floor((loZ-z0)/BS),0,nz-1);j<=clamp(Math.floor((hiZ-z0)/BS),0,nz-1);j++)
-      for(let k=clamp(Math.floor((loX-x0)/BS),0,nx-1);k<=clamp(Math.floor((hiX-x0)/BS),0,nx-1);k++)bins[j*nx+k].push(i);
-  }
+  // Reuse the same compact exact-triangle spatial index as physics;
+  // no second array-of-arrays rebuild on every mobile playback frame.
+  bins=CFDWave.triangleBins(data,f);
   // The far-field sea is one stitched grid with a hole for the CFD
   // surface. Match the measured open-boundary heights and overlap a few
   // centimetres beneath its perimeter to prevent empty pixels.
@@ -129,8 +169,8 @@ function buildCFDWater(scene,mobile,data,shader){
     if(x<x0-BS||x>x1+BS||z<z0-BS||z>z1+BS)continue;
     const i=lookup(x,z);
     for(const offset of [-nx-1,-nx,-nx+1,-1,0,1,nx-1,nx,nx+1]){
-      const list=bins[i+offset];if(!list)continue;
-      for(const j of list){const id=j/3;if(marked[id]===stamp)continue;marked[id]=stamp;
+      const cell=i+offset;if(cell<0||cell>=bins.offsets.length-1)continue;
+      for(let k=bins.offsets[cell];k<bins.offsets[cell+1];k++){const j=bins.refs[k],id=j/3;if(marked[id]===stamp)continue;marked[id]=stamp;
        const a=ix[j]*3,b=ix[j+1]*3,c=ix[j+2]*3;
        if(Math.max(p[a],p[b],p[c])<minX||Math.min(p[a],p[b],p[c])>maxX||
           Math.max(p[a+1],p[b+1],p[c+1])<minY||Math.min(p[a+1],p[b+1],p[c+1])>maxY||
@@ -143,6 +183,12 @@ function buildCFDWater(scene,mobile,data,shader){
  }
  const update=(r,time)=>{
   sea=r.sea;setFrame(sea.frame);shader.uniforms.time.value=time;shader.uniforms.rider.value.set(r.x,r.y,-r.z);shader.uniforms.travel.value=r.vx/Math.max(4,r.speed);
+  if(smoothMotion){
+    const rawTime=sea.time/CFDWave.timeScale,neighbour=rawTime<active.time?data.frames[Math.max(0,activeIndex-1)]:data.frames[Math.min(data.frames.length-1,activeIndex+1)];
+    const delta=neighbour.time-active.time,alpha=delta?clamp(Math.abs((rawTime-active.time)/delta),0,.5):0;
+    shader.uniforms.frameMotion.value=delta<0?-alpha:alpha;
+    shader.uniforms.flowBlend.value=alpha;shader.uniforms.flowNeighbour.value=delta<0?flowPrevious:flowNext;
+  }
   const local=sea.sample(r.x,r.z);shader.uniforms.wakeSlope.value=clamp((local.sx*r.vx+local.sz*r.vz)/Math.max(4,Math.abs(r.vz)),-1.6,1.6);shader.uniforms.wake.value=r.air||r.crash?0:r.phase==='paddle'?.16:1;
   return sea.finished(r.x,r.z)?[]:active.sprayEdges||[];
  };

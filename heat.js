@@ -20,12 +20,22 @@ let state = Line.create('wedge'),
 let sound,
   volume,
   muted = false;
-let handoff=null,heatStorage=null;
+let handoff=null,heatStorage=null,entryHref=null,hasPlayed=false;
 try{
   if(typeof SwellTransition!=='undefined'&&typeof location!=='undefined'){
-    heatStorage=sessionStorage;handoff=SwellTransition.read(heatStorage,location.href);
+    heatStorage=sessionStorage;handoff=SwellTransition.read(heatStorage,location.href);entryHref=SwellTransition.cleanEntry(location.href,handoff);
+    pending=new URL(location.href).searchParams.get('restart')==='1';
   }
-}catch{}
+}catch{
+  if(typeof SwellTransition!=='undefined'&&typeof location!=='undefined'){
+    entryHref=SwellTransition.cleanEntry(location.href);pending=new URL(location.href).searchParams.get('restart')==='1';
+  }
+}
+// An expired/copied transition URL without its local heat cannot resume.
+// Restore the public entry before the renderer chooses a recording.
+if(!handoff&&entryHref&&new URL(location.href).searchParams.has('resume')){
+  try{history.replaceState(null,'',entryHref)}catch{}
+}
 function navigateHandoff(h){
   if(!heatStorage||!SwellTransition.save(heatStorage,h))return false;
   try{location.replace(SwellTransition.nextUrl(h,location.href));return true;}catch{SwellTransition.consume(heatStorage);return false;}
@@ -63,13 +73,13 @@ function audioStart() {
   } catch {}
 }
 function resumeHeat(h){
-  clock=h.clock;total=h.total;waveEnd=0;playing=true;
+  clock=h.clock;total=h.total;waveEnd=0;playing=true;hasPlayed=true;
   state=Line.startRide('wedge',h.wave,h.seed);
   if(typeof CFDWave!=='undefined'&&CFDWave.source())CFDWave.bindRide(state);
   state.wide=h.wide;
   el('startOverlay').hidden=true;el('hud').hidden=false;resetControls();
   SwellTransition.consume(heatStorage);handoff=null;
-  try{history.replaceState(null,'',SwellTransition.cleanUrl(location.href));}catch{}
+  try{history.replaceState(null,'',entryHref||SwellTransition.cleanUrl(location.href,h));}catch{}
   el('btnStart').onclick=start;el('btnStart').querySelector('strong').textContent='Ride the wedge';
   el('btnStart').querySelector('span').textContent='40-second heat · repeat the break';
 }
@@ -80,6 +90,13 @@ function start() {
     el('tag').textContent = 'Loading the break…';
     return;
   }
+  // A retry is a new heat, not a continuation of the last recording.
+  // Reload only if the current loaded recording/mode differs from the
+  // original entry. On phones this also releases the old wave's memory.
+  if(hasPlayed&&entryHref&&render.needsNewHeat?.(entryHref)){
+    try{el('tag').textContent='Loading the first swell…';location.replace(SwellTransition.restartUrl(entryHref));return;}catch{}
+  }
+  hasPlayed=true;pending=false;
   playing = true;
   clock = 40;
   total = waveEnd = 0;
@@ -96,7 +113,7 @@ async function nextWave() {
   if(render?.nextRecording&&typeof SwellTransition!=='undefined'){
     const next=render.nextRecording();
     if(next){
-      const h=SwellTransition.make({recording:next,clock,total:total+state.points,wave:state.wave+1,seed:1+((state.seed??state.wave)%65534),wide:state.wide});
+      const h=SwellTransition.make({recording:next,clock,total:total+state.points,wave:state.wave+1,seed:1+((state.seed??state.wave)%65534),wide:state.wide,entry:entryHref?new URL(entryHref).search:undefined});
       changingSwell=true;resetControls();el('centerMsg').textContent='LOADING NEXT SWELL';
       if(navigateHandoff(h))return;
       // A browser with storage disabled can always retry its loaded wave.
@@ -331,7 +348,12 @@ BreakView.create(el('c'))
   .then((draw) => {
     render = draw;
     if(handoff)resumeHeat(handoff);
-    else if (pending) start();
+    else{
+      // Remove the transient restart/recovery parameters after the
+      // renderer has bound the correct recording, even in fallback.
+      if(entryHref)try{history.replaceState(null,'',entryHref)}catch{}
+      if(pending)start();
+    }
     requestAnimationFrame(loop);
   })
   .catch((e) => {
@@ -341,9 +363,8 @@ BreakView.create(el('c'))
     if(e.waveLoad){
       const url=new URL(location.href);
       if(!url.searchParams.has('swell')||url.searchParams.get('swell')==='aframe-107'){
-        url.searchParams.set('volume','cfd');url.searchParams.set('big','1');url.searchParams.set('swell','aframe');url.searchParams.set('single','1');
         el('tag').textContent='Wide swell unavailable; loading original instead.';
-        location.replace(url.href);return;
+        location.replace(SwellTransition.recoveryUrl(location.href,!!pending));return;
       }
     }
     el('tag').textContent = 'Could not load the break. Check WebGL and refresh.';

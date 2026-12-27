@@ -686,6 +686,10 @@ const BreakView = (() => {
       // Start the next compressed download after the first complete frame.
       if(canRotate()&&!prefetch)queue();
     };
+    // The document's actual loaded recording may differ from the
+    // canonical entry URL during a mobile handoff or recovery. The
+    // heat controller restarts from that entry with a fresh document.
+    draw.needsNewHeat=href=>SwellTransition.needsNewHeat(stem,options.get('single')==='1',href);
     if(navRotation)draw.nextRecording=()=>rotation.next(stem);
     if(canRotate())draw.nextSwell=async()=>{
       queue();

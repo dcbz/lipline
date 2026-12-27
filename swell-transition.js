@@ -7,14 +7,52 @@ const SwellTransition=(()=>{
   function lowMemory(env={}){
     return !!(env.coarse||env.touch>0||env.width<=700||env.memory>0&&env.memory<=4||/iPhone|iPad|iPod/i.test(env.ua||''));
   }
-  function valid(h,token,now=Date.now()){
-    return !!h&&h.token===token&&ids.includes(h.recording)&&Number.isFinite(h.created)&&now-h.created>=0&&now-h.created<180000&&Number.isFinite(h.clock)&&h.clock>0&&h.clock<=40&&Number.isFinite(h.total)&&h.total>=0&&h.total<=1e7&&Number.isInteger(h.wave)&&h.wave>0&&h.wave<=1000&&Number.isInteger(h.seed)&&h.seed>=0&&h.seed<=65534&&typeof h.wide==='boolean'&&Number.isInteger(h.tries)&&h.tries>=0&&h.tries<=2;
+  // Store only the original game's query string, never a target origin
+  // or a full URL. A handoff has a temporary recording; a new heat
+  // and a refreshed/shared URL should keep the player's entry choice.
+  const internal=['resume','restart','entry'];
+  function entrySearch(search){
+    if(typeof search!=='string'||search.length>2048||search&&search[0]!=='?')return null;
+    const p=new URLSearchParams(search);
+    for(const key of internal)p.delete(key);
+    const q=p.toString();return q?'?'+q:'';
   }
-  function make({recording,clock,total,wave,seed,wide},now=Date.now()){
-    return {token:now.toString(36)+'-'+Math.random().toString(36).slice(2,10),created:now,recording,clock:clamp(clock,.01,40),total:clamp(total,0,1e7),wave,seed:((seed%65535)+65535)%65535,wide:!!wide,tries:0};
+  function cleanEntry(href,h=null){
+    const u=new URL(href),p=u.searchParams;
+    const saved=entrySearch(h?.entry??p.get('entry')??null);
+    if(saved!==null)u.search=saved;
+    else if(h||p.has('resume')){ // Upgrade a CFD58 handoff without an original-entry field.
+      for(const k of ['volume','big','swell','single',...internal])p.delete(k);
+    }else for(const key of internal)p.delete(key);
+    return u.href;
+  }
+  function entryRecording(href){
+    const p=new URL(href).searchParams;
+    if(!p.has('volume'))return defaultRecording;
+    return p.get('volume')==='cfd'&&p.get('big')==='1'&&ids.includes(p.get('swell'))?p.get('swell'):null;
+  }
+  function needsNewHeat(stem,single,href){
+    const desired=entryRecording(href);
+    return !!desired&&(stem!==desired||!!single!==(new URL(href).searchParams.get('single')==='1'));
+  }
+  function restartUrl(href){
+    const u=new URL(cleanEntry(href));u.searchParams.set('restart','1');return u.href;
+  }
+  function recoveryUrl(href,start=false){
+    const u=new URL(href),entry=new URL(cleanEntry(href)).search;
+    u.searchParams.set('volume','cfd');u.searchParams.set('big','1');u.searchParams.set('swell','aframe');u.searchParams.set('single','1');
+    u.searchParams.set('entry',entry);u.searchParams.delete('resume');
+    if(start)u.searchParams.set('restart','1');else u.searchParams.delete('restart');
+    return u.href;
+  }
+  function valid(h,token,now=Date.now()){
+    return !!h&&h.token===token&&ids.includes(h.recording)&&Number.isFinite(h.created)&&now-h.created>=0&&now-h.created<180000&&Number.isFinite(h.clock)&&h.clock>0&&h.clock<=40&&Number.isFinite(h.total)&&h.total>=0&&h.total<=1e7&&Number.isInteger(h.wave)&&h.wave>0&&h.wave<=1000&&Number.isInteger(h.seed)&&h.seed>=0&&h.seed<=65534&&typeof h.wide==='boolean'&&Number.isInteger(h.tries)&&h.tries>=0&&h.tries<=2&&(h.entry===undefined||entrySearch(h.entry)!==null);
+  }
+  function make({recording,clock,total,wave,seed,wide,entry},now=Date.now()){
+    return {token:now.toString(36)+'-'+Math.random().toString(36).slice(2,10),created:now,recording,clock:clamp(clock,.01,40),total:clamp(total,0,1e7),wave,seed:((seed%65535)+65535)%65535,wide:!!wide,tries:0,...(entrySearch(entry)===null?{}:{entry:entrySearch(entry)})};
   }
   function nextUrl(h,href){
-    const url=new URL(href);url.searchParams.set('volume','cfd');url.searchParams.set('big','1');url.searchParams.set('swell',h.recording);url.searchParams.set('resume',h.token);if(h.single)url.searchParams.set('single','1');return url.href;
+    const url=new URL(href);url.searchParams.set('volume','cfd');url.searchParams.set('big','1');url.searchParams.set('swell',h.recording);url.searchParams.set('resume',h.token);if(h.single)url.searchParams.set('single','1');else url.searchParams.delete('single');url.searchParams.delete('restart');url.searchParams.set('entry',new URL(cleanEntry(href,h)).search);return url.href;
   }
   function read(storage,href,now=Date.now()){
     try{const u=new URL(href),token=u.searchParams.get('resume');if(!token)return null;const h=JSON.parse(storage.getItem(KEY)||'null');return valid(h,token,now)&&h.recording===u.searchParams.get('swell')?h:null;}catch{return null;}
@@ -22,7 +60,7 @@ const SwellTransition=(()=>{
   function save(storage,h){try{storage.setItem(KEY,JSON.stringify(h));return storage.getItem(KEY)!=null;}catch{return false;}}
   function consume(storage){try{storage.removeItem(KEY);}catch{}}
   function fallback(h){return {...h,recording:'aframe',tries:0,single:true,created:Date.now()};}
-  function cleanUrl(href){const u=new URL(href);u.searchParams.delete('resume');return u.href;}
-  return {ids,rotationIds,defaultRecording,lowMemory,valid,make,nextUrl,read,save,consume,fallback,cleanUrl};
+  function cleanUrl(href,h=null){return cleanEntry(href,h);}
+  return {ids,rotationIds,defaultRecording,lowMemory,valid,make,nextUrl,read,save,consume,fallback,cleanUrl,cleanEntry,entryRecording,needsNewHeat,restartUrl,recoveryUrl};
 })();
 if(typeof module!=='undefined')module.exports=SwellTransition;

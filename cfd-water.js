@@ -116,6 +116,33 @@ function buildCFDWater(scene,mobile,data,shader){
    // only the world-based coordinate for that separate visual channel.
    shader.fragmentShader=shader.fragmentShader.replace('vec3 sun=normalize','vec2 uv=vec2(p.x+.25*p.y,-p.z)-velocity*phase*.8;vec2 uv2=vec2(p.x+.25*p.y,-p.z)-velocity*phase2*.8+vec2(.48,.36);vec3 sun=normalize');
  }
+ // The sunlit wedge has a luminous blue-green face, with the
+ // reflected sky, cross-flow ripples and real entrained air kept distinct.
+ // Modulate transmission by actual measured thickness and slope; the
+ // open water and the deep hollow stay blue rather than using a flat tint.
+ if(data.swell==='aframe'&&optical&&long&&smoothMotion){
+   shader.fragmentShader=shader.fragmentShader
+     .replace('vec3 deep=vec3(.004,.052,.12),blue=vec3(.008,.20,.34),teal=vec3(.012,.58,.46);',
+       'vec3 deep=vec3(.004,.069,.15),blue=vec3(.009,.24,.39),teal=vec3(.018,.70,.59);')
+     .replace('water*=.82+.22*wide.x+.15*mid.x+.10*small.x*nearFade;',
+       'float greenFace=wall*(.32+.68*crest)*(.42+.58*exp(-max(.05,vDepth)*.22));water=mix(water,vec3(.009,.44,.43),greenFace*(.36+.24*lightThrough));water*=.82+.22*wide.x+.17*mid.x+.13*small.x*nearFade;')
+     .replace('vec3(.022,.24,.30),vec3(.035,.48,.42)',
+       'vec3(.016,.24,.29),vec3(.035,.52,.46)')
+     // Keep the continuous advected wave detail, adding fine capillary
+     // curvature where its projected wavelength is actually resolvable.
+     .replace('float pix=max(length(dFdx(p)),length(dFdy(p)));',
+       mobile?'float pix=max(length(dFdx(p)),length(dFdy(p)));vec4 capillary=vec4(0.);':'float pix=max(length(dFdx(p)),length(dFdy(p)));vec4 capillary=volumeGrad(q1*11.2*vec3(1.1,1.15,.84));')
+     .replace('.045*s.yzw*axis*nearFade*(1.-smoothstep(.035,.14,pix));',
+       '.075*s.yzw*axis*nearFade*(1.-smoothstep(.028,.11,pix))+.026*capillary.yzw*fineFade*(1.-smoothstep(.018,.065,pix));')
+     .replace('float rough=.145+.12*small.x+.07*(1.-nearFade);',
+       'float rough=.115+.12*small.x+.07*(1.-nearFade);')
+     // Bubble coverage is still supplied by measured foam. Distinguish
+     // white froth from the colored highlight, including where the lip
+     // actually lands beside (rather than on top of) an open pocket.
+     .replace('current.a*1.62*vGround*(1.-.87*vPocket)',
+       'current.a*1.95*vGround*(1.-.78*vPocket)')
+     .replace('vec3(1.70)','vec3(1.52)');
+ }
  const initialFlow=shader.uniforms.flowMap.value;
  const mesh=new THREE.Mesh(new THREE.BufferGeometry(),shader);mesh.frustumCulled=false;scene.add(mesh);
  const mat=shader.clone();mat.uniforms=shader.uniforms;mat.polygonOffset=smoothMotion;mat.polygonOffsetFactor=1;mat.polygonOffsetUnits=2;

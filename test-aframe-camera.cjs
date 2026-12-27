@@ -11,7 +11,7 @@ for(const [path,method] of [['wave-assets/cfd/aframe-look.gz','decodeLook'],['wa
 let stats={frames:0,dry:0,core:0,cone:0,mouth:0,ground:0,maxGroundDelta:0,maxXJump:0,launches:0,landings:0,maxLaunchDelta:0};
 for(const [t,z,off] of !process.env.PACKED||process.env.AUTO?[[Number(process.env.T||data.spawn?.t||.65),Number(process.env.Z||data.spawn?.z||7),Number(process.env.OFF||data.spawn?.off||9)]]:process.env.HOLLOW?[[Number(process.env.T||.65),Number(process.env.Z||7),Number(process.env.OFF||9)]]:process.env.REEF?[[.05,-3,7]]:process.env.PEAK?[[.30,-1,7]]:data.bounds[3]>11?[[.15,2,6]]:[[.66,-1.5,6.5]]){
  for(const mode of ['neutral','escape']){
-  const r=Line.startRide('wedge',0,1);env.cfd.bindRide(r,data,{t,z,off});let prev=null,air=false,priorX=r.x;const scene=new THREE.Scene(),w=env.water(scene,true,data),rig=env.rig(scene);
+  const r=Line.startRide('wedge',0,1);env.cfd.bindRide(r,data,{t,z,off});let prev=null,air=false,priorX=r.x,posePitch=0,poseBank=0,poseYaw=0;const scene=new THREE.Scene(),w=env.water(scene,true,data),rig=env.rig(scene);
   for(let i=0;i<(!process.env.PACKED||process.env.HOLLOW||process.env.REEF?950:520);i++){
    const c={up:false,steer:0};
    if(r.phase==='ride'&&mode==='escape'){const t=r.rideTime;const escape=!process.env.PACKED||process.env.HOLLOW?Number(process.env.ESCAPE||.8):process.env.REEF?3.9:.8,climb=!process.env.PACKED||process.env.HOLLOW?Number(process.env.CLIMB||1.15):process.env.REEF?4.4:1.3;c.up=t>=escape;c.boost=c.up;c.downFace=t>=escape&&t<climb;c.back=t>=climb;c.lipHeld=t>=climb;}
@@ -24,8 +24,21 @@ for(const [t,z,off] of !process.env.PACKED||process.env.AUTO?[[Number(process.en
    if(air&&!r.air){stats.landings+=!r.crash;break;}
    if(r.crash||r.ended)break;
    if(i%3||r.crash||r.air)continue;
-   const yaw=env.heading(r),a=r.sea.sample(r.x,r.z),pitch=Math.atan(a.sz*Math.cos(yaw)+a.sx*Math.sin(yaw))*.69;
-   rig(r,pitch,-Math.atan(a.sx)*.55+r.railLoad*.53,yaw);w(r,r.t);
+   let yaw=env.heading(r);
+   if(process.env.EASED){
+   // Use the same eased pitch, bank and heading as BreakView.draw; the
+   // measured deck and limbs (not abstract rider position) must be visible.
+   const turn=env.heading(r),a=r.sea.sample(r.x,r.z),ease=i===0?1:1-Math.exp(-6.8/30),slash=Math.sin(r.bank*Math.PI*2)*(r.vx<0?-1:1),facing=turn+(r.surfaceAngle||0);
+   const slope=a.sz*Math.cos(facing)+a.sx*Math.sin(facing),crossSlope=a.sx*Math.cos(facing)-a.sz*Math.sin(facing);
+   posePitch+=(Math.atan(slope)*.69-posePitch)*ease;poseBank+=(-Math.atan(crossSlope)*.55+(r.railLoad??r.lean)*.53+slash*.42-(r.bottomDrive||0)*.28-poseBank)*ease;
+   const targetYaw=turn+slash*.55-(r.bottomDrive||0)*.27;poseYaw+=Math.atan2(Math.sin(targetYaw-poseYaw),Math.cos(targetYaw-poseYaw))*ease;
+   yaw=poseYaw;
+   rig(r,posePitch,poseBank,yaw);
+   }else{
+     const a=r.sea.sample(r.x,r.z),pitch=Math.atan(a.sz*Math.cos(yaw)+a.sx*Math.sin(yaw))*.69;
+     rig(r,pitch,-Math.atan(a.sx)*.55+r.railLoad*.53,yaw);
+   }
+   w(r,r.t);
    const aspect=Number(process.env.ASPECT||.462),cam=env.chase(r,aspect,yaw,1/30,w,prev,rig.anchors());
    if(prev){const delta=cam.offset.distanceTo(prev.offset),angle=cam.target.clone().sub(cam.position).normalize().angleTo(prev.target.clone().sub(prev.position).normalize())*180/Math.PI,fov=Math.abs(cam.fov-prev.fov);stats.jump=Math.max(stats.jump||0,delta);stats.angle=Math.max(stats.angle||0,angle);stats.fov=Math.max(stats.fov||0,fov);stats.sumJump=(stats.sumJump||0)+delta;stats.sumAngle=(stats.sumAngle||0)+angle;stats.big=(stats.big||0)+(r.phase==='ride'&&(delta>.4||angle>8||fov>5));if(mode==='neutral'&&r.phase!=='wash'){stats.neutralJump=Math.max(stats.neutralJump||0,delta);stats.neutralAngle=Math.max(stats.neutralAngle||0,angle);stats.neutralFov=Math.max(stats.neutralFov||0,fov);stats.neutralBig=(stats.neutralBig||0)+(delta>.4||angle>8||fov>5);}if(delta>.5||angle>10)console.log('camera jump',mode,r.rideTime.toFixed(2),delta.toFixed(2),angle.toFixed(1),fov.toFixed(1),cam.dry,cam.coreOccluded);}
    const fr=new THREE.PerspectiveCamera(cam.fov,aspect,.035,600);fr.position.copy(cam.position);fr.lookAt(cam.target);fr.updateMatrixWorld(true);
@@ -39,6 +52,16 @@ for(const [t,z,off] of !process.env.PACKED||process.env.AUTO?[[Number(process.en
    const back=cam.offset.clone().normalize(),head=new THREE.Vector3(Math.sin(yaw),0,-Math.cos(yaw));
    stats.behind=(stats.behind||0)+(back.clone().dot(head)<-.65);
    stats.tubeCount=(stats.tubeCount||0)+(r.inTube?1:0);
+   if(r.phase==='ride'){
+     const lo=Math.min(...pts.map(p=>p.x)),hi=Math.max(...pts.map(p=>p.x)),ly=Math.min(...pts.map(p=>p.y)),hy=Math.max(...pts.map(p=>p.y));
+     const extent=Math.max((hi-lo)*aspect,hy-ly)/2;
+     const axis=cam.offset.clone();axis.y=0;axis.normalize();
+     const ahead=cam.ahead.clone().project(fr);
+     stats.compN=(stats.compN||0)+1;stats.cover=(stats.cover||0)+extent;
+     stats.chase=(stats.chase||0)+(-axis.dot(head));stats.centerY=(stats.centerY||0)+(hy+ly)/2;
+     stats.apertureX=(stats.apertureX||0)+Math.abs(ahead.x);
+     if(mode==='neutral'){stats.neutralComp=(stats.neutralComp||0)+1;stats.neutralCover=(stats.neutralCover||0)+extent;stats.neutralChase=(stats.neutralChase||0)-axis.dot(head);}
+   }
    if(r.phase!=='wash'){stats.surfFrames=(stats.surfFrames||0)+1;stats.surfCore=(stats.surfCore||0)+(cam.coreOccluded===0);}
    prev=cam;stats.frames++;stats.dry+=cam.dry;stats.core+=cam.coreOccluded===0;stats.cone+=cam.coneClear;
    if(r.inTube){stats.mouth+=!w.rayBlocked(cam.position,cam.ahead);}
@@ -46,7 +69,7 @@ for(const [t,z,off] of !process.env.PACKED||process.env.AUTO?[[Number(process.en
   }
  }
 }
-console.log(stats);
+console.log(stats); console.log('Composition', {coverage:stats.cover/stats.compN,alignment:stats.chase/stats.compN,centerY:stats.centerY/stats.compN,apertureX:stats.apertureX/stats.compN,neutralCoverage:stats.neutralCover/stats.neutralComp,neutralAlignment:stats.neutralChase/stats.neutralComp});
 assert.equal(stats.framed,stats.frames,'rig/fin anchors cropped');
 assert.equal(stats.surfCore,stats.surfFrames,'rider obscured before actual foam runout');
 // Whitewater intentionally engulfs the board at the terminal closeout.
@@ -58,3 +81,11 @@ assert.equal(stats.cone,stats.frames,'optical cone blocked');
 assert.ok(stats.neutralBig===0,'neutral camera changed abruptly '+JSON.stringify(stats));
 assert.ok(stats.dry===stats.frames,'camera entered water');
 assert.ok(stats.neutralFov===0,'neutral zoom jumped');
+
+// Composition guard: the full rider should occupy a meaningful fraction of
+// the view, and the camera should trail the rider rather than sit side-on.
+if(!process.env.PACKED){
+ const portrait=Number(process.env.ASPECT||.462)<1;
+ assert.ok(stats.cover/stats.compN>(portrait?.183:.24),'rider is too distant');
+ assert.ok(stats.chase/stats.compN>.70,'camera is too far side-on');
+}

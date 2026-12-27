@@ -188,8 +188,8 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
   const V=(x,y,z)=>new THREE.Vector3(x,y,z),sea=r.sea,phone=aspect<1;
   const anchor=V(r.x,r.y,-r.z),subject=V(r.x,r.y+.35,-r.z);
   const long=sea.data?.bounds[3]>25, aframe=sea.data?.swell==='aframe',hollow=['hollow','aframe'].includes(sea.data?.swell);
-  const desired=V(hollow?(aframe?Surf.clamp(2.45-.65*Math.sin(yaw),1.75,2.9):Surf.clamp(1.5-1.45*Math.sin(yaw),.42,2.3)):long?1.8:1.05,
-    hollow?1.04:long?.9:1.10,hollow?3.65:phone?(long?3.05:2.85):2.55);
+  const desired=V(hollow?(aframe?Surf.clamp(1.15-1.25*Math.sin(yaw),-.25,2.05):Surf.clamp(1.5-1.45*Math.sin(yaw),.42,2.3)):long?1.8:1.05,
+    hollow?(aframe?1.03:1.04):long?.9:1.10,hollow?(aframe?3.15:3.65):phone?(long?3.05:2.85):2.55);
   const same=previous?.r===r&&previous.stable,old=same?previous.offset:desired.clone();
   const points=anchors?.length?anchors:[subject,V(r.x,r.y+.28,-r.z-.5),V(r.x,r.y+.22,-r.z+.27)];
   const core=points.length>18?[0,1,2,3,8,9,10,11,12,13].map(i=>points[i]):points;
@@ -209,7 +209,7 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
   const preferred=old.clone().lerp(desired,alpha);
   const legal=p=>p.x<14.35&&surface.dry(p);
   const targetFor=o=>{
-    const lookZ=r.z+2.25,subjectX=r.x-o.x*2.25/Math.max(1.7,o.z)*.78;
+    const lead=aframe?3.2:2.25,lookZ=r.z+lead,subjectX=r.x-o.x*lead/Math.max(1.7,o.z)*(aframe?.52:.78);
     if(!hollow)return V(subjectX,r.y+.68,-lookZ);
     // Read a real air aperture ahead, not the fixed world axis. Blend
     // toward it only when the body-sized gap exists and the path is dry.
@@ -217,14 +217,15 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
     const has=r.inTube&&pocket?.width>1.5&&pocket.roof-pocket.floor>1.2;
     const aim=has?Surf.clamp(pocket.x,subjectX-1.2,subjectX+1.2):subjectX;
     const height=has?Surf.clamp(pocket.floor+(pocket.roof-pocket.floor)*.38,r.y+.35,r.y+1.7):r.y+.68;
-    const weight=phone?.27:.52;
-    return V(subjectX+(aim-subjectX)*weight,(r.y+.68)*(1-weight)+height*weight,-lookZ);
+    const weight=aframe?(phone?.50:.46):phone?.27:.52;
+    const focusY=aframe?r.y+.85+Math.max(0,o.y-1.2)*.56:r.y+.68;
+    return V(subjectX+(aim-subjectX)*weight,focusY*(1-weight)+height*weight,-lookZ);
   };
   const coneOK=(p,target)=>{
     const dir=target.clone().sub(p).normalize(),right=V(dir.z,0,-dir.x).normalize(),up=right.clone().cross(dir).normalize(),end=p.clone().addScaledVector(dir,.32);
     return [[0,0],[-.17,0],[.17,0],[0,.13],[0,-.13]].every(([a,b])=>!surface.rayBlocked(p,end.clone().addScaledVector(right,a).addScaledVector(up,b),null,.008));
   };
-  const lens=phone?(hollow?82:79):(hollow?67:63);
+  const lens=phone?(aframe?77:hollow?82:79):(aframe?62:hollow?67:63);
   const frameCost=(p,target)=>{
     const dir=target.clone().sub(p).normalize(),right=V(-dir.z,0,dir.x).normalize(),up=right.clone().cross(dir).normalize();
     const spread=Math.tan(lens*Math.PI/360);
@@ -234,7 +235,7 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
   };
   const framedAim=(p,o)=>{
     const target=targetFor(o);
-    if(!aframe||frameCost(p,target)<.89)return target;
+    if(!aframe||frameCost(p,target)<.84)return target;
     // Move the look direction toward the actual rider if a safety
     // camera lies closer to one side of the wave. Keep the lens fixed.
     const center=subject.clone().add(V(0,.04,.18));
@@ -242,16 +243,16 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
     for(const weight of [.25,.5,.75,1]){
       const q=target.clone().lerp(center,weight);
       if(frameCost(p,q)<frameCost(p,t))t=q;
-      if(frameCost(p,t)<.89)break;
+      if(frameCost(p,t)<.84)break;
     }
     return t;
   };
   const prediction=(aframe?[.10,.20,.32,.44,.58]:[.12,.24]).map(t=>({t,x:r.vx*t,z:r.vz*t,h:aframe?Surf.clamp((sea.heightAt?.(r.x+r.vx*t,r.z+r.vz*t,t)??r.y)-r.y,-.75,.75):0}));
-  const future=p=>prediction.every(q=>{
-    if(!sea.cameraAirAt)return true;
+  const future=p=>prediction.reduce((risk,q)=>{
+    if(!sea.cameraAirAt)return risk;
     const x=p.x+q.x,z=-p.z+q.z;
-    return sea.cameraAirAt(x,p.y+q.h,z,q.t)&&(!aframe||sea.cameraAirAt(x-.17,p.y+q.h-.13,z,q.t));
-  });
+    return risk+(sea.cameraAirAt(x,p.y+q.h,z,q.t)&&(!aframe||sea.cameraAirAt(x-.17,p.y+q.h-.13,z,q.t))?0:(aframe?Math.max(.65,4.8-q.t*7):1.2));
+  },0);
   // The lens can stay dry while a travelling crest crosses its line
   // of sight. Sample the physical water on that future line as well;
   // a graded forecast lets the damped rig begin moving before impact.
@@ -274,8 +275,9 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
     const distance=o.distanceTo(old),base=o.distanceTo(desired)*.65+distance*3.6;
     if(base>=bestCost)return;
     const target=framedAim(p,o),clear=coneOK(p,target),safe=future(p),hidden=visible(p,airCore),aheadBlocked=surface.rayBlocked(p,ahead);
+    const aimChange=aframe&&same&&r.phase==='ride'?target.clone().sub(p).normalize().angleTo(previous.target.clone().sub(previous.position).normalize()):0;
     // A brief occluded hand/fin is not a reason to jump the camera.
-    const score=base+(safe?0:aframe?17:2.4)+(clear?0:7)+hidden*(aframe?2.4:.42)+(aheadBlocked?.4:0)+(aframe?Math.max(0,frameCost(p,target)-.89)*18+sightRisk(o)*1.8:0);
+    const score=base+(aframe?safe*1.65:safe>0?2.4:0)+(clear?0:7)+hidden*(aframe?2.4:.42)+(aheadBlocked?.4:0)+(aframe?Math.max(0,frameCost(p,target)-.84)*18+sightRisk(o)*1.8+Math.max(0,aimChange-.085)*5.5:0);
     if(score<bestDryCost){bestDry={p,o,target,clear,hidden};bestDryCost=score;}
     if(clear&&score<bestCost){best={p,o,target,clear,hidden};bestCost=score;}
   }
@@ -283,12 +285,12 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
   // Search a small, ordered neighbourhood, favouring the shoreward exit.
   // Only a measured collision can force a larger offset.
   if(!best||bestCost>1.2){
-    for(const dx of [.15,.35,.65,1.0,1.5,2.2,3.0])for(const lift of [0,.30,.65])
+    for(const dx of [.15,.35,.65,1.0,1.5,2.2,3.0])for(const lift of aframe?[0,-.25,.30,.65]:[0,.30,.65])
       consider(V(preferred.x+dx,preferred.y+lift,preferred.z));
-    for(const lift of [.15,.35,.65,1.05,1.55,2.25,3.3])
+    for(const lift of aframe?[-.65,-.35,-.15,.15,.35,.65,1.05,1.55,2.25,3.3]:[.15,.35,.65,1.05,1.55,2.25,3.3])
       consider(V(preferred.x,preferred.y+lift,preferred.z));
-    for(const dx of [-.20,-.45,-.75,-1.1])for(const back of [0,-.35,-.65,-1.2])
-      consider(V(preferred.x+dx,preferred.y,Math.max(1.7,preferred.z+back)));
+    for(const dx of [-.20,-.45,-.75,-1.1])for(const back of [0,-.35,-.65,-1.2])for(const lift of aframe?[0,-.35]:[0])
+      consider(V(preferred.x+dx,aframe?Math.max(.55,preferred.y+lift):preferred.y,Math.max(1.7,preferred.z+back)));
   }
   // A genuine reflected peak may separate the shoreward camera from
   // the rider. Search the other side of the thin crest and the rounded
@@ -341,7 +343,22 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
   // jumping mid-point of each individual barrel cross-section.
   if(same&&previous.targetOffset){
     const t=previous.targetOffset.clone().lerp(target.clone().sub(anchor),1-Math.exp(-Math.max(.001,dt)*(aframe?2.8:4.2))).add(anchor);
-    if(coneOK(p,t)&&(!aframe||frameCost(p,t)<.91))target=t;
+    if(aframe){
+      // Advance the optical axis rather than the look-at world point.
+      // The latter can swing abruptly when a safety move changes the
+      // camera position even if the rider has barely rotated.
+      const oldDir=previous.target.clone().sub(previous.position).normalize();
+      const newDir=target.clone().sub(p).normalize();
+      const angle=oldDir.angleTo(newDir),dist=p.distanceTo(target);
+      const cap=Math.max(.035,Math.max(.001,dt)*3.45);
+      const f=Math.min(1,cap/Math.max(.001,angle));
+      const start=1-Math.exp(-Math.max(.001,dt)*12.5);
+      for(const u of [Math.min(f,start),f,Math.min(1,f*1.4),Math.min(1,f*2),1]){
+        const d=oldDir.clone().lerp(newDir,u).normalize();
+        const proposed=p.clone().addScaledVector(d,dist);
+        if(coneOK(p,proposed)&&frameCost(p,proposed)<.89){target=proposed;break;}
+      }
+    }else if(coneOK(p,t))target=t;
   }
   const cone=coneOK(p,target),hidden=visible(p,points),coreHidden=visible(p,airCore);
   return {r,stable:true,position:p,target,subject,ahead,fov:lens,

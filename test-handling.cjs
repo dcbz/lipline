@@ -14,11 +14,12 @@ for(const name of ['bank','peel']){
   }
   // The exact surface remains authoritative for a launch/wipeout. The
   // smoothed contact cannot float far above it or bury the board.
-  assert.ok(maxDelta<=.141,name+' contact interpolation escaped its bound');
+  assert.ok(maxDelta<=.171,name+' contact interpolation escaped its bound');
+  if(mode==='neutral')assert.ok(!r.crash,name+' neutral rider should run out into foam');
   if(mode==='neutral'||mode==='gentle'){
     assert.ok(launch===0,name+' accidental aerial');
-    assert.ok(xAccel<(mode==='neutral'?41:85),name+' rail acceleration spike '+xAccel);
-    assert.ok(jerk/steps<.012,name+' framewise vertical jitter '+jerk/steps);
+    assert.ok(xAccel<(mode==='neutral'?15:60),name+' rail acceleration spike '+xAccel);
+    assert.ok(jerk/steps<.008,name+' framewise vertical jitter '+jerk/steps);
     assert.ok(r.tube>.4,name+' lost access to the pocket');
   }
   console.log(name,mode,{steps,yJump:+yJump.toFixed(3),xAccel:+xAccel.toFixed(1),verticalJitter:+(jerk/steps).toFixed(3),dist:+dist.toFixed(2),maxDelta:+maxDelta.toFixed(3),meanDelta:+(err/steps).toFixed(3),launch,peak:+peak.toFixed(2),barrel:+r.tube.toFixed(2),ride:+r.rideTime.toFixed(2),reason:r.reason,event:r.event});

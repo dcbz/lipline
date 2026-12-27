@@ -1,6 +1,7 @@
 // A deeper, low chase view tracks the player without tracking trick rotation.
 // It searches the actual folded-water triangles for a clear line of sight.
 function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
+  if(r.sea.cfd&&!r.crash&&!r.air&&!r.backflipRecovery)return stableRailChase(r,aspect,yaw,dt,surface,previous,anchors);
   const V=(x,y,z)=>new THREE.Vector3(x,y,z),sea=r.sea,portrait=aspect<1;
   const invertExtent=r.air&&r.airTrick==='invert'?(r.airStyle||0):0;
   const recoveryExtent=r.backflipRecovery?.8*Math.min(1,r.backflipRecovery/.25):0;
@@ -180,6 +181,74 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
   return {r,position,target,subject,ahead,fov,blocked:surface.rayBlocked(position,subject),obstructed,coreOccluded:finalBlock.core,visibleOccluded:finalBlock.visible,coreTotal:finalBlock.coreTotal,coneClear,dry,fallback:finalBlock.visible>0||finalBlock.coreTotal>0||finalBlock.total>=2,offset:position.clone().sub(anchor)};
 }
 
+// A grounded rider gets a constant-lens, inertia-stabilized chase rig.
+// Exact liquid checks are safety constraints, not the camera's steering.
+// Never search for a different cinematic angle on each saved CFD frame.
+function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
+  const V=(x,y,z)=>new THREE.Vector3(x,y,z),sea=r.sea,phone=aspect<1;
+  const anchor=V(r.x,r.y,-r.z),subject=V(r.x,r.y+.35,-r.z);
+  const same=previous?.r===r&&previous.stable,old=same?previous.offset:V(1.05,1.10,phone?2.85:2.55);
+  const points=anchors?.length?anchors:[subject,V(r.x,r.y+.28,-r.z-.5),V(r.x,r.y+.22,-r.z+.27)];
+  const core=points.length>18?[0,1,2,3,8,9,10,11,12,13].map(i=>points[i]):points;
+  const ahead=V(r.x+.1,sea.height(r.x+.1,r.z+4.3)+.6,-r.z-4.3);
+  const desired=V(1.05,1.10,phone?2.85:2.55);
+  // Separate gently from the falling lip as the actual air pocket closes.
+  const aperture=sea.aperture(r.x,r.z);
+  const squeeze=r.inTube?Surf.clamp((2.3-aperture)/1.5):0;
+  desired.x+=.85*squeeze;desired.y+=.12*squeeze;
+  const alpha=1-Math.exp(-Math.max(.001,dt)*3.0);
+  const preferred=old.clone().lerp(desired,alpha);
+  const legal=p=>p.x<14.35&&surface.dry(p);
+  const targetFor=o=>V(r.x-o.x*2.25/Math.max(1.7,o.z)*.78,r.y+.68,-r.z-2.25);
+  const coneOK=(p,target)=>{
+    const dir=target.clone().sub(p).normalize(),right=V(dir.z,0,-dir.x).normalize(),up=right.clone().cross(dir).normalize(),end=p.clone().addScaledVector(dir,.32);
+    return [[0,0],[-.17,0],[.17,0],[0,.13],[0,-.13]].every(([a,b])=>!surface.rayBlocked(p,end.clone().addScaledVector(right,a).addScaledVector(up,b),null,.008));
+  };
+  const future=p=>[.12,.24].every(t=>!sea.cameraAirAt||sea.cameraAirAt(p.x+r.vx*t,p.y,-p.z+r.vz*t,t));
+  const visible=(p,arr)=>arr.reduce((n,q)=>n+(surface.rayBlocked(p,q)?1:0),0);
+  let best=null,bestCost=Infinity,bestDry=null,bestDryCost=Infinity;
+  function consider(o){
+    const p=o.clone().add(anchor);if(!legal(p))return;
+    const distance=o.distanceTo(old),base=o.distanceTo(desired)*.65+distance*3.6;
+    if(base>=bestCost)return;
+    const target=targetFor(o),clear=coneOK(p,target),safe=future(p),hidden=visible(p,core),aheadBlocked=surface.rayBlocked(p,ahead);
+    // A brief occluded hand/fin is not a reason to jump the camera.
+    const score=base+(safe?0:2.4)+(clear?0:7)+hidden*.42+(aheadBlocked?.4:0);
+    if(score<bestDryCost){bestDry={p,o,target,clear,hidden};bestDryCost=score;}
+    if(clear&&score<bestCost){best={p,o,target,clear,hidden};bestCost=score;}
+  }
+  consider(preferred);consider(old);
+  // Search a small, ordered neighbourhood, favouring the shoreward exit.
+  // Only a measured collision can force a larger offset.
+  if(!best||bestCost>1.2){
+    for(const dx of [.15,.35,.65,1.0,1.5,2.2,3.0])for(const lift of [0,.30,.65])
+      consider(V(preferred.x+dx,preferred.y+lift,preferred.z));
+    for(const lift of [.15,.35,.65,1.05,1.55,2.25,3.3])
+      consider(V(preferred.x,preferred.y+lift,preferred.z));
+    for(const dx of [-.20,-.45,-.75])for(const back of [0,-.35,-.65])
+      consider(V(preferred.x+dx,preferred.y,Math.max(1.7,preferred.z+back)));
+  }
+  if(!best)best=bestDry;
+  if(!best){
+    const o=V(Math.max(1.4,old.x),Math.max(1.2,old.y),old.z);
+    const p=o.clone().add(anchor),shelf=surface.shelfAt(-p.z);
+    p.y=Math.max(p.y,shelf.top+.55,sea.height(p.x,-p.z)+.55);
+    o.copy(p).sub(anchor);best={p,o,target:targetFor(o),clear:false,hidden:visible(p,core)};
+  }
+  const p=best.p,o=best.o;
+  let target=best.target;
+  // Fixed lens, aim softly follows relative shoulder framing, not the
+  // jumping mid-point of each individual barrel cross-section.
+  if(same&&previous.targetOffset){
+    const t=previous.targetOffset.clone().lerp(target.clone().sub(anchor),1-Math.exp(-Math.max(.001,dt)*4.2)).add(anchor);
+    if(coneOK(p,t))target=t;
+  }
+  const cone=coneOK(p,target),hidden=visible(p,points),coreHidden=visible(p,core);
+  return {r,stable:true,position:p,target,subject,ahead,fov:phone?79:63,
+    blocked:surface.rayBlocked(p,subject),obstructed:hidden,coreOccluded:coreHidden,visibleOccluded:hidden,coreTotal:coreHidden,
+    coneClear:cone,dry:legal(p),fallback:coreHidden>0||hidden>=3,offset:o,targetOffset:target.clone().sub(anchor)};
+}
+
 // Neutral trim heading is relative to the translating wave face. During
 // a carve, spin or aerial the commanded board heading remains primary.
 function trimHeading(r){
@@ -339,9 +408,10 @@ const BreakView = (() => {
     camera.layers.enable(1);
     const gpuSpray=renderer.capabilities.isWebGL2&&renderer.capabilities.maxVertexTextures>0?buildGPUWaveSpray(scene,mobile):null;
     const spray = makeSpray(scene, mobile,!!gpuSpray);
+    let renderQuality=1,slowTime=0,lastQualityChange=-10;
     function resize() {
       renderer.setPixelRatio(
-        Math.min(devicePixelRatio, Math.sqrt((mobile ? 1300000 : 2550000) / (innerWidth * innerHeight))),
+        Math.min(devicePixelRatio, Math.sqrt((mobile ? 1150000 : 2550000)*renderQuality / (innerWidth * innerHeight))),
       );
       renderer.setSize(innerWidth, innerHeight, false);
       camera.aspect = innerWidth / innerHeight;
@@ -362,6 +432,14 @@ const BreakView = (() => {
     const draw=(r, dt, menu) => {
       if(volume?.kind==='cfd'&&!r.sea.cfd)CFDWave.bindRide(r,volume);
       t += dt;
+      // A sustained low frame rate feels like the rider is jumping
+      // between positions. Adapt only render resolution, not physics.
+      if(mobile&&!menu&&!r.crash){
+        slowTime=dt>.038?slowTime+dt:Math.max(0,slowTime-2*dt);
+        if(slowTime>.55&&renderQuality>.53&&t-lastQualityChange>2.0){
+          renderQuality=Math.max(.50,renderQuality*.78);slowTime=0;lastQualityChange=t;resize();
+        }
+      }
       if(scene.userData.shoreline)scene.userData.shoreline.uniforms.time.value=t;
       const a = r.sea.sample(r.x, r.z);
       const snap = prev !== r;

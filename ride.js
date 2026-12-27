@@ -106,6 +106,16 @@
     r.duck=0;r.legs=0;
     if(t>2.85)r.ended=true;
   }
+  function settleGround(r,dt,surface=r.sea.height(r.x,r.z),foam=false){
+    if(!r.sea.cfd){r.y=surface;return;}
+    r.cfdGround=surface;
+    const support=r.sea.rideHeight(r.x,r.z);
+    const desired=clamp((support-r.y)*14,-6,6);
+    r.boardVy=(r.boardVy||0)+(desired-(r.boardVy||0))*Math.min(1,dt*16);
+    // In whitewater buoyancy can briefly dunk the board rather than
+    // snapping its whole body to the top of each turbulent foam crest.
+    r.y=clamp(r.y+r.boardVy*dt,surface-(foam?.52:.17),surface+(foam?.26:.17));
+  }
   function paddle(r,c,dt){
     const sea=r.sea,l=sea.lip(r.z),water=sea.sample(r.x,r.z),ds=sea.waveScale||1,vs=Math.sqrt(ds);
     r.phaseTime+=dt;
@@ -116,7 +126,7 @@
       // catches a wave, so a new player isn't stranded in a tutorial.
       const vx=brake?.40:1.55+.80*drive, vz=brake?.50:1.75+.70*drive;
       r.vx+=(vx-r.vx)*Math.min(1,dt*3);r.vz+=(vz-r.vz)*Math.min(1,dt*3);
-      r.x+=r.vx*dt;r.z+=r.vz*dt;r.y=sea.rideHeight?sea.rideHeight(r.x,r.z):sea.height(r.x,r.z);r.speed=Math.hypot(r.vx,r.vz);
+      r.x+=r.vx*dt;r.z+=r.vz*dt;settleGround(r,dt);r.speed=Math.hypot(r.vx,r.vz);
       const next=sea.lip(r.z),off=r.x-next.x;
       if(off<4.35*ds&&next.h>.72&&water.sx<-.09&&!brake){
         r.phase='drop';r.phaseTime=0;r.lineTarget=clamp(off,2.9*ds,4.8*ds);r.cue='DROP IN';
@@ -130,7 +140,7 @@
       r.vx+=(desired-r.vx)*Math.min(1,dt*8);
       r.x+=r.vx*dt;r.z+=r.vz*dt;
       const crest=sea.lip(r.z);
-      if(!sea.cfd)r.x=Math.max(r.x,crest.x+crest.contact+.40);r.y=sea.rideHeight?sea.rideHeight(r.x,r.z):sea.height(r.x,r.z);r.speed=r.vz;
+      if(!sea.cfd)r.x=Math.max(r.x,crest.x+crest.contact+.40);settleGround(r,dt);r.speed=r.vz;
       if(r.phaseTime>(sea.cfd?.30*vs:.65)){r.phase='ride';r.phaseTime=0;r.lineTarget=clamp(r.x-crest.x,crest.contact+.5,7.5*ds);r.cue='RIDE THE WEDGE';r.dropCharge=.58;}
     }
   }
@@ -142,7 +152,7 @@
     r.vx+=(2.9-r.vx)*Math.min(1,dt*2.8);
     r.vz+=(3.5-r.vz)*Math.min(1,dt*3.4);
     r.x=Math.min(WALL-.55,r.x+r.vx*dt);r.z+=Math.max(1.8,r.vz)*dt;
-    r.y=r.sea.height(r.x,r.z);r.speed=Math.hypot(r.vx,r.vz);
+    settleGround(r,dt,undefined,true);r.speed=Math.hypot(r.vx,r.vz);
     r.railLoad*=Math.exp(-dt*8);r.lean=r.railLoad;r.legs*=Math.exp(-dt*6);
     r.closeout=r.outerLanding?r.sea.lip(r.z).endFoam:Math.max(.7,r.sea.lip(r.z).endFoam);
     if(t>1.35){r.ended=true;r.cue='WAVE COMPLETE';}
@@ -313,14 +323,26 @@
       r.speed = clamp(r.speed + az * dt, 0, 13.4*vs);
       const vzTarget=r.speed*(1-1.32*r.cutback);
       r.vz += (vzTarget-r.vz)*Math.min(1,dt*8);
-      const crestV = sea.crestRate(r.z, r.vz,Math.abs(intent));
+      const commitment=sea.cfd?clamp(Math.abs(intent)/.80):1;
+      const guideV=sea.cfd?sea.guideRate(r.z,r.vz):0;
+      const measuredV=sea.crestRate(r.z,r.vz,Math.abs(intent));
+      const crestV=sea.cfd?guideV+(measuredV-guideV)*commitment:measuredV;
+      // In an uncommanded trim, stay high as the measured opening
+      // narrows. An active rail command immediately takes priority.
+      // The board still has to fit the actual pocket; no wipeout immunity.
+      const apertureNow=sea.cfd?sea.aperture(r.x,r.z):0;
+      const threshold=3.5;
+      const bias=1.4;
+      const anticipate=sea.cfd&&sea.data.bounds[3]>11&&Math.abs(intent)<.15&&!r.lip&&r.inTube?clamp((threshold-apertureNow)/1.5):0;
+      r.exitBias=(r.exitBias||0)+(anticipate*bias-(r.exitBias||0))*Math.min(1,dt*7);
+      const lineError=sea.cfd?r.lineTarget+(sea.guideRidge(r.z)-lip.x)*(1-commitment)-off-r.exitBias*(1-commitment):r.lineTarget-off;
       const railIntent=guardedClimb?0:intent;
-      const relativeV=clamp((r.lineTarget-off)*(4.1+r.bottomDrive*2.4)+railIntent*(1.1+r.bottomDrive*1.4+r.cutback*.7+commitUp*1.5),-7.6*vs,5.6*vs);
+      const relativeV=clamp(lineError*(4.1+r.bottomDrive*2.4)+railIntent*(1.1+r.bottomDrive*1.4+r.cutback*.7+commitUp*1.5),-7.6*vs,5.6*vs);
       const desiredVx=crestV+relativeV;
       const rawAx = (desiredVx - r.vx) * (7.4+4.0*r.bottomDrive+2*r.cutback) - g * water.sx * 0.12 + 0.07 * water.ux;
       // Finite rail authority: the body and board have inertia even
       // when a recorded crest changes direction in one frame.
-      const authority=(30+70*clamp(Math.abs(intent)/.65))*vs;
+      const authority=(10+90*clamp(Math.abs(intent)/.80))*vs;
       const ax=sea.cfd?clamp(rawAx,-authority,authority):rawAx;
       r.vx = clamp(r.vx + ax * dt, -10.0, sea.cfd?11.3*vs:7.3);
       if(backwardRecovery){
@@ -608,7 +630,7 @@
         if (r.air < 0.18) {
           // The board never cleared the lip; stay on the face, don't tunnel
           // beneath the surface or award a zero-length aerial.
-          r.y = surface;r.cfdGround=surface;
+          r.y = surface;r.cfdGround=surface;r.boardVy=0;
           r.height = r.air = r.roll = r.angle = r.vy = r.airPitch = r.airYaw = r.airStyle = r.airPop = 0;
           r.airTrick='';r.invertStage='';r.trickDone=false;
           r.cool = 0.25;
@@ -629,7 +651,7 @@
         const name=completed?({invert:'INVERT',forward:'AIR FORWARD 360',reverse:'AIR REVERSE 360',roll:'BARREL ROLL',backflip:'BACKFLIP',ars:'ARS'})[r.airTrick]:(r.airType==='closeout'?'AIR':r.airType==='lip'?'LIP AIR':'WEDGE AIR');
         const points=completed?({invert:440,forward:460,reverse:480,roll:410,backflip:650,ars:780})[r.airTrick]:0;
         award((r.airType==='closeout'?'CLOSEOUT ':'')+name,Math.round(r.air*410)+points);
-        r.y = surface;r.cfdGround=surface;
+        r.y = surface;r.cfdGround=surface;r.boardVy=0;
         r.lineTarget = clamp(landingOff,sea.lip(r.z).contact,foamLanding?9.7:6.05);
         r.vx*=.45;r.danger=0;
         r.height = r.air = r.roll = r.angle = r.vy = r.airPitch = r.airYaw = r.airStyle = r.airPop = 0;
@@ -646,7 +668,7 @@
       }
     } else {
       if(sea.cfd&&surface-(r.cfdGround??r.y)>.65){beginWipeout(r,'CAUGHT BY THE LIP');return;}
-      r.cfdGround=surface;r.y=sea.rideHeight?sea.rideHeight(r.x,r.z):surface;
+      settleGround(r,dt,surface);
     }
     r.points += dt * r.speed * (r.inTube ? 14 : 2.8);
   }

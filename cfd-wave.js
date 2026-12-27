@@ -140,6 +140,10 @@ const CFDWave=(()=>{
   }
   function frameAt(data,time){const {a,b,k}=framePair(data,time);return k<=.5?a:b;}
   function rowAt(data,f,z){let u=clamp((rawZ(z)-data.bounds[2])/data.dz,0,f.rows.length-1.00001),i=Math.floor(u),t=u-i,b=f.rows[i+1],a=f.rows[i],out={};for(const k in a)out[k]=mix(a[k],b[k],t);return out}
+  function rowValue(data,f,z,key){
+    const u=clamp((rawZ(z)-data.bounds[2])/data.dz,0,f.rows.length-1.00001),i=Math.floor(u);
+    return mix(f.rows[i][key],f.rows[i+1][key],u-i);
+  }
   function field(data,f,x,z,arr){
     const [x0,x1,z0,z1]=data.bounds,[nx,nz]=data.supportGrid;
     const q=clamp((rawX(x)-x0)/data.dx,0,nx-1.00001),v=clamp((rawZ(z)-z0)/data.dz,0,nz-1.00001),i=Math.floor(q),j=Math.floor(v),a=q-i,b=v-j,k=j*nx+i;
@@ -200,6 +204,11 @@ const CFDWave=(()=>{
     advance(dt){this.time+=dt;this.frame=frameAt(this.data,this.time)}
     height(x,z){const d=outside(this.data,x,z);return (contactExact(this.data,this.frame,x,z)?.lower??field(this.data,this.frame,x,z,this.frame.support))*(1-smooth(0,4,d))}
     heightUnderVolume(x,z){return this.height(x,z)}
+    cameraAirAt(x,y,z,t=0){
+      const f=frameAt(this.data,this.time+t),q=contactExact(this.data,f,x,z);
+      if(!q)return y>this.height(x,z)+.1;
+      return y>q.upper+.16||(q.aperture>.44&&y>q.lower+.16&&y<q.lower+q.aperture-.16);
+    }
     airHeight(x,z){return contactExact(this.data,this.frame,x,z)?.upper??(this.frame.top?field(this.data,this.frame,x,z,this.frame.top)*(1-smooth(0,4,outside(this.data,x,z))):this.height(x,z)+this.aperture(x,z))}
     hitsBreakwall(x,z){return rawZ(z)<-5.85&&rawX(x)>-10.8&&x<15;}
     finished(x,z){return this.time>(this.data.frames.at(-1).time*TIME+.06)||rawZ(z)>this.data.bounds[3]+.25||rawX(x)>this.data.bounds[1]+.25;}
@@ -207,7 +216,20 @@ const CFDWave=(()=>{
     row(z){return rowAt(this.data,this.frame,z)}
     controlRidge(z,time=this.time){
       const {a,b,k}=framePair(this.data,time);
-      return worldX(mix(rowAt(this.data,a,z).highX,rowAt(this.data,b,z).highX,k))-1.0;
+      return worldX(mix(rowValue(this.data,a,z,"highX"),rowValue(this.data,b,z,"highX"),k))-1.0;
+    }
+    guideRidge(z,time=this.time){
+      // Average a board-length neighbourhood of the *recorded* crest
+      // in space and time. This guides trim, not geometric collision.
+      let sum=0;
+      for(const [u,w] of [[-.85,.25],[0,.5],[.85,.25]])
+        for(const [t,v] of [[-.12,.25],[0,.5],[.12,.25]])
+          sum+=this.controlRidge(z+u,time+t)*w*v;
+      return sum;
+    }
+    guideRate(z,vz){
+      const t=.15;
+      return clamp((this.guideRidge(z+vz*t,this.time+t)-this.guideRidge(z-vz*t,this.time-t))/(2*t),-8,10);
     }
     ridge(z){return worldX(this.row(z).highX)-1.0}
     rideHeight(x,z){
@@ -217,7 +239,7 @@ const CFDWave=(()=>{
       // the drawn water: the board remains within its physical footprint.
       const exact=this.height(x,z),{a,b,k}=framePair(this.data,this.time);
       const ca=contactExact(this.data,a,x,z),cb=contactExact(this.data,b,x,z);
-      if(!ca||!cb||Math.abs(ca.lower-cb.lower)>.65||Math.abs(ca.aperture-cb.aperture)>1.2)return exact;
+      if(!ca||!cb||Math.abs(ca.lower-cb.lower)>.65)return exact;
       return clamp(mix(ca.lower,cb.lower,k),exact-.14,exact+.14);
     }
     liquidContact(z){return 1.0}

@@ -315,3 +315,11 @@ Hold LIP (touch) or E (keyboard) before and while driving up the face. Pull the 
 ## Complete naturally breaking fluid experiment
 
 [Play the new FLIP-derived wave](https://dcbz.github.io/lipline/?volume=1). See [NATURAL-FLUID.md](NATURAL-FLUID.md) for the unbroken-swell simulation, connected mesh, actual board contact sampling and regression tests. The old shell is available at ?volume=shell.
+
+### Loaded rail and easier physical ramp approach (CFD53)
+
+The current default wave includes a small steering-assistance corridor derived from a successful, unassisted ride along the actual CFD surface. It is tied to the recording signature, uses raw spatial/time coordinates, and is disabled for any different recording until independently regenerated and tested. The assistance only operates while LIP is armed and the rider intentionally carves up the face; it applies bounded rail and downline velocity corrections, not position, upward force, or a timed launch. A rider already on the corridor needs no correction. Ease off the rail or disarm LIP for ordinary free trim.
+
+On mobile, **hold LIP with one thumb and pull the stick down with the other** as the barrel develops; GO is optional. The board still has to cross a rising physical face and clear the swept water surface. Air tricks require a fresh press after release.
+
+Ordinary riding uses a damped, anticipated lower-interface contact response; direct loaded contact is retained on the open ramp. Plunging lips still cause physical wipeouts. Regression commands: `node test-ramp-accessibility.cjs`, `node test-contact-continuity.cjs`, `node test-cfd-aframe-route.cjs`, `node test-real-wipeout.cjs`, and the two camera orientations. To generate a guide for a new validated recording, use `node wave-assets/cfd/source/generate-ramp-guide.cjs path/to/wave.cfd.gz` and retest all routes before replacing the matching guide.

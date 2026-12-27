@@ -256,8 +256,24 @@ const CFDWave=(()=>{
     return {ux:s(1)*.001*TIME*decay,uy:s(2)*.001*TIME*decay,uz:s(3)*.001*TIME*decay,pressure:s(4)*10*S};
   }
   function foamAt(data,row,x,z){let q=rawX(x)-row.impactX;return row.closure*(smooth(-1.2,.0,q)*(1-smooth(3.0,6.0,q)))*.98*(1-smooth(0,4,outside(data,x,z)));}
+  const rampGuide=typeof CFDRampGuide!=='undefined'?CFDRampGuide:typeof module!=='undefined'?require('./cfd-ramp-guide'):null;
+  function recordingSignature(d){
+    const s=JSON.stringify([d.bounds,d.spawn,d.wall,d.frames.map(f=>[f.frame,f.time,f.verts,f.tris,f.peak])]);
+    let h=2166136261;
+    for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619);
+    return (h>>>0).toString(16);
+  }
   class RecordedOcean{
-    constructor(data,seed=0){this.data=data;this.seed=seed;this.time=0;this.acc=0;this.cfd=true;this.waveScale=S/1.30;this.spot={...Surf.spots.wedge,length:data.frames.at(-1).time*TIME};this.terminalWall=true;this.frame=data.frames[0]}
+    constructor(data,seed=0){this.data=data;this.seed=seed;this.time=0;this.acc=0;this.cfd=true;this.waveScale=S/1.30;this.spot={...Surf.spots.wedge,length:data.frames.at(-1).time*TIME};this.terminalWall=true;this.frame=data.frames[0];this.rampGuide=data.trackIncident&&rampGuide&&recordingSignature(data)===rampGuide.signature?rampGuide.points:null}
+    rampGuideAt(time=this.time){
+      const points=this.rampGuide,t=time/TIME;
+      if(this.disableRampGuide||!points||t<points[0][0]||t>points.at(-1)[0])return null;
+      let lo=0,hi=points.length-1;
+      while(hi-lo>1){const mid=(lo+hi)>>1;if(points[mid][0]<t)lo=mid;else hi=mid;}
+      const a=points[lo],b=points[hi],k=clamp((t-a[0])/Math.max(.00001,b[0]-a[0]));
+      return [time,worldX(mix(a[1],b[1],k)),worldZ(mix(a[2],b[2],k)),
+        mix(a[3],b[3],k)*S/TIME,mix(a[4],b[4],k)*S/TIME];
+    }
     advance(dt){this.time+=dt;this.frame=frameAt(this.data,this.time)}
     lowerAt(x,z,time=this.time){
       const d=outside(this.data,x,z),{a,b,k}=framePair(this.data,time),f=k<=.5?a:b;

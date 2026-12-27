@@ -135,6 +135,25 @@
       return;
     }
     r.groundLost=false;
+    // Narrow-band support response follows the moving recorded skin
+    // without snapping the rider vertically at individual samples.
+    // Keep the direct loaded-ramp contact for a high-energy launch.
+    if(tracked&&!foam&&!r.contactBoost&&(!r.lip||r.sea.aperture(r.x,r.z)>.40)){
+      const horizon=.12,prev=r.boardVy||0;
+      const h1=r.sea.heightAt(r.x+r.vx*horizon*.5,r.z+r.vz*horizon*.5,horizon*.5);
+      const h2=r.sea.heightAt(r.x+r.vx*horizon,r.z+r.vz*horizon,horizon);
+      const pathRate=clamp((h2-support)/horizon*.65+(h1-support)/(horizon*.5)*.35,-7,10.5);
+      const rate=r.supportRate??pathRate;
+      r.supportRate=rate+(pathRate-rate)*Math.min(1,dt*12);
+      const desired=clamp(r.supportRate*.65+(surface-r.y-.04)*30,-8,11);
+      const v=prev+clamp((desired-prev)*20,-55,55)*dt;
+      r.y+=clamp(v*dt,-.14,.14);r.boardVy=v;
+      const sub=surface-r.y;const actualLip=r.sea.aperture(r.x,r.z)>.30||r.sea.lip(r.z).closeout>.23||r.sea.terminalFoam(r.x,r.z)>.18;
+      r.submergedContact=sub>.34?(r.submergedContact||0)+dt:Math.max(0,(r.submergedContact||0)-dt*3);
+      if(sub>(actualLip?.80:1.05)||r.submergedContact>(actualLip?.12:.30)){beginWipeout(r,actualLip?'CAUGHT BY THE LIP':'LOST THE RAIL');return;}
+      return;
+    }
+    r.supportRate=null;
     const desired=clamp((support-r.y)*14,-6,6);
     r.boardVy=(r.boardVy||0)+(desired-(r.boardVy||0))*Math.min(1,dt*16);
     // In whitewater buoyancy can briefly dunk the board rather than
@@ -270,7 +289,14 @@
       // Let go and the board holds that line relative to the peeling crest.
       const g = 9.81 / (1 + water.sx ** 2 + water.sz ** 2);
       const steer = r.lean;
-      const requested = Math.abs(steer) > 0.12 ? steer : (sea.cfd&&c.railAnalog!=null?c.railAnalog:c.back ? -0.90 : c.downFace ? 0.50 : 0);
+      let requested = Math.abs(steer) > 0.12 ? steer : (sea.cfd&&c.railAnalog!=null?c.railAnalog:c.back ? -0.90 : c.downFace ? 0.50 : 0);
+      // The vertical rail command remains meaningful on diagonal
+      // touch drags. A deliberate loaded up-face carve has a wider
+      // analog sweet spot, without changing ordinary trim.
+      if(sea.data?.trackIncident&&r.lip>0&&(c.lipHeld||c.lip)&&c.railAnalog<-.25)
+        requested=Math.min(requested,c.railAnalog);
+      if(sea.data?.trackIncident&&r.lip>0&&(c.lipHeld||c.lip)&&requested<-.25)
+        requested=-Math.max(-requested,.90*clamp((-requested-.25)/.34));
       // Grounded fins and loaded rails build angular momentum. Lifting
       // the legs reduces the resisting moment from the fins.
       if (!r.surfaceSpinning && r.legs < .55)
@@ -464,6 +490,26 @@
         const expected=sea.heightAt(px,pz,horizon)-r.y;
         if(expected>.64)desiredVx+=clamp((expected-.64)/(-water.sx*horizon),0,5.0)*(1-Math.abs(intent)/.15);
       }
+      // Optional rail assistance is a bounded correction toward a
+      // physically validated corridor on this particular recorded wave.
+      // Only a deliberate climb while LIP is armed activates it.
+      // It never sets position, height, airborne state, or lift. A
+      // correctly ridden line has zero correction; release LIP or
+      // ease the rail and the player immediately regains ordinary trim.
+      r.rampAssisting=false;
+      if(sea.data?.trackIncident&&r.lip>0&&(c.lipHeld||c.lip)&&intent<-.3){
+        const q=sea.rampGuideAt?.(sea.time-dt);
+        if(q&&Math.hypot(q[1]-r.x,q[2]-r.z)<12){
+          const mix=.85*clamp((-intent-.30)/.45);
+          const dx=q[1]-r.x,dz=q[2]-r.z;
+          const dead=(a,b)=>Math.sign(a)*Math.max(0,Math.abs(a)-b);
+          const correctionX=clamp(dead(dx,.18)*8+dead(q[3]-r.vx,1.0)*.35,-7,7);
+          const correctionZ=clamp(dead(dz,.24)*32+dead(q[4]-r.vz,1.0)*2,-25,25);
+          r.rampAssisting=Math.abs(correctionX)*mix>.25||Math.abs(correctionZ)*mix>1.5;
+          desiredVx+=correctionX*mix;
+          r.vz+=correctionZ*dt*mix;
+        }
+      }
       const safeVx=desiredVx>0?desiredVx*(1-.83*wallDrag):desiredVx;
       const rawAx = (safeVx - r.vx) * (7.4+4.0*r.bottomDrive+2*r.cutback) - g * water.sx * 0.12 + 0.07 * water.ux;
       // Finite rail authority: the body and board have inertia even
@@ -595,7 +641,7 @@
         r.ramp=ready?1:-1;
         r.rampType=endReady||endRamp&&!sideReady&&!lipReady?'closeout':sideReady||sideRamp?'wedge':'lip';
         const power=endReady?Math.max(.48,endSection):sideReady||sideRamp?Math.max(impulse,collision*.77):Math.max(.18,lip.b*.46);
-        r.cue=guardedClimb?'WAIT FOR OPEN SHOULDER':ready?'RAMP CONTACT — HIT LIP':
+        r.cue=guardedClimb?(r.rampAssisting?'KEEP CARVING — OPEN SHOULDER':'WAIT FOR OPEN SHOULDER'):ready?'RAMP CONTACT — HIT LIP':
           r.lip>0?(off<lipLine+.5&&actualClimb<.7?'DROP THEN CLIMB':'LIP ARMED — CARVE UP'):
           wantCrest?'HOLD LIP + CARVE UP':endRamp?'CLOSEOUT RAMP — HOLD LIP':off<5.5?'DROP DOWN THE FACE →':'CARVE UP TO RAMP ←';
         // LIP only buffers the release. It cannot fire on a flat highline

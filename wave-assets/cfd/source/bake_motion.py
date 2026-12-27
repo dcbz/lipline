@@ -13,7 +13,7 @@ meta=json.loads(f.read(struct.unpack('<I',f.read(4))[0]));frames=[]
 for item in meta['frames']:
     b=f.read(struct.unpack('<I',f.read(4))[0])
     n,m=struct.unpack_from('<II',b)
-    p=np.frombuffer(b,'<i2',n*3,8).reshape(-1,3).astype(np.float32)*.001
+    p=np.frombuffer(b,'<i2',n*3,8).reshape(-1,3).astype(np.float32)*(.001*meta.get('meshUnitMM',1))
     ix=np.frombuffer(b,'<u4',m,8+n*6).reshape(-1,3)
     normals=np.zeros_like(p)
     face=np.cross(p[ix[:,1]]-p[ix[:,0]],p[ix[:,2]]-p[ix[:,0]])

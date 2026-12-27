@@ -5,7 +5,7 @@ import sys,struct,json
 from pathlib import Path
 import numpy as np
 from scipy.ndimage import map_coordinates
-run=Path(sys.argv[1])
+run=Path(sys.argv[1]);angled="--angled-wall" in sys.argv
 results=[]
 for path in sorted(run.glob('raw-*.bin')):
  raw=path.read_bytes();nx,ny,nz,x0,y0,z0,ds=struct.unpack_from('<IIIffff',raw)
@@ -37,6 +37,7 @@ for path in sorted(run.glob('raw-*.bin')):
   xs=xx+sx[:,None]*dist[None,:]/ds
   coords=np.stack((zs,ys,xs))
   within=(zs<nz-1)&(ys>1)&(ys<ny-1)&(xs>1)&(xs<nx-1)
+  if angled:within &= z0+zs*ds >= (-6.+.85*(x0+xs*ds+11.))
   clear=(map_coordinates(data,coords,order=1,mode='nearest')<128)&within
   no_block=np.logical_and.accumulate(clear,axis=1)
   sees_sky=(map_coordinates(above.astype(np.uint8),coords,order=0,mode='nearest')==0)&no_block

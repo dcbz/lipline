@@ -1,25 +1,38 @@
-# A-frame physical wedge (mode 11)
+# Wedge revision 49 — physically reflected, extended break
 
-Same real two-phase PLIC-VOF tank and rock-wall reflection as HOLLOW.md.
-This incident group is spatially tapered, with longer incoming wavelength,
-a slightly curved reef and local end shoal. The secondary group approaches
-the impermeable wall obliquely, keeping its reflected alongline momentum.
-No analytic air ramp or fitted wave cross-section is added at render time.
+This recording is one incident swell interacting with a rotated real
+impermeable tank boundary. The reef is part of the two-phase PLIC-VOF
+solver, not a rendered or player-specific ramp. The offshore spectral
+parameters were chosen by a higher-resolution 2D section screen (case B)
+then calibrated in the 3D tank. The rock wall in beach coordinates is
+z = -6 + 0.85(x + 11), not a second wave or an opposing boundary ridge.
+The actual current supplies the reflected alongline momentum.
 
-Run the Basilisk solver at level 7 (0.5 m finest cells) for 7 s:
-`OMP_NUM_THREADS=7 ../wedge-bank-longpeel11 7 1 11 7.0` from a new
-long11 run directory. Export frames 0–110 at .0625 s cadence using
-export_long11.py, retaining the exact quantized triangle/support data
-and incident-crest tracking metadata. Pack with pack_vof.py. Use
-measure_forward_open.py on the export and measure_mouth_view.py on the
-raw volume to diagnose connected air and direct downline exit rays.
-Bake motion with bake_motion.py and visual archive with bake_visual.cjs
-at game scale 2.4. The latter includes physical forward air diagnostics.
+Solver source: wedge-bank-long26.c, mode26, max level7 (0.5m
+adaptive cells). Run in a new directory:
+OMP_NUM_THREADS=7 ../wedge-bank-long26 7 0 26 7.0
 
-Initial control tracking follows the dominant recorded incoming crest
-offshore rather than an unrelated shoreward rise. A single contiguous
-wide aperture is selected per cross-section. Only presentation and
-handling assistance use those derived fields; actual collision and release
-remain the exact recorded liquid surface and measured contact trajectory.
-The GPU mist pass uses the original recorded high-energy impact emitters,
-not a separate water wall.
+Export frames 0–90, 16Hz, with export_angled_long.py, mark spawn
+t=.65,z=7,off=9 in the manifest, then pack with pack_vof.py. The long
+downline domain uses 2mm mesh coordinate quantization (meshUnitMM=2)
+so positions beyond 32.767m cannot overflow. Support heights and
+velocity retain mm precision. Generate physical connected forward
+aperture with measure_forward_angled19.py, then bake_motion.py and
+bake_visual.cjs at scale2.4. The optical and spray channels derive from
+actual local fluid closure, droplets and recorded flow near the slanted
+wall. They are not additional solid waves.
+
+The board contacts the continuous interpolated lower fluid interface.
+Explicit carves override neutral exit assistance. Air release requires
+measured actual climbing, board rise and an unobstructed 90Hz sweep
+against the upper physical skin, with horizontal momentum redirected
+shoreward. The recorded live surface is never reshaped for a trick.
+
+Verified route (touch): drive down the face at ride time .8s, then
+hold LIP while climbing from 1.15s. With the default spawn, eight seed
+replays land genuine late air (about 2.24m above local water, launch
+position continuous), after about 1.94s in the actual barrel. The
+same physical aerial supports invert, forward/reverse 360, barrel roll,
+backflip and ARS. Neutral input enters actual closure foam, not a
+scripted second wave. See the route, contact, precision and runout
+regression tests.

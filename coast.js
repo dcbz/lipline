@@ -259,18 +259,27 @@ function coast(scene,options={}) {
   // z=-6 m in simulation coordinates, unlike the older shore-parallel
   // wall. Put the water-facing rock face at that exact world boundary.
   if(options.cfd&&typeof CFDWave!=='undefined'){
-    const wallZ=CFDWave.worldZ(-6),lo=CFDWave.scale>1.3?Math.min(-36,CFDWave.worldX(-13.75)):CFDWave.worldX(-10.6),hi=16.5;
-    for(let row=0;row<4;row++)for(let x=lo+row*.35;x<hi;){
-      const len=1.55+random()*1.6,d=2.2+row*.16;
-      put(block,x+len*.5,row*.79-.66,wallZ-d*.5-.035,len-.04,.78,d,
+    const physical=options.wall,wallZ=CFDWave.worldZ(-6);
+    const slope=physical?.slope||0,angle=Math.atan(slope),cos=Math.cos(angle),sin=Math.sin(angle);
+    const lo=physical?CFDWave.worldX(physical.rawX0):CFDWave.scale>1.3?Math.min(-36,CFDWave.worldX(-13.75)):CFDWave.worldX(-10.6),hi=16.5;
+    const along=(hi-lo)/cos,rockX=(s,d)=>lo+s*cos+d*sin;
+    const rockZ=(s,d)=>wallZ+s*sin-d*cos;
+    const place=(g,s,y,d,w,h,depth,color,rot=0,tilt=0)=>put(g,rockX(s,d),y,rockZ(s,d),w,h,depth,color,angle+rot,tilt);
+    for(let row=0;row<4;row++)for(let s=row*.35;s<along;){
+      const len=Math.min(1.55+random()*1.6,along-s),d=2.2+row*.16;
+      place(block,s+len*.5,row*.79-.66,d*.5+.035,len-.04,.78,d,
         [0xaaa29a,0xc5b8a5,0xdec9ab,0xe4d4ba][row],(random()-.5)*.035,(random()-.5)*.035);
-      x+=len;
+      s+=len;
     }
-    for(let x=lo;x<hi;x+=1.1){
-      put(cliff,x,.08+random()*.23,wallZ-.25,.9+random()*.7,.5+random()*.65,.65+random()*.6,0xb6a994,random()*6.2);
-      if(x>lo+1)put(box,x,2.5,wallZ-1.2,.075,.92,.075,0xded5bf);
+    for(let s=0;s<along;s+=1.1){
+      place(cliff,s,.08+random()*.23,.25,.9+random()*.7,.5+random()*.65,.65+random()*.6,0xb6a994,random()*6.2);
+      if(s>1)place(box,s,2.5,1.2,.075,.92,.075,0xded5bf);
     }
-    for(let row=0;row<2;row++)put(box,(lo+hi)/2,2.65+row*.35,wallZ-1.2,hi-lo,.068,.065,0xe6d9c5);
+    for(let row=0;row<2;row++)place(box,along/2,2.65+row*.35,1.2,along,.068,.065,0xe6d9c5);
+    // The tank's water mask stops exactly at the slanted rock face. A
+    // rocky platform behind it fills the real breakwall footprint rather
+    // than leaving a geometry hole through the rendered water.
+    if(physical)place(block,along/2,-.95,8.1,along,2.0,16.2,0x988c79);
   }
 
   if(!options.cfd)for (let z=7; z<207; z+=10+random()*7) house(25+random()*3,4.4,z,6.0+random()*5);

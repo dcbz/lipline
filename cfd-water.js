@@ -6,7 +6,8 @@ function buildCFDWater(scene,mobile,data,shader){
  shader.fragmentShader=shader.fragmentShader.replace('gl_FragColor=vec4(pow(max(color,vec3(0.)),vec3(2.2)),1.);','gl_FragColor=vec4(pow(max(color,vec3(0.)),vec3(1.55)),1.);');
  // Temporal reconstruction is cosmetic only: nudge the recorded surface
  // toward the neighbouring measured surface by a bounded local normal
- // displacement. Exact recorded triangles still drive gameplay.
+ // displacement. Tracked waves also interpolate the continuous lower
+ // contact interface; retain the measured motion beside the rider.
  const smoothMotion=!!data.frames[0].motionPrev, optical=!!data.frames[0].foamMap,long=data.bounds[3]>11;
  if(smoothMotion){
    shader.extensions.derivatives=true;
@@ -15,7 +16,7 @@ function buildCFDWater(scene,mobile,data,shader){
    shader.uniforms.motionBounds={value:new THREE.Vector4(CFDWave.worldX(data.bounds[0]),CFDWave.worldX(data.bounds[1]),CFDWave.worldZ(data.bounds[2]),CFDWave.worldZ(data.bounds[3]))};
    shader.uniforms.flowNeighbour={value:null};
    shader.vertexShader=shader.vertexShader.replace('void main(){','attribute vec3 motionPrev,motionNext;uniform float frameMotion;uniform vec3 rider;uniform vec4 motionBounds;void main(){')
-     .replace('p=position;','float edge=min(min(position.x-motionBounds.x,motionBounds.y-position.x),min(-position.z-motionBounds.z,motionBounds.w+position.z));float safe=smoothstep(.12,.55,edge)*smoothstep(.65,1.45,length(position-rider))*smoothstep(.35,.80,length(position-cameraPosition));p=position+safe*(motionPrev*max(0.,-frameMotion)+motionNext*max(0.,frameMotion));')
+     .replace('p=position;','float edge=min(min(position.x-motionBounds.x,motionBounds.y-position.x),min(-position.z-motionBounds.z,motionBounds.w+position.z));float safe=smoothstep(.12,.55,edge)*'+(data.trackIncident?'1.0':'smoothstep(.65,1.45,length(position-rider))')+'*smoothstep(.35,.80,length(position-cameraPosition));p=position+safe*(motionPrev*max(0.,-frameMotion)+motionNext*max(0.,frameMotion));')
      .replace('vec4(position,1.)','vec4(p,1.)');
    shader.fragmentShader=shader.fragmentShader.replace('uniform sampler2D flowMap;', 'uniform sampler2D flowMap,flowNeighbour;uniform float flowBlend;')
      .replace('vec4 current=texture2D(flowMap,flowCoord);','vec4 current=mix(texture2D(flowMap,flowCoord),texture2D(flowNeighbour,flowCoord),flowBlend);')

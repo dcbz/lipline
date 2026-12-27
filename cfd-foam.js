@@ -17,6 +17,9 @@
    for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){
     const k=j*nx+i,x=v.x+i*v.step,z=v.z+j*v.step,q=(x-x0)/dx,w=(z-z0)/dz;
     if(x<x0||x>x1||z<z0||z>z1||!previous)continue;
+    const wall=data.wall;
+    const wallDistance=wall?(z-wall.rawZ0-wall.slope*(x-wall.rawX0))/Math.hypot(1,wall.slope):z+6;
+    if(wall&&wallDistance<0)continue;
     const vx=v.values[k*5+1]*.001,vz=v.values[k*5+3]*.001;
     // Semi-Lagrangian transport follows simulated horizontal velocities.
     // A small neighbouring average disperses entrained bubbles.
@@ -39,9 +42,9 @@
     // inject only where the recorded velocity actually turns back
     // downline (+z), then advect with the physical current.
     let wallSource=0;
-    if(['hollow','aframe'].includes(data.swell)&&z<-4.4&&prevFrame.velocity){
+    if(['hollow','aframe'].includes(data.swell)&&wallDistance>=0&&wallDistance<1.6&&prevFrame.velocity){
       const prevVz=prevFrame.velocity.values[k*5+3]*.001;
-      const proximity=clamp((-4.4-z)/1.25);
+      const proximity=clamp((1.6-wallDistance)/1.25);
       const reflected=clamp((vz-prevVz)/Math.max(.03,dt)*.22)*clamp(vz/.75);
       wallSource=proximity*clamp(reflected*.78+clamp(dh/.30)*clamp(vz/.75)*.24);
     }

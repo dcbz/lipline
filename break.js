@@ -200,7 +200,11 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
   const aperture=sea.aperture(r.x,r.z);
   const squeeze=r.inTube?Surf.clamp((2.3-aperture)/1.5):0;
   desired.x+=.85*squeeze;desired.y+=.12*squeeze;
-  if(aframe&&!phone&&r.lip>0){desired.x+=.95;desired.y+=.36;}
+  if(aframe&&r.lip>0){
+    const loading=Surf.clamp(r.bottomDrive*.8+Math.max(0,-r.vx)*.06,0,1);
+    desired.x-=.65*loading;
+    desired.y+=.19+.4*loading;desired.z+=phone?.28*loading:0;
+  }
   const alpha=1-Math.exp(-Math.max(.001,dt)*3.0);
   const preferred=old.clone().lerp(desired,alpha);
   const legal=p=>p.x<14.35&&surface.dry(p);
@@ -220,21 +224,58 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
     const dir=target.clone().sub(p).normalize(),right=V(dir.z,0,-dir.x).normalize(),up=right.clone().cross(dir).normalize(),end=p.clone().addScaledVector(dir,.32);
     return [[0,0],[-.17,0],[.17,0],[0,.13],[0,-.13]].every(([a,b])=>!surface.rayBlocked(p,end.clone().addScaledVector(right,a).addScaledVector(up,b),null,.008));
   };
-  const prediction=(aframe?[.10,.20,.32,.44]:[.12,.24]).map(t=>({t,x:r.vx*t,z:r.vz*t,h:aframe?Surf.clamp((sea.heightAt?.(r.x+r.vx*t,r.z+r.vz*t,t)??r.y)-r.y,-.75,.75):0}));
+  const lens=phone?(hollow?82:79):(hollow?67:63);
+  const frameCost=(p,target)=>{
+    const dir=target.clone().sub(p).normalize(),right=V(-dir.z,0,dir.x).normalize(),up=right.clone().cross(dir).normalize();
+    const spread=Math.tan(lens*Math.PI/360);
+    let max=0;
+    for(const q of points){const delta=q.clone().sub(p),depth=delta.dot(dir);if(depth<=.1)return 20;max=Math.max(max,Math.abs(delta.dot(right)/(spread*aspect*depth)),Math.abs(delta.dot(up)/(spread*depth)));}
+    return max;
+  };
+  const framedAim=(p,o)=>{
+    const target=targetFor(o);
+    if(!aframe||frameCost(p,target)<.89)return target;
+    // Move the look direction toward the actual rider if a safety
+    // camera lies closer to one side of the wave. Keep the lens fixed.
+    const center=subject.clone().add(V(0,.04,.18));
+    let t=target;
+    for(const weight of [.25,.5,.75,1]){
+      const q=target.clone().lerp(center,weight);
+      if(frameCost(p,q)<frameCost(p,t))t=q;
+      if(frameCost(p,t)<.89)break;
+    }
+    return t;
+  };
+  const prediction=(aframe?[.10,.20,.32,.44,.58]:[.12,.24]).map(t=>({t,x:r.vx*t,z:r.vz*t,h:aframe?Surf.clamp((sea.heightAt?.(r.x+r.vx*t,r.z+r.vz*t,t)??r.y)-r.y,-.75,.75):0}));
   const future=p=>prediction.every(q=>{
     if(!sea.cameraAirAt)return true;
     const x=p.x+q.x,z=-p.z+q.z;
     return sea.cameraAirAt(x,p.y+q.h,z,q.t)&&(!aframe||sea.cameraAirAt(x-.17,p.y+q.h-.13,z,q.t));
   });
+  // The lens can stay dry while a travelling crest crosses its line
+  // of sight. Sample the physical water on that future line as well;
+  // a graded forecast lets the damped rig begin moving before impact.
+  const sightRisk=o=>{
+    if(!aframe||!sea.cameraAirAt||r.phase==='wash')return 0;
+    let risk=0;
+    for(const q of prediction){
+      const x=anchor.x+q.x,z=r.z+q.z,y=anchor.y+q.h;
+      for(const k of [.30,.57,.83]){
+        if(!sea.cameraAirAt(x+o.x*k,y+.42+(o.y-.42)*k,z-o.z*k,q.t))
+          risk+=(1-q.t*.55)*.26;
+      }
+    }
+    return risk;
+  };
   const visible=(p,arr)=>arr.reduce((n,q)=>n+(surface.rayBlocked(p,q)?1:0),0);
   let best=null,bestCost=Infinity,bestDry=null,bestDryCost=Infinity;
   function consider(o){
-    const p=o.clone().add(anchor);if(!legal(p))return;
+    const p=o.clone().add(anchor);if(!legal(p)||aframe&&(Math.abs(o.x)>5.4||o.y>5.0||o.z>4.6))return;
     const distance=o.distanceTo(old),base=o.distanceTo(desired)*.65+distance*3.6;
     if(base>=bestCost)return;
-    const target=targetFor(o),clear=coneOK(p,target),safe=future(p),hidden=visible(p,airCore),aheadBlocked=surface.rayBlocked(p,ahead);
+    const target=framedAim(p,o),clear=coneOK(p,target),safe=future(p),hidden=visible(p,airCore),aheadBlocked=surface.rayBlocked(p,ahead);
     // A brief occluded hand/fin is not a reason to jump the camera.
-    const score=base+(safe?0:aframe?5.5:2.4)+(clear?0:7)+hidden*(aframe?.68:.42)+(aheadBlocked?.4:0);
+    const score=base+(safe?0:aframe?17:2.4)+(clear?0:7)+hidden*(aframe?2.4:.42)+(aheadBlocked?.4:0)+(aframe?Math.max(0,frameCost(p,target)-.89)*18+sightRisk(o)*1.8:0);
     if(score<bestDryCost){bestDry={p,o,target,clear,hidden};bestDryCost=score;}
     if(clear&&score<bestCost){best={p,o,target,clear,hidden};bestCost=score;}
   }
@@ -246,8 +287,18 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
       consider(V(preferred.x+dx,preferred.y+lift,preferred.z));
     for(const lift of [.15,.35,.65,1.05,1.55,2.25,3.3])
       consider(V(preferred.x,preferred.y+lift,preferred.z));
-    for(const dx of [-.20,-.45,-.75])for(const back of [0,-.35,-.65])
+    for(const dx of [-.20,-.45,-.75,-1.1])for(const back of [0,-.35,-.65,-1.2])
       consider(V(preferred.x+dx,preferred.y,Math.max(1.7,preferred.z+back)));
+  }
+  // A genuine reflected peak may separate the shoreward camera from
+  // the rider. Search the other side of the thin crest and the rounded
+  // opening itself, with a shorter trail. Reject geometry rather than
+  // making the wave transparent or hiding it.
+  if(aframe&&(!best||best.hidden>0||bestCost>5)){
+    for(const side of [-2.4,-1.5,-.7,0,.6,1.4,2.3,3.6,4.7])
+      for(const lift of [.6,1.2,2.0,3.0,4.2])
+        for(const back of [2.0,2.7,3.65])
+          consider(V(side,lift,back));
   }
   if(!best)best=bestDry;
   if(!best){
@@ -259,15 +310,14 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
   // Do not relocate farther than needed: a camera still in dry air
   // can take the shorter, clear intermediate step toward the exit.
   if(same){
-    const distance=best.o.distanceTo(old),limit=Math.max(.045,dt*10.2);
+    const distance=best.o.distanceTo(old),limit=Math.max(.045,dt*8.0);
     if(distance>limit){
-      const o=old.clone().lerp(best.o,limit/distance),p=o.clone().add(anchor),target=targetFor(o);
-      if(legal(p)&&coneOK(p,target))best={p,o,target,clear:true,hidden:visible(p,airCore)};
+      const o=old.clone().lerp(best.o,limit/distance),p=o.clone().add(anchor),target=framedAim(p,o);
+      if(legal(p)&&coneOK(p,target)&&(!aframe||(visible(p,airCore)<=best.hidden&&frameCost(p,target)<.94)))best={p,o,target,clear:true,hidden:visible(p,airCore)};
     }
   }
   const p=best.p,o=best.o;
   let target=best.target;
-  const lens=phone?(hollow?82:79):(hollow?67:63);
   if(hollow){
     const view=new THREE.PerspectiveCamera(lens,aspect,.035,600);
     view.position.copy(p);
@@ -284,14 +334,14 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
       const scale=p.distanceTo(target)*Math.tan(lens*Math.PI/360);
       const right=V(1,0,0).applyQuaternion(view.quaternion),up=V(0,1,0).applyQuaternion(view.quaternion);
       const next=target.clone().addScaledVector(right,u*scale*aspect*.82).addScaledVector(up,v*scale*.9);
-      if(coneOK(p,next))target=next;
+      if(coneOK(p,next)&&(!aframe||frameCost(p,next)<=frameCost(p,target)+.002))target=next;
     }
   }
   // Fixed lens, aim softly follows relative shoulder framing, not the
   // jumping mid-point of each individual barrel cross-section.
   if(same&&previous.targetOffset){
     const t=previous.targetOffset.clone().lerp(target.clone().sub(anchor),1-Math.exp(-Math.max(.001,dt)*(aframe?2.8:4.2))).add(anchor);
-    if(coneOK(p,t))target=t;
+    if(coneOK(p,t)&&(!aframe||frameCost(p,t)<.91))target=t;
   }
   const cone=coneOK(p,target),hidden=visible(p,points),coreHidden=visible(p,airCore);
   return {r,stable:true,position:p,target,subject,ahead,fov:lens,
@@ -444,12 +494,16 @@ const BreakView = (() => {
     const rim = new THREE.DirectionalLight(0xffdec0, 0.51);
     rim.position.set(-4, 5, 3);
     scene.add(rim);
-    const options=new URLSearchParams(location.search),experimental=options.has('volume'),swellMode=options.get('swell'),waveMix=options.get('volume')==='cfd'&&options.get('big')==='1'&&swellMode==='mixed',longSwell=options.get('volume')==='cfd'&&(swellMode==='peel'||swellMode==='peak'||swellMode==='reef'||swellMode==='hollow'||swellMode==='aframe'||waveMix);
+    const options=new URLSearchParams(location.search);
+    // The main game opens the tested single physical wedge. Explicit
+    // legacy volume/swell options remain available for comparison.
+    if(!options.has('volume')){options.set('volume','cfd');options.set('big','1');options.set('swell','aframe');}
+    const experimental=options.has('volume')&&options.get('volume')!=='legacy',swellMode=options.get('swell'),waveMix=options.get('volume')==='cfd'&&options.get('big')==='1'&&swellMode==='mixed',longSwell=options.get('volume')==='cfd'&&(swellMode==='peel'||swellMode==='peak'||swellMode==='reef'||swellMode==='hollow'||swellMode==='aframe'||waveMix);
     const initialStem=waveMix||swellMode==='aframe'?'aframe':swellMode==='hollow'?'hollow':swellMode==='reef'?'reef':swellMode==='peak'?'peak':swellMode==='peel'?'peel':'bank';
     if(options.get('volume')==='cfd'&&options.get('big')==='1'&&typeof CFDWave!=='undefined')CFDWave.configureScale((initialStem==='hollow'||initialStem==='aframe')?2.4:longSwell?2.2:1.9);
-    await coast(scene,{cfd:options.get('volume')==='cfd'});
     const lighting=buildDaylight(renderer,mobile);
     let volume=options.get('volume')==='cfd'&&typeof CFDWave!=='undefined'?await CFDWave.load(undefined,initialStem):experimental&&options.get('volume')!=='shell'&&typeof UnifiedWave!=='undefined'?await UnifiedWave.load():experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
+    await coast(scene,{cfd:options.get('volume')==='cfd',wall:volume?.wall});
     if(volume?.kind==='cfd'){CFDWave.activate(volume);if(CFDWave.scale>1.3&&typeof CFDFoam!=='undefined')CFDFoam.build(volume);}
     if(volume?.kind==='union')UnifiedWave.activate(volume);
     let surface = buildWater(scene, mobile, volume);
@@ -555,7 +609,7 @@ const BreakView = (() => {
       // Playability failsafe: dry geometry, the core rig, or several
       // hidden limbs require assist. An isolated dipping fin does not.
       // Preserve rider visibility when no adequate natural view exists.
-      if(!r.wide&&chase.fallback&&!r.crash){
+      if(!r.wide&&chase.fallback&&!r.crash&&!r.sea.cfd){
         renderer.autoClear=false;
         renderer.clearDepth();
         camera.layers.set(1);
@@ -565,9 +619,9 @@ const BreakView = (() => {
       }
       lighting.finish(camera);
       // Start the next compressed download after the first complete frame.
-      if(waveMix&&!prefetch)queue();
+      if(waveMix&&!volume?.wall&&!prefetch)queue();
     };
-    if(waveMix)draw.nextSwell=async()=>{
+    if(waveMix&&!volume?.wall)draw.nextSwell=async()=>{
       const asset=await prefetch;if(!asset){prefetch=null;return false;}
       const next=stem==='aframe'?'hollow':stem==='hollow'?'reef':'aframe';
       // Decode while the current data is valid, then atomically swap.

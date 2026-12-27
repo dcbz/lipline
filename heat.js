@@ -20,6 +20,29 @@ let state = Line.create('wedge'),
 let sound,
   volume,
   muted = false;
+let handoff=null,heatStorage=null;
+try{
+  if(typeof SwellTransition!=='undefined'&&typeof location!=='undefined'){
+    heatStorage=sessionStorage;handoff=SwellTransition.read(heatStorage,location.href);
+  }
+}catch{}
+function navigateHandoff(h){
+  if(!heatStorage||!SwellTransition.save(heatStorage,h))return false;
+  try{location.replace(SwellTransition.nextUrl(h,location.href));return true;}catch{SwellTransition.consume(heatStorage);return false;}
+}
+function retryOriginal(){
+  if(!handoff)return false;
+  const h=SwellTransition.fallback(handoff);
+  if(navigateHandoff(h))return true;
+  el('tag').textContent='Could not resume. Refresh to ride the original.';return false;
+}
+function showLoadingHandoff(){
+  if(!handoff)return;
+  el('tag').textContent='LOADING NEXT SWELL…';
+  el('btnStart').querySelector('strong').textContent=handoff.recording==='aframe'?'Retry loading':'Ride original instead';
+  el('btnStart').querySelector('span').textContent='Your heat score and time are saved';
+  el('btnStart').onclick=retryOriginal;
+}
 function audioStart() {
   if (sound) return;
   try {
@@ -39,6 +62,17 @@ function audioStart() {
     sound = { ctx, filter };
   } catch {}
 }
+function resumeHeat(h){
+  clock=h.clock;total=h.total;waveEnd=0;playing=true;
+  state=Line.startRide('wedge',h.wave,h.seed);
+  if(typeof CFDWave!=='undefined'&&CFDWave.source())CFDWave.bindRide(state);
+  state.wide=h.wide;
+  el('startOverlay').hidden=true;el('hud').hidden=false;resetControls();
+  SwellTransition.consume(heatStorage);handoff=null;
+  try{history.replaceState(null,'',SwellTransition.cleanUrl(location.href));}catch{}
+  el('btnStart').onclick=start;el('btnStart').querySelector('strong').textContent='Ride the wedge';
+  el('btnStart').querySelector('span').textContent='40-second heat · repeat the break';
+}
 function start() {
   audioStart();
   if (!render) {
@@ -57,7 +91,18 @@ function start() {
   resetControls();
 }
 async function nextWave() {
-  if(changingSwell)return;
+  if(changingSwell||!playing)return;
+  if(clock<=0){finish();return;}
+  if(render?.nextRecording&&typeof SwellTransition!=='undefined'){
+    const next=render.nextRecording();
+    if(next){
+      const h=SwellTransition.make({recording:next,clock,total:total+state.points,wave:state.wave+1,seed:1+((state.seed??state.wave)%65534),wide:state.wide});
+      changingSwell=true;resetControls();el('centerMsg').textContent='LOADING NEXT SWELL';
+      if(navigateHandoff(h))return;
+      // A browser with storage disabled can always retry its loaded wave.
+      changingSwell=false;
+    }
+  }
   if(render?.nextSwell){
     changingSwell=true;resetControls();
     el('centerMsg').textContent='NEXT SWELL';
@@ -92,6 +137,16 @@ function finish() {
   resetControls();
 }
 el('btnStart').onclick = start;
+if(handoff){
+  // If WebKit killed a previous heavy-wave load and reloaded this URL,
+  // one retry on the original recording is safer than a reload loop.
+  if(handoff.tries>=1&&handoff.recording!=='aframe'&&retryOriginal())handoff=null;
+  else if(handoff&&handoff.tries>=2){SwellTransition.consume(heatStorage);handoff=null;}
+  if(handoff){handoff.tries++;SwellTransition.save(heatStorage,handoff);showLoadingHandoff();}
+}
+addEventListener('pointerdown',()=>{
+  if(playing){if(!sound)audioStart();if(sound?.ctx.state==='suspended')sound.ctx.resume().catch(()=>{});}
+},{passive:true});
 function resetControls() {
   simAccumulator = 0;
   keys.clear();
@@ -275,11 +330,14 @@ document.addEventListener('visibilitychange', () => {
 BreakView.create(el('c'))
   .then((draw) => {
     render = draw;
-    if (pending) start();
+    if(handoff)resumeHeat(handoff);
+    else if (pending) start();
     requestAnimationFrame(loop);
   })
   .catch((e) => {
     console.error(e);
+    if(handoff&&handoff.recording!=='aframe'){retryOriginal();return;}
+    if(handoff){el('tag').textContent='Could not load the swell. Tap to retry.';return;}
     el('tag').textContent = 'Could not load the break. Check WebGL and refresh.';
     document.querySelector('nav').hidden = true;
   });

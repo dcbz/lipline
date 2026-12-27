@@ -106,12 +106,22 @@ const CFDWave=(()=>{
   }
   // Prefetch only the compressed archive; do not hold two decoded oceans
   // during the ride on a memory-constrained phone.
-  async function fetchSwell(base='wave-assets/cfd/',stem='bank',withMotion=true){
-    const motion=withMotion?fetch(base+stem+'-motion.gz?v=cfd49').then(async r=>{if(!r.ok)throw Error('Missing CFD motion');return r.arrayBuffer();}).catch(e=>{console.warn('CFD motion unavailable',e);return null;}):Promise.resolve(null);
-    const look=(stem==='hollow'||isWedgeRecording(stem))?fetch(base+stem+'-look.gz?v=cfd49').then(async r=>{if(!r.ok)throw Error('Missing appearance archive');return r.arrayBuffer();}).catch(e=>{console.warn('Appearance fallback',e);return null;}):Promise.resolve(null);
-    const normals=isWedgeRecording(stem)?fetch(base+stem+'-normals.gz?v=cfd52').then(async r=>{if(!r.ok)throw Error('Missing CFD normal archive');return r.arrayBuffer();}).catch(e=>{console.warn('Normal calculation fallback',e);return null;}):Promise.resolve(null);
-    const r=await fetch(base+stem+'.cfd.gz?v='+(isWedgeRecording(stem)?(stem==='aframe'?'cfd51':'wedge-v1'):'cfd49'));if(!r.ok)throw Error('Missing recorded CFD wave');
-    return {bytes:await r.arrayBuffer(),motion:await motion,look:await look,normals:await normals,stem};
+  async function fetchSwell(base='wave-assets/cfd/',stem='bank',withMotion=true,options={}){
+    const controller=new AbortController(),abort=()=>controller.abort();
+    if(options.signal?.aborted)controller.abort();
+    else options.signal?.addEventListener('abort',abort,{once:true});
+    const timer=setTimeout(abort,options.timeout??45000);
+    const get=async(path)=>{const r=await fetch(base+path,{signal:controller.signal});if(!r.ok)throw Error('Missing CFD asset '+path);return r.arrayBuffer();};
+    const optional=async(path)=>{try{return await get(path);}catch(e){console.warn('CFD companion unavailable',e);return null;}};
+    try{
+      const [bytes,motion,look,normals]=await Promise.all([
+        get(stem+'.cfd.gz?v='+(isWedgeRecording(stem)?(stem==='aframe'?'cfd51':'wedge-v1'):'cfd49')),
+        withMotion?optional(stem+'-motion.gz?v=cfd49'):null,
+        (stem==='hollow'||isWedgeRecording(stem))?optional(stem+'-look.gz?v=cfd49'):null,
+        isWedgeRecording(stem)?optional(stem+'-normals.gz?v=cfd52'):null
+      ]);
+      return {bytes,motion,look,normals,stem};
+    }finally{clearTimeout(timer);controller.abort();options.signal?.removeEventListener('abort',abort);}
   }
   async function openSwell(asset){
     const data=decodeBundle(await unpack(asset.bytes));data.recording=asset.stem;data.swell=isWedgeRecording(asset.stem)?'aframe':asset.stem;
@@ -121,8 +131,12 @@ const CFDWave=(()=>{
     catch(e){console.warn('Appearance decoding fallback',e);data.bakedFoam=false;data.lookScale=0;for(const f of data.frames){delete f.look;delete f.foamMap;delete f.impactMap;delete f.forwardMask;}}
     return data;
   }
-  async function load(base='wave-assets/cfd/',stem='bank'){
-    return openSwell(await fetchSwell(base,stem,S>1.3));
+  async function load(base='wave-assets/cfd/',stem='bank',options={}){
+    const asset=await fetchSwell(base,stem,S>1.3,options);
+    if(options.required&&(!asset.motion||!asset.look||!asset.normals))throw Error('Incomplete recorded wave');
+    const data=await openSwell(asset);
+    if(options.required&&(!data.bakedFoam||data.frames.some(f=>!f.normals||!f.motionPrev||!f.motionNext)))throw Error('Incomplete decoded wave');
+    return data;
   }
   function decodeVelocity(b){
     const d=new DataView(b),nx=d.getUint32(0,true),nz=d.getUint32(4,true),x=d.getFloat32(8,true),z=d.getFloat32(12,true),step=d.getFloat32(16,true);

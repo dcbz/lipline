@@ -1,0 +1,20 @@
+const assert=require('node:assert/strict'),T=require('./swell-transition'),C=require('./cfd-wave');
+const store=new Map,storage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)};
+assert.ok(T.lowMemory({width:390,touch:5,ua:'iPhone'}));assert.ok(T.lowMemory({width:1000,memory:4}));assert.equal(T.lowMemory({width:1200,touch:0,memory:8}),false);
+const h=T.make({recording:'aframe-1035',clock:34.2,total:342,wave:1,seed:123,wide:true});
+assert.ok(T.save(storage,h));
+const url=T.nextUrl(h,'https://example.test/lipline/?v=cfd57');
+assert.equal(new URL(url).searchParams.get('swell'),'aframe-1035');
+assert.deepEqual(T.read(storage,url),h);assert.equal(T.read(storage,url,h.created+180001),null);
+assert.equal(T.read(storage,url.replace('aframe-1035','aframe')),null);
+const f=T.fallback(h),u=T.nextUrl(f,url);assert.equal(f.recording,'aframe');assert.equal(f.total,h.total);assert.equal(f.clock,h.clock);assert.equal(f.wave,h.wave);assert.equal(new URL(u).searchParams.get('single'),'1');
+assert.ok(T.save(storage,f));assert.deepEqual(T.read(storage,u),f);T.consume(storage);assert.equal(T.read(storage,u),null);
+assert.equal(new URL(T.cleanUrl(url)).searchParams.has('resume'),false);
+assert.equal(T.save({setItem(){throw Error('denied')}},h),false);
+(async()=>{
+ const orig=global.fetch;let cancelled=0;
+ global.fetch=(url,{signal})=>new Promise((_,reject)=>{const abort=()=>{cancelled++;reject(Error('aborted'));};if(signal.aborted)abort();else signal.addEventListener('abort',abort,{once:true});});
+ const t=Date.now();await assert.rejects(C.fetchSwell('test/','aframe-1035',true,{timeout:35}));assert.ok(Date.now()-t<500);assert.equal(cancelled,4,'all stalled requests must cancel');
+ let c=new AbortController();setTimeout(()=>c.abort(),15);await assert.rejects(C.fetchSwell('test/','aframe-1035',true,{signal:c.signal,timeout:500}));
+ global.fetch=orig;console.log('heat handoff, memory-mode selection, recovery, request timeout and cancellation pass');
+})().catch(e=>{console.error(e);process.exitCode=1;});

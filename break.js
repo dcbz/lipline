@@ -544,14 +544,15 @@ const BreakView = (() => {
     // legacy volume/swell options remain available for comparison.
     if(!options.has('volume')){options.set('volume','cfd');options.set('big','1');options.set('swell','aframe');}
     const experimental=options.has('volume')&&options.get('volume')!=='legacy',swellMode=options.get('swell'),waveMix=options.get('volume')==='cfd'&&options.get('big')==='1'&&swellMode==='mixed',longSwell=options.get('volume')==='cfd'&&(swellMode==='peel'||swellMode==='peak'||swellMode==='reef'||swellMode==='hollow'||swellMode==='aframe'||waveMix);
-    const availableWedgeRecordings=['aframe','aframe-1035']; // Same physical bank; validated recording set.
+    const availableWedgeRecordings=SwellTransition.ids; // Same physical bank; validated recording set.
     const explicitWedge=CFDWave.isWedgeRecording(swellMode||'')&&availableWedgeRecordings.includes(swellMode);
-    const wedgeSet=options.get('volume')==='cfd'&&options.get('big')==='1'&&explicitWedge&&availableWedgeRecordings.length>1;
+    const wedgeSet=options.get('single')!=='1'&&options.get('volume')==='cfd'&&options.get('big')==='1'&&explicitWedge&&availableWedgeRecordings.length>1;
     const rotation=wedgeSet?CFDWave.makeRotation(availableWedgeRecordings):null;
+    const navRotation=wedgeSet&&SwellTransition.lowMemory({coarse:mobile,touch:navigator.maxTouchPoints||0,width:innerWidth,memory:navigator.deviceMemory||0,ua:navigator.userAgent});
     const initialStem=explicitWedge?swellMode:waveMix||swellMode==='aframe'?'aframe':swellMode==='hollow'?'hollow':swellMode==='reef'?'reef':swellMode==='peak'?'peak':swellMode==='peel'?'peel':'bank';
     if(options.get('volume')==='cfd'&&options.get('big')==='1'&&typeof CFDWave!=='undefined')CFDWave.configureScale((initialStem==='hollow'||CFDWave.isWedgeRecording(initialStem))?2.4:longSwell?2.2:1.9);
     const lighting=buildDaylight(renderer,mobile);
-    let volume=options.get('volume')==='cfd'&&typeof CFDWave!=='undefined'?await CFDWave.load(undefined,initialStem):experimental&&options.get('volume')!=='shell'&&typeof UnifiedWave!=='undefined'?await UnifiedWave.load():experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
+    let volume=options.get('volume')==='cfd'&&typeof CFDWave!=='undefined'?await CFDWave.load(undefined,initialStem,{required:initialStem!=='aframe'&&CFDWave.isWedgeRecording(initialStem),timeout:navRotation&&initialStem!=='aframe'?25000:45000}):experimental&&options.get('volume')!=='shell'&&typeof UnifiedWave!=='undefined'?await UnifiedWave.load():experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
     await coast(scene,{cfd:options.get('volume')==='cfd',wall:volume?.wall});
     if(volume?.kind==='cfd'){CFDWave.activate(volume);if(CFDWave.scale>1.3&&typeof CFDFoam!=='undefined')CFDFoam.build(volume);await CFDWave.warmContacts(volume);}
     if(volume?.kind==='union')UnifiedWave.activate(volume);
@@ -582,12 +583,13 @@ const BreakView = (() => {
       bank = 0,
       yaw = 0,
       chase = null;
-    let stem=initialStem,prefetch=null,queuedStem=null;
-    const canRotate=()=>wedgeSet||waveMix&&!volume?.wall;
+    let stem=initialStem,prefetch=null,queuedStem=null,prefetchController=null;
+    const canRotate=()=>options.get('single')!=='1'&&!navRotation&&(wedgeSet||waveMix&&!volume?.wall);
     const queue=()=>{
       if(!canRotate()||prefetch)return;
       queuedStem=wedgeSet?rotation.next(stem):stem==='aframe'?'hollow':stem==='hollow'?'reef':'aframe';
-      prefetch=CFDWave.fetchSwell(undefined,queuedStem,true).catch(e=>{console.warn('Next swell unavailable',e);return null;});
+      prefetchController=new AbortController();
+      prefetch=CFDWave.fetchSwell(undefined,queuedStem,true,{signal:prefetchController.signal,timeout:25000}).catch(e=>{console.warn('Next swell unavailable',e);return null;});
     };
     const draw=(r, dt, menu) => {
       if(volume?.kind==='cfd'&&!r.sea.cfd)CFDWave.bindRide(r,volume);
@@ -676,9 +678,12 @@ const BreakView = (() => {
       // Start the next compressed download after the first complete frame.
       if(canRotate()&&!prefetch)queue();
     };
+    if(navRotation)draw.nextRecording=()=>rotation.next(stem);
     if(canRotate())draw.nextSwell=async()=>{
       queue();
-      const asset=await prefetch;if(!asset){prefetch=null;queuedStem=null;return false;}
+      // A slow or suspended network response must never stop the heat forever.
+      let timer;const asset=await Promise.race([prefetch,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),1800);})]);clearTimeout(timer);
+      if(!asset){prefetchController?.abort();prefetch=null;queuedStem=null;return false;}
       const next=queuedStem;
       if(asset.stem!==next||wedgeSet&&(!asset.motion||!asset.look||!asset.normals)){
         console.warn('Incomplete next recording; keeping the current swell');prefetch=null;queuedStem=null;return false;

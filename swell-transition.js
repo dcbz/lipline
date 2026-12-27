@@ -40,7 +40,7 @@ const SwellTransition=(()=>{
   }
   function recoveryUrl(href,start=false){
     const u=new URL(href),entry=new URL(cleanEntry(href)).search;
-    u.searchParams.set('volume','cfd');u.searchParams.set('big','1');u.searchParams.set('swell','aframe');u.searchParams.set('single','1');
+    u.searchParams.set('volume','cfd');u.searchParams.set('big','1');u.searchParams.set('swell',defaultRecording);u.searchParams.set('single','1');
     u.searchParams.set('entry',entry);u.searchParams.delete('resume');
     if(start)u.searchParams.set('restart','1');else u.searchParams.delete('restart');
     return u.href;
@@ -59,8 +59,14 @@ const SwellTransition=(()=>{
   }
   function save(storage,h){try{storage.setItem(KEY,JSON.stringify(h));return storage.getItem(KEY)!=null;}catch{return false;}}
   function consume(storage){try{storage.removeItem(KEY);}catch{}}
-  function fallback(h){return {...h,recording:'aframe',tries:0,single:true,created:Date.now()};}
+  // Failure of an optional heavy swell must never send the player
+  // back to the retired original wave. Recover the current heat on the
+  // approved wide wedge, using single mode until a new heat begins.
+  function fallback(h,now=Date.now()){
+    return {...h,token:now.toString(36)+'-'+Math.random().toString(36).slice(2,10),recording:defaultRecording,tries:0,single:true,created:now};
+  }
+  function canRecover(h){return !!h&&(h.recording!==defaultRecording||!h.single);}
   function cleanUrl(href,h=null){return cleanEntry(href,h);}
-  return {ids,rotationIds,defaultRecording,lowMemory,valid,make,nextUrl,read,save,consume,fallback,cleanUrl,cleanEntry,entryRecording,needsNewHeat,restartUrl,recoveryUrl};
+  return {ids,rotationIds,defaultRecording,lowMemory,valid,make,nextUrl,read,save,consume,fallback,canRecover,cleanUrl,cleanEntry,entryRecording,needsNewHeat,restartUrl,recoveryUrl};
 })();
 if(typeof module!=='undefined')module.exports=SwellTransition;

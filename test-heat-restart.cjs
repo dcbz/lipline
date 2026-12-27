@@ -1,11 +1,11 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const T=require('./swell-transition'),Line=require('./ride');
 const source=fs.readFileSync('heat.js','utf8');
-const base='https://example.test/lipline/?v=cfd59';
+const base='https://example.test/lipline/?v=cfd62';
 function store(){const m=new Map();return {getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)}}
 async function documentRun(href,storage=store(),{fail=false}={}){
  let next=null,loaded=null,loadedSingle=false;
- const address={href,replace(u){next=u;}};
+ const address={href,replace(u){next=u;},reload(){next=this.href;}};
  const elements=new Map(),el=id=>{if(!elements.has(id))elements.set(id,{id,hidden:false,textContent:'',style:{},classList:{remove(){},add(){},toggle(){}},setAttribute(){},querySelector(s){return el(id+s)}});return elements.get(id)};
  const CFDWave={source:()=>loaded,bindRide(r){r.recording=loaded;return r}};
  const env={console:{...console,warn(){},error(){}},Line,CFDWave,SwellTransition:T,URL,sessionStorage:storage,location:address,history:{replaceState(_,__,u){address.href=u}},document:{getElementById:el,querySelectorAll:()=>[],querySelector:()=>el('nav'),addEventListener(){}},addEventListener(){},requestAnimationFrame(){},localStorage:{getItem:()=>null,setItem(){}},performance:{now:()=>0},innerWidth:390,Math,Date,Promise};
@@ -21,7 +21,7 @@ async function documentRun(href,storage=store(),{fail=false}={}){
  }};
  vm.createContext(env);vm.runInContext(source+'\nthis.inspect=()=>({clock,total,playing,points:state.points,wave:state.wave,recording:state.recording,entryHref});this.done=()=>{clock=0;finish()};this.progress=()=>{clock=32;state.points=479};this.advance=nextWave;',env);
  await new Promise(resolve=>setImmediate(resolve));
- return {click:()=>el('btnStart').onclick(),inspect:env.inspect,done:env.done,progress:env.progress,advance:env.advance,location:address,nav:()=>next,loaded:()=>loaded,storage};
+ return {label:()=>el('btnStartstrong').textContent,tag:()=>el('tag').textContent,click:()=>el('btnStart').onclick(),inspect:env.inspect,done:env.done,progress:env.progress,advance:env.advance,location:address,nav:()=>next,loaded:()=>loaded,storage};
 }
 (async()=>{
  // New normal heat begins wide, successive heavy handoff restores the
@@ -30,14 +30,38 @@ async function documentRun(href,storage=store(),{fail=false}={}){
  const a=await documentRun(base);assert.equal(a.loaded(),T.defaultRecording);a.click();a.progress();await a.advance();
  assert.match(a.nav(),/swell=aframe-1035/);
  const b=await documentRun(a.nav(),a.storage);assert.equal(b.inspect().recording,'aframe-1035');assert.equal(b.inspect().clock,32);assert.equal(b.inspect().total,479);assert.equal(b.location.href,base);
- b.done();b.click();assert.equal(b.nav(),T.restartUrl(base));
+ b.done();assert.equal(b.label(),'Retry');b.click();assert.equal(b.nav(),T.restartUrl(base));
  const c=await documentRun(b.nav(),b.storage);assert.equal(c.loaded(),T.defaultRecording);assert.equal(c.location.href,base);assert.equal(c.inspect().clock,40);assert.equal(c.inspect().total,0);assert.equal(c.inspect().wave,0);assert.ok(c.inspect().playing);c.progress();await c.advance();assert.match(c.nav(),/swell=aframe-1035/);
- // Failed next download preserves the current heat and canonical entry,
- // but recovery single mode is temporary; the next heat tries wide again.
- const d=await documentRun(c.nav(),c.storage,{fail:true});assert.match(d.nav(),/swell=aframe&/);assert.match(d.nav(),/single=1/);
- const e=await documentRun(d.nav(),d.storage);assert.equal(e.inspect().recording,'aframe');assert.equal(e.inspect().clock,32);assert.equal(e.inspect().total,479);assert.equal(e.location.href,base);
- e.done();e.click();assert.equal(e.nav(),T.restartUrl(base));
+ // An unavailable heavy swell resumes the saved heat on the approved
+ // wide wedge (single mode for the remainder), never the original.
+ const d=await documentRun(c.nav(),c.storage,{fail:true});
+ assert.match(d.nav(),/swell=aframe-107&/);assert.match(d.nav(),/single=1/);assert.equal(d.label(),'Retry');
+ const e=await documentRun(d.nav(),d.storage);assert.equal(e.inspect().recording,T.defaultRecording);assert.equal(e.inspect().clock,32);assert.equal(e.inspect().total,479);assert.equal(e.location.href,base);
+ e.done();assert.equal(e.label(),'Retry');e.click();assert.equal(e.nav(),T.restartUrl(base));
  const f=await documentRun(e.nav(),e.storage);assert.equal(f.inspect().recording,T.defaultRecording);assert.equal(f.inspect().clock,40);
+ // If wide recovery fails too, do not automatically navigate again.
+ // Retry is visible and retries wide with the exact saved heat.
+ f.progress();await f.advance();
+ const bad=await documentRun(f.nav(),f.storage,{fail:true});
+ const failedWide=await documentRun(bad.nav(),bad.storage,{fail:true});
+ assert.equal(failedWide.nav(),null);assert.equal(failedWide.label(),'Retry');assert.match(failedWide.tag(),/Tap Retry/);
+ failedWide.click();assert.match(failedWide.nav(),/swell=aframe-107/);assert.notEqual(failedWide.nav(),failedWide.location.href);
+ const ok=await documentRun(failedWide.nav(),failedWide.storage);
+ assert.equal(ok.inspect().recording,T.defaultRecording);assert.equal(ok.inspect().clock,32);assert.equal(ok.inspect().total,479);
+ // A killed page can reload its handoff; one automatic wide recovery
+ // is permitted, but a killed recovery must present Retry without a loop.
+ const killed=await documentRun(f.nav(),store());
+ assert.equal(killed.loaded(),T.defaultRecording);
+ const k=await documentRun(base);k.click();k.progress();await k.advance();
+ const killedState=T.read(k.storage,k.nav());killedState.tries=1;T.save(k.storage,killedState);
+ const killedHeavy=await documentRun(k.nav(),k.storage);
+ assert.match(killedHeavy.nav(),/swell=aframe-107/);
+ const kh=T.read(k.storage,killedHeavy.nav());kh.tries=1;T.save(k.storage,kh);
+ const killedWide=await documentRun(killedHeavy.nav(),k.storage);
+ assert.equal(killedWide.nav(),null);assert.equal(killedWide.label(),'Retry');
+ killedWide.click();assert.match(killedWide.nav(),/swell=aframe-107/);
+ const recoveredKilled=await documentRun(killedWide.nav(),k.storage);
+ assert.equal(recoveredKilled.inspect().recording,T.defaultRecording);assert.equal(recoveredKilled.inspect().total,479);
  // Explicit single and explicit non-default single stay selected.
  for(const url of [base+'&single=1',base+'&volume=cfd&big=1&swell=aframe-1035&single=1']){
    const g=await documentRun(url);g.click();const stem=g.inspect().recording;g.done();g.click();assert.equal(g.nav(),null);assert.equal(g.inspect().recording,stem);assert.equal(g.inspect().clock,40);
@@ -50,10 +74,11 @@ async function documentRun(href,storage=store(),{fail=false}={}){
  // the in-flight recording. The query cannot redirect outside the origin.
  const stale=await documentRun(a.nav(),store());assert.equal(stale.loaded(),T.defaultRecording);assert.equal(stale.location.href,base);
  assert.equal(new URL(T.cleanEntry(base+'&entry='+encodeURIComponent('https://evil.example/'))).origin,'https://example.test');
- // A failed initial recording also uses temporary recovery, preserving
- // the clean default URL and optionally the queued automatic new heat.
+ // A failed initial wide recording presents Retry, rather than
+ // switching to a different wave. Fresh retry starts the first wedge.
  const initial=await documentRun(T.restartUrl(base),store(),{fail:true});
- const recovered=await documentRun(initial.nav(),initial.storage);assert.equal(recovered.inspect().recording,'aframe');assert.equal(recovered.inspect().clock,40);assert.equal(recovered.location.href,base);
- recovered.done();recovered.click();assert.equal(recovered.nav(),T.restartUrl(base));
+ assert.equal(initial.nav(),null);assert.equal(initial.label(),'Retry');
+ initial.click();const recovered=await documentRun(initial.nav(),initial.storage);
+ assert.equal(recovered.inspect().recording,T.defaultRecording);assert.equal(recovered.inspect().clock,40);assert.equal(recovered.location.href,base);
  console.log('default replay, real handoff state, recovery retry, explicit singles, stale URLs and auto-start pass');
 })().catch(e=>{console.error(e);process.exitCode=1});

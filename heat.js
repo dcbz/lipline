@@ -20,7 +20,7 @@ let state = Line.create('wedge'),
 let sound,
   volume,
   muted = false;
-let handoff=null,heatStorage=null,entryHref=null,hasPlayed=false;
+let handoff=null,heatStorage=null,entryHref=null,hasPlayed=false,leavingHandoff=false,pausedHandoff=false;
 try{
   if(typeof SwellTransition!=='undefined'&&typeof location!=='undefined'){
     heatStorage=sessionStorage;handoff=SwellTransition.read(heatStorage,location.href);entryHref=SwellTransition.cleanEntry(location.href,handoff);
@@ -40,18 +40,34 @@ function navigateHandoff(h){
   if(!heatStorage||!SwellTransition.save(heatStorage,h))return false;
   try{location.replace(SwellTransition.nextUrl(h,location.href));return true;}catch{SwellTransition.consume(heatStorage);return false;}
 }
-function retryOriginal(){
-  if(!handoff)return false;
-  const h=SwellTransition.fallback(handoff);
-  if(navigateHandoff(h))return true;
-  el('tag').textContent='Could not resume. Refresh to ride the original.';return false;
+function retryEntry(){
+  try{
+    const target=SwellTransition.restartUrl(entryHref||location.href);
+    el('tag').textContent='Loading the wedge…';
+    if(target===location.href)location.reload();else location.replace(target);
+    leavingHandoff=true;return true;
+  }catch{el('tag').textContent='Could not restart the wedge. Refresh to retry.';return false;}
 }
-function showLoadingHandoff(){
+function retryWide(){
+  if(!handoff)return retryEntry();
+  const h=SwellTransition.fallback(handoff);
+  if(navigateHandoff(h)){leavingHandoff=true;return true;}
+  // Storage can be unavailable after a mobile process failure. A fresh
+  // heat is preferable to trapping the rider on a loading screen.
+  return retryEntry();
+}
+function showLoadingHandoff(failed=false){
   if(!handoff)return;
-  el('tag').textContent='LOADING NEXT SWELL…';
-  el('btnStart').querySelector('strong').textContent=handoff.recording==='aframe'?'Retry loading':'Ride original instead';
-  el('btnStart').querySelector('span').textContent='Your heat score and time are saved';
-  el('btnStart').onclick=retryOriginal;
+  el('tag').textContent=failed?'Could not load the swell. Tap Retry.':'LOADING NEXT SWELL…';
+  el('btnStart').querySelector('strong').textContent='Retry';
+  el('btnStart').querySelector('span').textContent='Return to the wedge · heat score and time saved';
+  el('btnStart').onclick=retryWide;
+}
+function showStartRetry(message){
+  el('tag').textContent=message;
+  el('btnStart').querySelector('strong').textContent='Retry';
+  el('btnStart').querySelector('span').textContent='Return to the wedge';
+  el('btnStart').onclick=retryEntry;
 }
 function audioStart() {
   if (sound) return;
@@ -147,7 +163,8 @@ function finish() {
     localStorage.setItem(name, best);
   } catch {}
   el('tag').textContent = points.toLocaleString('en-US') + ' pts · Best ' + best.toLocaleString('en-US');
-  el('btnStart').querySelector('strong').textContent='Ride again';
+  el('btnStart').querySelector('strong').textContent='Retry';
+  el('btnStart').querySelector('span').textContent='40-second heat · repeat the break';
   el('hud').hidden = true;
   el('startOverlay').hidden = false;
   state = Line.create('wedge');
@@ -155,11 +172,14 @@ function finish() {
 }
 el('btnStart').onclick = start;
 if(handoff){
-  // If WebKit killed a previous heavy-wave load and reloaded this URL,
-  // one retry on the original recording is safer than a reload loop.
-  if(handoff.tries>=1&&handoff.recording!=='aframe'&&retryOriginal())handoff=null;
-  else if(handoff&&handoff.tries>=2){SwellTransition.consume(heatStorage);handoff=null;}
-  if(handoff){handoff.tries++;SwellTransition.save(heatStorage,handoff);showLoadingHandoff();}
+  // A killed mobile WebKit renderer may reopen its handoff URL. Try the
+  // wide wedge once, then stop and let the player retry rather than loop.
+  if(handoff.tries>=1){
+    if(SwellTransition.canRecover(handoff)&&retryWide())leavingHandoff=true;
+    else{pausedHandoff=true;showLoadingHandoff(true);}
+  }else{
+    handoff.tries++;SwellTransition.save(heatStorage,handoff);showLoadingHandoff();
+  }
 }
 addEventListener('pointerdown',()=>{
   if(playing){if(!sound)audioStart();if(sound?.ctx.state==='suspended')sound.ctx.resume().catch(()=>{});}
@@ -344,8 +364,9 @@ document.addEventListener('visibilitychange', () => {
   last = performance.now();
   if (sound && document.hidden) volume.gain.setTargetAtTime(0, sound.ctx.currentTime, 0.02);
 });
-BreakView.create(el('c'))
+if(!leavingHandoff&&!pausedHandoff)BreakView.create(el('c'))
   .then((draw) => {
+    if(leavingHandoff)return;
     render = draw;
     if(handoff)resumeHeat(handoff);
     else{
@@ -358,15 +379,10 @@ BreakView.create(el('c'))
   })
   .catch((e) => {
     console.error(e);
-    if(handoff&&handoff.recording!=='aframe'){retryOriginal();return;}
-    if(handoff){el('tag').textContent='Could not load the swell. Tap to retry.';return;}
-    if(e.waveLoad){
-      const url=new URL(location.href);
-      if(!url.searchParams.has('swell')||url.searchParams.get('swell')==='aframe-107'){
-        el('tag').textContent='Wide swell unavailable; loading original instead.';
-        location.replace(SwellTransition.recoveryUrl(location.href,!!pending));return;
-      }
+    if(leavingHandoff)return;
+    if(handoff){
+      if(SwellTransition.canRecover(handoff)&&retryWide())return;
+      showLoadingHandoff(true);return;
     }
-    el('tag').textContent = 'Could not load the break. Check WebGL and refresh.';
-    document.querySelector('nav').hidden = true;
+    showStartRetry(e.waveLoad?'Could not load the wedge. Tap Retry.':'Could not load the break. Retry or check WebGL.');
   });

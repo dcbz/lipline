@@ -8,7 +8,7 @@ const url=T.nextUrl(h,'https://example.test/lipline/?v=cfd57');
 assert.equal(new URL(url).searchParams.get('swell'),'aframe-1035');
 assert.deepEqual(T.read(storage,url),h);assert.equal(T.read(storage,url,h.created+180001),null);
 assert.equal(T.read(storage,url.replace('aframe-1035','aframe')),null);
-const f=T.fallback(h),u=T.nextUrl(f,url);assert.equal(f.recording,'aframe');assert.equal(f.total,h.total);assert.equal(f.clock,h.clock);assert.equal(f.wave,h.wave);assert.equal(new URL(u).searchParams.get('single'),'1');
+const f=T.fallback(h),u=T.nextUrl(f,url);assert.equal(f.recording,T.defaultRecording);assert.ok(T.canRecover(h));assert.ok(!T.canRecover(f));assert.notEqual(f.token,h.token);assert.equal(f.total,h.total);assert.equal(f.clock,h.clock);assert.equal(f.wave,h.wave);assert.equal(new URL(u).searchParams.get('single'),'1');
 assert.ok(T.save(storage,f));assert.deepEqual(T.read(storage,u),f);T.consume(storage);assert.equal(T.read(storage,u),null);
 assert.equal(new URL(T.cleanUrl(url)).searchParams.has('resume'),false);
 assert.equal(T.save({setItem(){throw Error('denied')}},h),false);

@@ -4,14 +4,14 @@ Legacy and compact archives identical physical frames; embedded controller/guide
 
 Solver source: wedge-bank-varied.c; max level 7, side_on 0, mode 26, endtime 6.0, amplitude multiplier 1.07, incidence 3 degrees.
 The saved run took 566 physical integration steps, volume 19642 to 19638. Export frames 0–90 using export_angled_long.py, measure_forward_angled19.py, pack_vof.py; bake the exact motion/look/normals using existing scripts at scale 2.4. The raw independent route guide is derived from escape 2.4, climb 2.9, spawn t=.55, z=11, off=14. It retains signature 6263c09c. Compact byte-plane/delta codec is lossless (encode_lossless_cfd.py).
-The new wide swell is first by default; the heavier true closeout follows. Older original archive remains available as a recovery fallback. Mobile uses streaming gzip and one decoded recording per page; desktop rotation remains the established path. No iPhone hardware test was performed. Local phone-sized complete heat scored 2300; injected failure of the next companion recovered to original with preserved 479 points and 32 seconds. Two/three-stroke actual touch input and all six trick actions passed; the camera is dry and unobscured across all 357 sampled frames in portrait and landscape, no abrupt neutral movement.
+The new wide swell is first by default; the heavier true closeout follows. The older original archive is retained for explicit historical comparisons; CFD62 no longer selects it during recovery. Mobile uses streaming gzip and one decoded recording per page; desktop rotation remains the established path. No iPhone hardware test was performed. Local phone-sized complete heat scored 2300; the original CFD58 recovery test preserved 479 points and 32 seconds; CFD62 repeats this recovery on the approved wide swell instead. Two/three-stroke actual touch input and all six trick actions passed; the camera is dry and unobscured across all 357 sampled frames in portrait and landscape, no abrupt neutral movement.
 
 ## Approved foundation (CFD60)
 
 The wider A-frame first swell is the accepted gameplay foundation. Keep
 the recorded fluid mesh, support/aperture/velocity samples, adjacent-frame
 motion, spawn and rail/launch calibration unchanged during visual passes.
-The original fallback and genuine heavier closeout are separate recordings;
+The historical original and genuine heavier closeout are separate recordings;
 they do not replace this first wave on replay. See test-wide-wedge.cjs and
 test-lossless-cfd.cjs for the pinned behavior and physical data checks.
 
@@ -23,3 +23,28 @@ droplets and wall splash use separate secondary particle slots from
 lip-impact bursts. Particle count remains 24,576 mobile/49,152 desktop.
 The actual 390x844 browser completed the same 2,300-point 40-second
 heat before and after the change, with matching 18.1 ms frame-time p95.
+
+
+## CFD62 — retry and coast art
+
+The normal heat-end action is Retry. During mobile navigation the
+optional heavy recording can fail or the renderer can be killed. The
+recovery path now returns to the approved aframe-107 recording in
+single mode for the remainder of that heat, preserving time and points.
+If even that download fails, the screen shows Retry instead of selecting
+the old recording or repeatedly reloading. Retry uses a fresh handoff
+token; a new heat restores the normal wide-first rotation. Initial-load
+failure also presents Retry. The private browser fault-injection test
+failed both the heavy and wide downloads, then tapped Retry and continued
+on aframe-107 at 479 points and 32 seconds.
+
+Visual-only coastline changes: level sandstone beds and vertical joints,
+warm PBR grading, irregular coastal heath and ledge-grounded shrubs.
+Real shoreward beach, swash and reflecting seawall geometry matrices are
+byte-identical to CFD61 (test-coast-visual-lock.cjs). Same six instanced
+batches; CFD scene coastline 279,732 triangles. 390x844 desktop-browser
+full heat baseline 2,300 pts vs candidate 2,298 pts (normal frame-timing
+variation), frame mean 16.91/17.35ms vs 16.94/17.40ms for wide/heavy;
+p95 17.1/17.0ms vs 18.1/18.1ms. No JS errors. Deterministic ride and
+camera regressions pass; physical archives and ride code remain exactly
+unchanged. Not an actual iPhone hardware performance test.

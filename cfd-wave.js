@@ -10,6 +10,26 @@ const CFDWave=(()=>{
 
   const rawX=x=>(x-OX)/S,rawZ=z=>(z-OZ)/S,worldX=x=>OX+x*S,worldZ=z=>OZ+z*S;
   let source=null;
+  // Recordings are from the same tank, reef, wall and beach. Their
+  // incident swell and measured geometry differ. Keep the gameplay/render
+  // profile "aframe" separate from the archive identity.
+  const isWedgeRecording=stem=>/^aframe(?:-[a-z0-9]+)?$/.test(stem);
+  function makeRotation(ids,random=Math.random){
+    const entries=[...new Set(ids)];
+    if(!entries.length||entries.some(id=>!isWedgeRecording(id)))throw new Error('Invalid wedge recording set');
+    let bag=[];
+    return {next(current){
+      if(entries.length===1)return entries[0];
+      if(!bag.length){
+        bag=entries.slice();
+        for(let i=bag.length-1;i>0;i--){let j=Math.min(i,Math.floor(random()*(i+1)));[bag[i],bag[j]]=[bag[j],bag[i]];}
+      }
+      if(bag[0]===current&&bag.length>1)[bag[0],bag[1]]=[bag[1],bag[0]];
+      if(bag[0]===current)bag.push(...entries.filter(id=>id!==current));
+      if(bag[0]===current)[bag[0],bag[1]]=[bag[1],bag[0]];
+      return bag.shift();
+    }};
+  }
   function decode(bytes){
     const v=new DataView(bytes),n=v.getUint32(0,true),m=v.getUint32(4,true);
     if(!n||m%3||bytes.byteLength!==8+n*6+m*4)throw Error('Invalid CFD mesh');
@@ -88,13 +108,13 @@ const CFDWave=(()=>{
   // during the ride on a memory-constrained phone.
   async function fetchSwell(base='wave-assets/cfd/',stem='bank',withMotion=true){
     const motion=withMotion?fetch(base+stem+'-motion.gz?v=cfd49').then(async r=>{if(!r.ok)throw Error('Missing CFD motion');return r.arrayBuffer();}).catch(e=>{console.warn('CFD motion unavailable',e);return null;}):Promise.resolve(null);
-    const look=(stem==='hollow'||stem==='aframe')?fetch(base+stem+'-look.gz?v=cfd49').then(async r=>{if(!r.ok)throw Error('Missing appearance archive');return r.arrayBuffer();}).catch(e=>{console.warn('Appearance fallback',e);return null;}):Promise.resolve(null);
-    const normals=stem==='aframe'?fetch(base+stem+'-normals.gz?v=cfd52').then(async r=>{if(!r.ok)throw Error('Missing CFD normal archive');return r.arrayBuffer();}).catch(e=>{console.warn('Normal calculation fallback',e);return null;}):Promise.resolve(null);
-    const r=await fetch(base+stem+'.cfd.gz?v='+(stem==='aframe'?'cfd51':'cfd49'));if(!r.ok)throw Error('Missing recorded CFD wave');
+    const look=(stem==='hollow'||isWedgeRecording(stem))?fetch(base+stem+'-look.gz?v=cfd49').then(async r=>{if(!r.ok)throw Error('Missing appearance archive');return r.arrayBuffer();}).catch(e=>{console.warn('Appearance fallback',e);return null;}):Promise.resolve(null);
+    const normals=isWedgeRecording(stem)?fetch(base+stem+'-normals.gz?v=cfd52').then(async r=>{if(!r.ok)throw Error('Missing CFD normal archive');return r.arrayBuffer();}).catch(e=>{console.warn('Normal calculation fallback',e);return null;}):Promise.resolve(null);
+    const r=await fetch(base+stem+'.cfd.gz?v='+(isWedgeRecording(stem)?(stem==='aframe'?'cfd51':'wedge-v1'):'cfd49'));if(!r.ok)throw Error('Missing recorded CFD wave');
     return {bytes:await r.arrayBuffer(),motion:await motion,look:await look,normals:await normals,stem};
   }
   async function openSwell(asset){
-    const data=decodeBundle(await unpack(asset.bytes));data.swell=asset.stem;
+    const data=decodeBundle(await unpack(asset.bytes));data.recording=asset.stem;data.swell=isWedgeRecording(asset.stem)?'aframe':asset.stem;
     if(asset.motion)decodeMotion(await unpack(asset.motion),data);
     if(asset.normals)try{decodeNormals(await unpack(asset.normals),data);}catch(e){console.warn('Normal calculation fallback',e);for(const f of data.frames)delete f.normals;}
     if(asset.look)try{decodeLook(await unpack(asset.look),data);}
@@ -264,7 +284,7 @@ const CFDWave=(()=>{
     return (h>>>0).toString(16);
   }
   class RecordedOcean{
-    constructor(data,seed=0){this.data=data;this.seed=seed;this.time=0;this.acc=0;this.cfd=true;this.waveScale=S/1.30;this.spot={...Surf.spots.wedge,length:data.frames.at(-1).time*TIME};this.terminalWall=true;this.frame=data.frames[0];this.rampGuide=data.trackIncident&&rampGuide&&recordingSignature(data)===rampGuide.signature?rampGuide.points:null}
+    constructor(data,seed=0){this.data=data;this.seed=seed;this.time=0;this.acc=0;this.cfd=true;this.waveScale=S/1.30;this.spot={...Surf.spots.wedge,length:data.frames.at(-1).time*TIME};this.terminalWall=true;this.frame=data.frames[0];const guide=data.rampGuide??rampGuide;this.rampGuide=data.trackIncident&&guide&&recordingSignature(data)===guide.signature?guide.points:null}
     rampGuideAt(time=this.time){
       const points=this.rampGuide,t=time/TIME;
       if(this.disableRampGuide||!points||t<points[0][0]||t>points.at(-1)[0])return null;
@@ -429,6 +449,6 @@ const CFDWave=(()=>{
     return r;
   }
   function activate(data){source=data?prepare(data):null}
-  return {load,fetchSwell,openSwell,prepare,decode,decodeBundle,decodeMotion,decodeLook,decodeNormals,warmContacts,decodeVelocity,activate,bindRide,RecordedOcean,frameAt,contactExact,worldX,worldZ,rawX,rawZ,configureScale,get scale(){return S},get timeScale(){return TIME},field,fieldRow:rowAt,foamAt,outside,velocity,triangleBins(data,f){if(!f.contactBins)contactExact(data,f,worldX((data.bounds[0]+data.bounds[1])*.5),worldZ((data.bounds[2]+data.bounds[3])*.5));return f.contactBins;},source:()=>source};
+  return {makeRotation,isWedgeRecording,load,fetchSwell,openSwell,prepare,decode,decodeBundle,decodeMotion,decodeLook,decodeNormals,warmContacts,decodeVelocity,activate,bindRide,RecordedOcean,frameAt,contactExact,worldX,worldZ,rawX,rawZ,configureScale,get scale(){return S},get timeScale(){return TIME},field,fieldRow:rowAt,foamAt,outside,velocity,triangleBins(data,f){if(!f.contactBins)contactExact(data,f,worldX((data.bounds[0]+data.bounds[1])*.5),worldZ((data.bounds[2]+data.bounds[3])*.5));return f.contactBins;},source:()=>source};
 })();
 if(typeof module==='object')module.exports=CFDWave;

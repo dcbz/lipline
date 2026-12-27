@@ -469,6 +469,17 @@
       }
       const pumpAssist=sea.data?.trackIncident?clamp((r.pumpEnergy||0)/1.4):0;
       targetSpeed+=pumpAssist*4.5*(1-r.cutback);
+      // Different physical swell recordings carry their own measured
+      // approach calibration. The proven default has no override.
+      const rampControl=sea.data?.rampControl;
+      if(rampControl&&!r.lip&&(r.inTube&&Math.abs(intent)<.15||r.pumpStroke&&r.rideTime>.15&&water.sx<-.10&&(rampControl.pumpDriveDrag||0)>0)){
+        targetSpeed-=clamp(Math.abs(intent)<.15?rampControl.neutralDriveDrag||0:rampControl.pumpDriveDrag||0)*((drive?2.8:0)+(boost?.66:0));
+      }
+      const track=rampControl&&sea.rampGuideAt?.(sea.time-dt);
+      if(track&&drive&&r.lip&&intent<-.30&&r.rideTime>.30&&Math.hypot(track[1]-r.x,track[2]-r.z)<16){
+        const desired=track[4]+clamp((track[2]-r.z)*2,-3.5,3.5);
+        targetSpeed+=(desired-targetSpeed)*clamp(rampControl.approachDrag||0);
+      }
       const az = (targetSpeed - r.speed) * 2.65 - g * water.sz * 0.23;
       r.speed = clamp(r.speed + az * dt, 0, (13.4+.6*pumpAssist)*vs);
       const vzTarget=r.speed*(1-1.32*r.cutback);
@@ -551,11 +562,12 @@
       if(sea.data?.trackIncident&&r.lip>0&&(c.lipHeld||c.lip)&&intent<-.3){
         const q=sea.rampGuideAt?.(sea.time-dt);
         if(q&&Math.hypot(q[1]-r.x,q[2]-r.z)<12){
-          const mix=.85*clamp((-intent-.30)/.45);
+          const mix=(rampControl?clamp(rampControl.guideBlend,.65,.98):.85)*clamp((-intent-.30)/.45);
           const dx=q[1]-r.x,dz=q[2]-r.z;
           const dead=(a,b)=>Math.sign(a)*Math.max(0,Math.abs(a)-b);
           const correctionX=clamp(dead(dx,.18)*8+dead(q[3]-r.vx,1.0)*.35,-7,7);
-          const correctionZ=clamp(dead(dz,.24)*32+dead(q[4]-r.vz,1.0)*2,-25,25);
+          const cap=rampControl?clamp(rampControl.guideLongCap,20,30):25;
+          const correctionZ=clamp(dead(dz,.24)*32+dead(q[4]-r.vz,1.0)*2,-cap,cap);
           r.rampAssisting=Math.abs(correctionX)*mix>.25||Math.abs(correctionZ)*mix>1.5;
           desiredVx+=correctionX*mix;
           r.vz+=correctionZ*dt*mix;

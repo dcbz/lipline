@@ -190,6 +190,13 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
   const long=sea.data?.bounds[3]>25, aframe=sea.data?.swell==='aframe',hollow=['hollow','aframe'].includes(sea.data?.swell);
   const desired=V(hollow?(aframe?Surf.clamp(1.15-1.25*Math.sin(yaw),-.25,2.05):Surf.clamp(1.5-1.45*Math.sin(yaw),.42,2.3)):long?1.8:1.05,
     hollow?(aframe?1.03:1.04):long?.9:1.10,hollow?(aframe?3.15:3.65):phone?(long?3.05:2.85):2.55);
+  // Keep the entry chase in the measured air pocket on this recording.
+  // Smoothly retire the bias during the supported drop into the face.
+  const entryCamera=sea.data?.rampControl?.entryCamera;
+  if(entryCamera){
+    const w=Surf.clamp(1-r.rideTime/.65);
+    desired.x+=entryCamera[0]*w;desired.y+=entryCamera[1]*w;
+  }
   const same=previous?.r===r&&previous.stable,old=same?previous.offset:desired.clone();
   const points=anchors?.length?anchors:[subject,V(r.x,r.y+.28,-r.z-.5),V(r.x,r.y+.22,-r.z+.27)];
   const core=points.length>18?[0,1,2,3,8,9,10,11,12,13].map(i=>points[i]):points;
@@ -537,14 +544,19 @@ const BreakView = (() => {
     // legacy volume/swell options remain available for comparison.
     if(!options.has('volume')){options.set('volume','cfd');options.set('big','1');options.set('swell','aframe');}
     const experimental=options.has('volume')&&options.get('volume')!=='legacy',swellMode=options.get('swell'),waveMix=options.get('volume')==='cfd'&&options.get('big')==='1'&&swellMode==='mixed',longSwell=options.get('volume')==='cfd'&&(swellMode==='peel'||swellMode==='peak'||swellMode==='reef'||swellMode==='hollow'||swellMode==='aframe'||waveMix);
-    const initialStem=waveMix||swellMode==='aframe'?'aframe':swellMode==='hollow'?'hollow':swellMode==='reef'?'reef':swellMode==='peak'?'peak':swellMode==='peel'?'peel':'bank';
-    if(options.get('volume')==='cfd'&&options.get('big')==='1'&&typeof CFDWave!=='undefined')CFDWave.configureScale((initialStem==='hollow'||initialStem==='aframe')?2.4:longSwell?2.2:1.9);
+    const availableWedgeRecordings=['aframe','aframe-1035']; // Same physical bank; validated recording set.
+    const explicitWedge=CFDWave.isWedgeRecording(swellMode||'')&&availableWedgeRecordings.includes(swellMode);
+    const wedgeSet=options.get('volume')==='cfd'&&options.get('big')==='1'&&explicitWedge&&availableWedgeRecordings.length>1;
+    const rotation=wedgeSet?CFDWave.makeRotation(availableWedgeRecordings):null;
+    const initialStem=explicitWedge?swellMode:waveMix||swellMode==='aframe'?'aframe':swellMode==='hollow'?'hollow':swellMode==='reef'?'reef':swellMode==='peak'?'peak':swellMode==='peel'?'peel':'bank';
+    if(options.get('volume')==='cfd'&&options.get('big')==='1'&&typeof CFDWave!=='undefined')CFDWave.configureScale((initialStem==='hollow'||CFDWave.isWedgeRecording(initialStem))?2.4:longSwell?2.2:1.9);
     const lighting=buildDaylight(renderer,mobile);
     let volume=options.get('volume')==='cfd'&&typeof CFDWave!=='undefined'?await CFDWave.load(undefined,initialStem):experimental&&options.get('volume')!=='shell'&&typeof UnifiedWave!=='undefined'?await UnifiedWave.load():experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
     await coast(scene,{cfd:options.get('volume')==='cfd',wall:volume?.wall});
     if(volume?.kind==='cfd'){CFDWave.activate(volume);if(CFDWave.scale>1.3&&typeof CFDFoam!=='undefined')CFDFoam.build(volume);await CFDWave.warmContacts(volume);}
     if(volume?.kind==='union')UnifiedWave.activate(volume);
     let surface = buildWater(scene, mobile, volume);
+    if(volume?.kind==='cfd')canvas.dataset.recording=volume.recording||volume.swell;
     const pose = buildSurfer(scene);
     pose.root.traverse(o=>o.layers.set(1));
     scene.traverse(o=>{if(o.isLight)o.layers.enable(1);});
@@ -570,8 +582,13 @@ const BreakView = (() => {
       bank = 0,
       yaw = 0,
       chase = null;
-    let stem=initialStem,prefetch=null;
-    const queue=()=>{if(waveMix){const next=stem==='aframe'?'hollow':stem==='hollow'?'reef':'aframe';prefetch=CFDWave.fetchSwell(undefined,next,true).catch(e=>{console.warn('Next swell unavailable',e);return null;});}};
+    let stem=initialStem,prefetch=null,queuedStem=null;
+    const canRotate=()=>wedgeSet||waveMix&&!volume?.wall;
+    const queue=()=>{
+      if(!canRotate()||prefetch)return;
+      queuedStem=wedgeSet?rotation.next(stem):stem==='aframe'?'hollow':stem==='hollow'?'reef':'aframe';
+      prefetch=CFDWave.fetchSwell(undefined,queuedStem,true).catch(e=>{console.warn('Next swell unavailable',e);return null;});
+    };
     const draw=(r, dt, menu) => {
       if(volume?.kind==='cfd'&&!r.sea.cfd)CFDWave.bindRide(r,volume);
       t += dt;
@@ -657,19 +674,25 @@ const BreakView = (() => {
       }
       lighting.finish(camera);
       // Start the next compressed download after the first complete frame.
-      if(waveMix&&!volume?.wall&&!prefetch)queue();
+      if(canRotate()&&!prefetch)queue();
     };
-    if(waveMix&&!volume?.wall)draw.nextSwell=async()=>{
-      const asset=await prefetch;if(!asset){prefetch=null;return false;}
-      const next=stem==='aframe'?'hollow':stem==='hollow'?'reef':'aframe';
+    if(canRotate())draw.nextSwell=async()=>{
+      queue();
+      const asset=await prefetch;if(!asset){prefetch=null;queuedStem=null;return false;}
+      const next=queuedStem;
+      if(asset.stem!==next||wedgeSet&&(!asset.motion||!asset.look||!asset.normals)){
+        console.warn('Incomplete next recording; keeping the current swell');prefetch=null;queuedStem=null;return false;
+      }
       // Decode while the current data is valid, then atomically swap.
       // Only the one active decoded archive remains after this returns.
-      const oldScale=CFDWave.scale;CFDWave.configureScale((next==='hollow'||next==='aframe')?2.4:next==='bank'?1.9:2.2);
-      let incoming;try{incoming=await CFDWave.openSwell(asset);CFDFoam.build(incoming);}
-      catch(e){CFDWave.configureScale(oldScale);console.warn('Could not decode next swell',e);prefetch=null;return false;}
+      const oldScale=CFDWave.scale;CFDWave.configureScale((next==='hollow'||CFDWave.isWedgeRecording(next))?2.4:next==='bank'?1.9:2.2);
+      let incoming,incomingSurface;try{incoming=await CFDWave.openSwell(asset);
+        if(wedgeSet&&JSON.stringify(incoming.wall)!==JSON.stringify(volume.wall))throw Error('Different breakwall in wedge set');
+        CFDFoam.build(incoming);await CFDWave.warmContacts(incoming);incomingSurface=buildWater(scene,mobile,incoming);}
+      catch(e){CFDWave.configureScale(oldScale);console.warn('Could not decode next swell',e);prefetch=null;queuedStem=null;return false;}
       surface.dispose();
-      volume=incoming;CFDWave.activate(incoming);surface=buildWater(scene,mobile,volume);
-      stem=next;prev=null;chase=null;prefetch=null;return true;
+      volume=incoming;CFDWave.activate(incoming);surface=incomingSurface;canvas.dataset.recording=incoming.recording||incoming.swell;
+      stem=next;prev=null;chase=null;prefetch=null;queuedStem=null;return true;
     };
     return draw;
   }

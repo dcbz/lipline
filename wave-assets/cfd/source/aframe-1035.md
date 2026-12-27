@@ -1,0 +1,4 @@
+# Heavy wedge recording
+
+Same wall and submerged bank as the original A-frame (Basilisk 3D two-phase PLIC-VOF, mode 26, level 7). A single incident wave packet has amplitude scale 1.035; its initial surface elevation and velocity are both scaled consistently. 97 physical volume fraction and velocity frames over 6 seconds, 91 exported frames (0.0625 s step, same physical scale). No mesh morph, second opposing wave, or artificial launch or collapse.
+The embedded guide is generated from a real supported air path, recorded independently for this wave with spawn {t: 0.6, z: 10.5, off: 17} and unassisted reference escape 0.35 / climb 0.75. Opening/closure are measured from the recorded mesh. Max contiguous hollow span 25.89 m in game scale; simultaneous collapsing lip span 25.53 m, versus 7.91 m in the original. Candidate guide is fingerprint-matched to the recording. This is naturally more demanding than the original.

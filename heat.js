@@ -171,6 +171,7 @@ function finish() {
   resetControls();
 }
 el('btnStart').onclick = start;
+if(!handoff)el('tag').textContent='LOADING THE WEDGE…';
 if(handoff){
   // A killed mobile WebKit renderer may reopen its handoff URL. Try the
   // wide wedge once, then stop and let the player retry rather than loop.
@@ -374,7 +375,7 @@ if(!leavingHandoff&&!pausedHandoff)BreakView.create(el('c'))
       // Remove the transient restart/recovery parameters after the
       // renderer has bound the correct recording, even in fallback.
       if(entryHref)try{history.replaceState(null,'',entryHref)}catch{}
-      if(pending)start();
+      if(pending)start();else el('tag').textContent='THE WEDGE';
     }
     requestAnimationFrame(loop);
   })

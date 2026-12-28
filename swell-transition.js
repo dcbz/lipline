@@ -46,7 +46,7 @@ const SwellTransition=(()=>{
     return u.href;
   }
   function valid(h,token,now=Date.now()){
-    return !!h&&h.token===token&&ids.includes(h.recording)&&Number.isFinite(h.created)&&now-h.created>=0&&now-h.created<180000&&Number.isFinite(h.clock)&&h.clock>0&&h.clock<=40&&Number.isFinite(h.total)&&h.total>=0&&h.total<=1e7&&Number.isInteger(h.wave)&&h.wave>0&&h.wave<=1000&&Number.isInteger(h.seed)&&h.seed>=0&&h.seed<=65534&&typeof h.wide==='boolean'&&Number.isInteger(h.tries)&&h.tries>=0&&h.tries<=2&&(h.entry===undefined||entrySearch(h.entry)!==null);
+    return !!h&&h.token===token&&ids.includes(h.recording)&&Number.isFinite(h.created)&&now-h.created>=0&&now-h.created<300000&&Number.isFinite(h.clock)&&h.clock>0&&h.clock<=40&&Number.isFinite(h.total)&&h.total>=0&&h.total<=1e7&&Number.isInteger(h.wave)&&h.wave>0&&h.wave<=1000&&Number.isInteger(h.seed)&&h.seed>=0&&h.seed<=65534&&typeof h.wide==='boolean'&&Number.isInteger(h.tries)&&h.tries>=0&&h.tries<=2&&(h.entry===undefined||entrySearch(h.entry)!==null);
   }
   function make({recording,clock,total,wave,seed,wide,entry},now=Date.now()){
     return {token:now.toString(36)+'-'+Math.random().toString(36).slice(2,10),created:now,recording,clock:clamp(clock,.01,40),total:clamp(total,0,1e7),wave,seed:((seed%65535)+65535)%65535,wide:!!wide,tries:0,...(entrySearch(entry)===null?{}:{entry:entrySearch(entry)})};

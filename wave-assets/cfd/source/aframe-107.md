@@ -92,3 +92,16 @@ with both recordings and no JS errors, comparable frame pacing. Forced
 heavy and wide recovery failures correctly showed Retry and resumed the
 approved wide recording at 479 points / 32 seconds. Prior CFD63 rail
 recovery tests still pass on both recordings.
+
+CFD65: optional scenery downloads no longer gate readiness beyond a 350ms
+grace period. Procedural fallback is present immediately; all three PBR
+channels still attach together when their group resolves. The transition
+HUD retains its loading cue, including the automatic next-wave tick.
+Private 390x844 browser cold-cache test delayed only the heavy-wave cliff
+normal texture for 18s. CFD64 remained on the loading overlay after 6s;
+CFD65 resumed heavy after about 1.3s from the overlay (479 points / 32s),
+completed the full heat at 2300, and Retry returned wide 0/40. Unit tests
+cover successful warm load, pending/failed image, atomic late upgrade,
+required-wave recovery, HUD cue and identical locked coast geometry.
+No water recordings/geometry, physics, inputs, camera or actual textures
+changed; actual iPhone hardware has not been tested.

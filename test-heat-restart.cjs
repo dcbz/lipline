@@ -19,16 +19,16 @@ async function documentRun(href,storage=store(),{fail=false}={}){
    if(!loadedSingle)draw.nextRecording=()=>loaded===T.defaultRecording?'aframe-1035':T.defaultRecording;
    return draw;
  }};
- vm.createContext(env);vm.runInContext(source+'\nthis.inspect=()=>({clock,total,playing,points:state.points,wave:state.wave,recording:state.recording,entryHref});this.done=()=>{clock=0;finish()};this.progress=()=>{clock=32;state.points=479};this.advance=nextWave;',env);
+ vm.createContext(env);vm.runInContext(source+'\nthis.inspect=()=>({clock,total,playing,points:state.points,wave:state.wave,recording:state.recording,entryHref});this.done=()=>{clock=0;finish()};this.progress=()=>{clock=32;state.points=479};this.advance=nextWave;this.hudTransition=()=>{waveEnd=1;hud(state)};',env);
  await new Promise(resolve=>setImmediate(resolve));
- return {label:()=>el('btnStartstrong').textContent,tag:()=>el('tag').textContent,click:()=>el('btnStart').onclick(),inspect:env.inspect,done:env.done,progress:env.progress,advance:env.advance,location:address,nav:()=>next,loaded:()=>loaded,storage};
+ return {label:()=>el('btnStartstrong').textContent,tag:()=>el('tag').textContent,click:()=>el('btnStart').onclick(),inspect:env.inspect,done:env.done,progress:env.progress,advance:env.advance,hudTransition:env.hudTransition,center:()=>el("centerMsg").textContent,location:address,nav:()=>next,loaded:()=>loaded,storage};
 }
 (async()=>{
  // New normal heat begins wide, successive heavy handoff restores the
  // public URL, and completing that heat then clicking Ride again reloads
  // once to the default wide wave and resets all scoring/time.
  const a=await documentRun(base);assert.equal(a.loaded(),T.defaultRecording);a.click();a.progress();await a.advance();
- assert.match(a.nav(),/swell=aframe-1035/);
+ assert.match(a.nav(),/swell=aframe-1035/);a.hudTransition();assert.equal(a.center(),'LOADING NEXT SWELL');
  const b=await documentRun(a.nav(),a.storage);assert.equal(b.inspect().recording,'aframe-1035');assert.equal(b.inspect().clock,32);assert.equal(b.inspect().total,479);assert.equal(b.location.href,base);
  b.done();assert.equal(b.label(),'Retry');b.click();assert.equal(b.nav(),T.restartUrl(base));
  const c=await documentRun(b.nav(),b.storage);assert.equal(c.loaded(),T.defaultRecording);assert.equal(c.location.href,base);assert.equal(c.inspect().clock,40);assert.equal(c.inspect().total,0);assert.equal(c.inspect().wave,0);assert.ok(c.inspect().playing);c.progress();await c.advance();assert.match(c.nav(),/swell=aframe-1035/);

@@ -138,7 +138,7 @@ async function nextWave() {
   }
   if(render?.nextSwell){
     changingSwell=true;resetControls();
-    el('centerMsg').textContent='NEXT SWELL';
+    el('centerMsg').textContent='LOADING NEXT SWELL';
     const wasPlaying=playing;
     try{await render.nextSwell();}catch(e){console.warn('Swell transition failed',e);}
     changingSwell=false;if(!wasPlaying||!playing)return;
@@ -290,7 +290,7 @@ function hud(r) {
   if(guide){guide.hidden=tg.active||!!r.air||!!r.crash||r.phase==='wash'||!!waveEnd;
     guide.classList.toggle('armed', input.lipHeld&&!r.air);}
   msg.textContent = waveEnd ? 'NEXT WAVE' : r.crash ? r.cue||'WIPEOUT' : r.flash ? r.event : r.cue;
-  msg.classList.toggle('ready', r.ramp >= 0 && !r.air);
+  msg.classList.toggle('ready', r.ramp >= 0 && !r.air && !changingSwell);
   const lipButton=el('btnLip');
   lipButton.classList.toggle('ready',r.ramp>=0||(r.air>0&&(!r.airTrick||r.airTrick==='roll'&&!r.trickDone)));
   lipButton.classList.toggle('air',r.air>0);
@@ -316,6 +316,7 @@ function hud(r) {
   legButton.classList.toggle('ready', available&&((r.air&&(!r.airTrick||r.airTrick==='roll'&&!r.trickDone))||(!r.air && !r.surfaceSpinning && !r.spinCooldown && Math.abs(r.carveEnergy)>.29)));
   legButton.classList.toggle('lifted',r.legs>.45);
   legButton.setAttribute('aria-pressed',String(r.legs>.45));
+  if(changingSwell)msg.textContent='LOADING NEXT SWELL';
 }
 let last = 0, simAccumulator = 0;
 const STEP = 1 / 90;

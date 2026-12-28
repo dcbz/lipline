@@ -551,5 +551,12 @@ function coast(scene,options={}) {
     });
     scene.add(m);
   }
-  return Promise.all(pending);
+  // Scenery is optional: the procedural terrain/materials already exist.
+  // Give cached images a short grace period, but never let one stalled
+  // texture keep the next wave and its saved heat from becoming playable.
+  // Each PBR group still installs atomically if it finishes later.
+  if(!pending.length)return Promise.resolve();
+  let grace;
+  return Promise.race([Promise.all(pending),new Promise(resolve=>{grace=setTimeout(resolve,350);})])
+    .finally(()=>clearTimeout(grace));
 }

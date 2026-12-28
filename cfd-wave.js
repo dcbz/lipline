@@ -558,6 +558,19 @@ const CFDWave=(()=>{
       const v=velocity(this.frame,x,z);const rebound=Math.max(0,v.uz)*.30;
       return {y,sx,sz,st:clamp(v.uy-v.ux*sx-v.uz*sz,-10,12),ux:v.ux,uz:v.uz,sideUx:v.ux,sideUz:v.uz,rebound,white:this.terminalFoam(x,z),pressure:v.pressure};
     }
+    sidewashAt(x,z,vx,vz){
+      // Only the genuinely forward component of measured water-side
+      // transport helps the rail. Interpolate adjacent frames; a
+      // shore-normal/backwash pulse never receives a downline force.
+      const {a,b,k}=framePair(this.data,this.time);
+      let total=0;
+      for(const [xx,zz,w] of [[x,z,.65],[x+vx*.11,z+Math.max(0,vz)*.11,.35]]){
+        const va=velocity(a,xx,zz),vb=velocity(b,xx,zz);
+        const ux=mix(va.ux,vb.ux,k),uz=mix(va.uz,vb.uz,k);
+        total+=w*Math.max(0,uz)*smooth(.12,.91,uz/(Math.abs(ux)+.30));
+      }
+      return total;
+    }
     launchRamp(x,z){const w=this.sample(x,z),off=x-this.ridge(z);const slope=Math.max(0,-w.sx);
       const clear=this.aperture(x,z),side=clear<.30?clamp(slope*.9,0,2):0;
       return {height:side,side,end:this.terminalFoam(x,z)>.4?side:0,energy:clamp(slope*.6),peak:off};}

@@ -236,6 +236,20 @@
     // a premature lip release or turn up into the approaching crest.
     // Keep the physical paddle/drop and allow held input after a brief
     // supported planing entry, rather than forcing the player to re-tap.
+    // A LIP press is now a loaded-rail request, not a precise two-thumb
+    // chord. Neutral LIP turns the board up the actual open face; steering
+    // down the face or cutback still overrides it. Holding early buffers
+    // the climb through the existing barrel-safety rules.
+    if(sea.data?.trackIncident&&!r.air&&!r.crash){
+      const down=c.downFace||c.railAnalog>.22||c.steer>.55;
+      if(r.phase==='ride'&&down)r.manualPumpSeen=true;
+      r.driveSeen=Math.max(0,(r.driveSeen||0)-dt);
+      if(c.up&&!down)r.driveSeen=1.3;
+      const held=(c.lip||c.lipHeld)&&!down&&!c.dive;
+      if(held&&(!r.manualPumpSeen||!c.back&&!(c.railAnalog<-.25)&&!(c.steer<-.25))){
+        c={...c,lipHeld:true,back:true,railAnalog:Math.min(c.railAnalog??0,-.90)};
+      }
+    }
     r.takeoffBuffered=false;
     if(r.fullRide&&sea.data?.trackIncident&&!r.air){
       if(r.phase==='paddle'||r.phase==='drop'){
@@ -458,6 +472,9 @@
       // reflection. Capture that energy into down-line speed before the peak.
       const ahead=sea.sample(r.x+r.vx*.12,r.z+Math.max(0,r.vz)*.17);
       const positiveFlow=Math.max(0,water.sideUz,ahead.sideUz);
+      const currentZ=sea.data?.wall?sea.sidewashAt?.(r.x,r.z,r.vx,r.vz)??0:0;
+      const carried=clamp(currentZ/2.2)*(1-r.cutback)*clamp((-water.sx+.38)/.52);
+      r.sidewashCarry=(r.sidewashCarry||0)+(carried-(r.sidewashCarry||0))*Math.min(1,dt*5);
       const reflect=Math.max(water.rebound,ahead.rebound);
       const washTarget=clamp(positiveFlow*.85+reflect*.43)*clamp(reflect/.22)*(1-r.cutback);
       r.washDrive+=(washTarget-r.washDrive)*Math.min(1,dt*(washTarget>r.washDrive?6:2.8));
@@ -473,6 +490,7 @@
         // Capture the actual positive reflected current in the planing
         // line. A head-on or negative current supplies no bonus.
         targetSpeed+=clamp(positiveFlow*1.15,0,3.6)*clamp(reflect/.18);
+        targetSpeed+=r.manualPumpSeen||r.driveSeen?0:r.sidewashCarry*1.35;
         // A neutral rider trims fast as a physically recorded pocket
         // narrows. The current, rather than a teleport, drives the exit.
         const nowGap=sea.aperture(r.x,r.z),future=sea.apertureAt(r.x+r.vx*.32,r.z+r.vz*.32,.32);
@@ -494,7 +512,7 @@
         targetSpeed+=(desired-targetSpeed)*clamp(rampControl.approachDrag||0);
       }
       const az = (targetSpeed - r.speed) * 2.65 - g * water.sz * 0.23;
-      r.speed = clamp(r.speed + az * dt, 0, (13.4+.6*pumpAssist)*vs);
+      r.speed = clamp(r.speed + az * dt, 0, (13.4+.6*pumpAssist+(r.manualPumpSeen||r.driveSeen?0:.35*r.sidewashCarry))*vs);
       const vzTarget=r.speed*(1-1.32*r.cutback);
       r.vz += (vzTarget-r.vz)*Math.min(1,dt*8);
       const commitment=sea.cfd?clamp(Math.abs(intent)/.80):1;
@@ -650,6 +668,19 @@
           const gx=q[3]+clamp((q[1]-r.x)*7,-8,8);
           desiredVx+=(gx-desiredVx)*w;
           r.vz+=clamp((q[2]-r.z)*27+(q[4]-r.vz)*3,-32,32)*w*dt;
+        }
+      }
+      // A light-touch trim keeps the lower face and forward-connected
+      // pocket reachable before the player commits to an air. It uses the
+      // measured corridor only while the rail is effectively neutral;
+      // a manual carve, spin, dive or cutback immediately takes priority.
+      if(rampControl&&!r.manualPumpSeen&&(!rampControl.heroSightCamera||drive)&&!(rampControl.openShoulderHold>=.25)&&(r.inTube||!rampControl.openShoulderHold&&r.tube>.3)&&!r.lip&&!r.takeoffBuffered&&!r.surfaceSpinning&&!c.dive&&r.cutback<.1&&Math.abs(requested)<.24){
+        const q=sea.rampGuideAt?.(sea.time-dt);
+        if(q&&Math.hypot(q[1]-r.x,q[2]-r.z)<14){
+          const gap=sea.aperture(r.x,r.z),w=((rampControl.openShoulderHold ? .46 : .72)+.18*clamp((2.7-gap)/1.4))*(1-Math.abs(requested)/.24);
+          const gx=q[3]+clamp((q[1]-r.x)*7,-8,8);
+          desiredVx+=(gx-desiredVx)*w;
+          r.vz+=clamp((q[2]-r.z)*24+(q[4]-r.vz)*3,-28,28)*w*dt;
         }
       }
       const safeVx=desiredVx>0?desiredVx*(1-.83*wallDrag):desiredVx;
@@ -842,7 +873,7 @@
       if(sea.data?.rampControl?.openShoulderHold&&r.takeoffBuffered&&!r.dryShoulderReady&&r.danger<.05)
         r.cue='DRIVE OUT — LIP BUFFERED';
 
-      if (!r.cue && r.washDrive>.26) r.cue='SIDEWASH DRIVE';
+      if (!r.cue && (r.sidewashCarry>.20||r.washDrive>.26)) r.cue='SIDEWASH DRIVE';
       if (!r.cue && r.bottomTurn) r.cue='BOTTOM TURN';
       if (!r.cue && r.cutback>.35) r.cue='CUTBACK';
       if (!r.cue && !r.surfaceSpinning && !r.spinCooldown && Math.abs(r.carveEnergy) > .29 && r.speed > 5.8) r.cue = 'LIFT FINS TO SPIN';

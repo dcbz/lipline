@@ -296,7 +296,7 @@ function hud(r) {
   lipButton.classList.toggle('ready',r.ramp>=0||(r.air>0&&(!r.airTrick||r.airTrick==='roll'&&!r.trickDone)));
   lipButton.classList.toggle('air',r.air>0);
   lipButton.classList.toggle('armed',!r.air&&(r.lip>0||input.lipHeld));
-  lipButton.setAttribute('aria-label',r.air?'Air trick':'Hold LIP to arm ramp release');
+  lipButton.setAttribute('aria-label',r.air?'Air trick':'Hold LIP to load the rail and release at ramp contact');
   lipButton.setAttribute('aria-pressed',String(input.lipHeld));
   lipButton.textContent=r.air&&r.airTrick==='invert'&&!r.invertReleased?'RELEASE':
     r.air&&r.airTrick==='roll'&&!r.trickDone?'ARS':
@@ -304,12 +304,12 @@ function hud(r) {
   el('btnGo').textContent=r.phase==='paddle'?'PADDLE':'GO';
   // Give the player a stable, actionable instruction after dropping in.
   if(!waveEnd&&!r.crash&&!r.air&&!r.flash&&r.phase==='ride'&&!r.cue)
-    msg.textContent=r.inTube?(r.openBarrel===false?'EXIT CLOSING — DRIVE OUT':(touchHUD?'BARREL — PUMP UP / DOWN':'BARREL — PUMP W / S')):'CARVE UP + HOLD LIP FOR AIR';
+    msg.textContent=r.inTube?(r.openBarrel===false?'EXIT CLOSING — DRIVE OUT':(touchHUD?'BARREL — PUMP UP / DOWN':'BARREL — PUMP W / S')):'HOLD LIP TO LOAD THE RAMP';
   if(touchHUD&&!waveEnd&&!r.crash&&!r.air&&!r.flash&&r.phase==='ride'){
-    if(input.lipHeld&&r.rampAssisting)msg.textContent='HOLD DOWN — RAMP AHEAD';
-    else if(/^(LIP ARMED|HOLD LIP|RAMP AHEAD|CARVE UP|CLOSEOUT RAMP)/.test(msg.textContent)&&!r.rampAssisting)msg.textContent=input.lipHeld?'PULL STICK DOWN':'HOLD LIP + PULL DOWN';
+    if(input.lipHeld&&r.rampAssisting)msg.textContent='HOLD LIP — RAMP AHEAD';
+    else if(/^(LIP ARMED|HOLD LIP|RAMP AHEAD|CARVE UP|CLOSEOUT RAMP)/.test(msg.textContent)&&!r.rampAssisting)msg.textContent=input.lipHeld?'HOLD LIP — CLIMBING':'HOLD LIP — LOAD RAIL';
   }
-  if(r.takeoffBuffered&&!r.crash&&!r.air)msg.textContent=r.phase==='ride'?'HOLD — SETTING THE RAIL':'HOLD — CATCHING WAVE';
+  if(r.takeoffBuffered&&!r.crash&&!r.air)msg.textContent=r.phase==='ride'?'LIP BUFFERED — DRIVE OUT':'HOLD LIP — CATCHING WAVE';
   const available=!r.crash&&(!r.phase||r.phase==='ride');
   const legButton=el('btnLegs');
   legButton.textContent=r.air?(r.airTrick==='roll'&&!r.trickDone?'ARS':'ROLL'):'FINS';

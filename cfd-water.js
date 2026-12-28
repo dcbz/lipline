@@ -242,7 +242,12 @@ function buildCFDWater(scene,mobile,data,shader){
        const index=j*v.nx+i,q=index*4,k=index*5,x=optical?0:CFDWave.worldX(v.x+i*v.step);
        buf[q]=Math.round(255*clamp(.5+v.values[k+1]*.001*CFDWave.timeScale/12));
        buf[q+1]=Math.round(255*clamp(.5+v.values[k+3]*.001*CFDWave.timeScale/12));
-       buf[q+2]=Math.round(255*clamp(Math.max(0,v.values[k+3])*.001/3));
+       // The directional streak channel is the same forward component
+       // used for rider carry, not every velocity in the shoreward surge.
+       // Keep RG signed flow untouched; B now emphasizes oblique +Z flow.
+       const ux=v.values[k+1]*.001*CFDWave.timeScale,uz=v.values[k+3]*.001*CFDWave.timeScale;
+       const side=clamp((uz/(Math.abs(ux)+.30)-.12)/.79);
+       buf[q+2]=Math.round(255*clamp(Math.max(0,uz)*side*side*(3-2*side)/(3*CFDWave.timeScale)));
        buf[q+3]=optical?(frame.foamMap?.[index]||0):Math.round(255*clamp(CFDWave.foamAt(data,row,x,z)));
       }
     }

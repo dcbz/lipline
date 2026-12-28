@@ -2,7 +2,7 @@
 // handoff preserves the heat while WebKit releases the outgoing document.
 // The handoff contains only local game state and is consumed exactly once.
 const SwellTransition=(()=>{
-  const KEY='lipline-wave-handoff-v1',ids=['aframe','aframe-1035','aframe-107'],rotationIds=['aframe-107','aframe-1035'],defaultRecording='aframe-107';
+  const KEY='lipline-wave-handoff-v1',ids=['aframe','aframe-1035','aframe-107','aframe-hi'],rotationIds=['aframe-hi','aframe-107','aframe-1035'],defaultRecording='aframe-hi',fallbackRecording='aframe-107';
   const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
   function lowMemory(env={}){
     return !!(env.coarse||env.touch>0||env.width<=700||env.memory>0&&env.memory<=4||/iPhone|iPad|iPod/i.test(env.ua||''));
@@ -40,7 +40,7 @@ const SwellTransition=(()=>{
   }
   function recoveryUrl(href,start=false){
     const u=new URL(href),entry=new URL(cleanEntry(href)).search;
-    u.searchParams.set('volume','cfd');u.searchParams.set('big','1');u.searchParams.set('swell',defaultRecording);u.searchParams.set('single','1');
+    u.searchParams.set('volume','cfd');u.searchParams.set('big','1');u.searchParams.set('swell',fallbackRecording);u.searchParams.set('single','1');
     u.searchParams.set('entry',entry);u.searchParams.delete('resume');
     if(start)u.searchParams.set('restart','1');else u.searchParams.delete('restart');
     return u.href;
@@ -63,10 +63,10 @@ const SwellTransition=(()=>{
   // back to the retired original wave. Recover the current heat on the
   // approved wide wedge, using single mode until a new heat begins.
   function fallback(h,now=Date.now()){
-    return {...h,token:now.toString(36)+'-'+Math.random().toString(36).slice(2,10),recording:defaultRecording,tries:0,single:true,created:now};
+    return {...h,token:now.toString(36)+'-'+Math.random().toString(36).slice(2,10),recording:fallbackRecording,tries:0,single:true,created:now};
   }
-  function canRecover(h){return !!h&&(h.recording!==defaultRecording||!h.single);}
+  function canRecover(h){return !!h&&(h.recording!==fallbackRecording||!h.single);}
   function cleanUrl(href,h=null){return cleanEntry(href,h);}
-  return {ids,rotationIds,defaultRecording,lowMemory,valid,make,nextUrl,read,save,consume,fallback,canRecover,cleanUrl,cleanEntry,entryRecording,needsNewHeat,restartUrl,recoveryUrl};
+  return {ids,rotationIds,defaultRecording,fallbackRecording,lowMemory,valid,make,nextUrl,read,save,consume,fallback,canRecover,cleanUrl,cleanEntry,entryRecording,needsNewHeat,restartUrl,recoveryUrl};
 })();
 if(typeof module!=='undefined')module.exports=SwellTransition;

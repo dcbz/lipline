@@ -1,0 +1,5 @@
+const fs=require('fs'),zlib=require('zlib'),crypto=require('crypto'),assert=require('node:assert/strict');global.Surf=require('./ocean');
+const C=require('./cfd-wave');C.configureScale(2.4);
+const ab=b=>b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);
+function hash(d){const h=crypto.createHash('sha256');for(const f of d.frames)for(const a of [f.p,Uint32Array.from(f.ix),f.support,f.aperture,f.velocity.values,f.top,f.aeration,f.droplets])h.update(Buffer.from(a.buffer,a.byteOffset,a.byteLength));return h.digest('hex')}
+(async()=>{let base=fs.readFileSync('wave-assets/cfd/aframe-hi.cfd.gz'),compact=fs.readFileSync('wave-assets/cfd/aframe-hi.cfd3.gz'),a=C.decodeBundle(ab(zlib.gunzipSync(base))),digest=hash(a);for(const f of [base,compact]){let d=await C.decodeBundleStream(ab(f));assert.equal(hash(d),digest);assert.deepEqual(d.frames.map(f=>f.rows),a.frames.map(f=>f.rows));assert.ok(new C.RecordedOcean(d).rampGuide);assert.deepEqual(d.spawn,a.spawn);assert.deepEqual(d.rampControl,a.rampControl);}console.log(digest,base.length,compact.length, 'exact decoded arrays, rows, guide, metadata');})().catch(e=>{console.error(e);process.exitCode=1})

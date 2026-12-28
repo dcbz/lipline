@@ -385,5 +385,17 @@ if(!leavingHandoff&&!pausedHandoff)BreakView.create(el('c'))
       if(SwellTransition.canRecover(handoff)&&retryWide())return;
       showLoadingHandoff(true);return;
     }
+    // Initial loading can also fail before a heat handoff exists.
+    // Recover once on the known playable earlier wedge, never the
+    // retired original recording or a reload loop.
+    if(e.waveLoad&&typeof SwellTransition!=='undefined'){
+      try{
+        const u=new URL(location.href),wanted=SwellTransition.entryRecording(u.href);
+        if(wanted&&wanted!==SwellTransition.fallbackRecording){
+          const target=SwellTransition.recoveryUrl(entryHref||location.href,pending);
+          if(target!==location.href){leavingHandoff=true;location.replace(target);return;}
+        }
+      }catch{}
+    }
     showStartRetry(e.waveLoad?'Could not load the wedge. Tap Retry.':'Could not load the break. Retry or check WebGL.');
   });

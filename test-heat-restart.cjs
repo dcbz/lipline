@@ -36,7 +36,7 @@ async function documentRun(href,storage=store(),{fail=false}={}){
  // wide wedge (single mode for the remainder), never the original.
  const d=await documentRun(c.nav(),c.storage,{fail:true});
  assert.match(d.nav(),/swell=aframe-107&/);assert.match(d.nav(),/single=1/);assert.equal(d.label(),'Retry');
- const e=await documentRun(d.nav(),d.storage);assert.equal(e.inspect().recording,T.defaultRecording);assert.equal(e.inspect().clock,32);assert.equal(e.inspect().total,479);assert.equal(e.location.href,base);
+ const e=await documentRun(d.nav(),d.storage);assert.equal(e.inspect().recording,T.fallbackRecording);assert.equal(e.inspect().clock,32);assert.equal(e.inspect().total,479);assert.equal(e.location.href,base);
  e.done();assert.equal(e.label(),'Retry');e.click();assert.equal(e.nav(),T.restartUrl(base));
  const f=await documentRun(e.nav(),e.storage);assert.equal(f.inspect().recording,T.defaultRecording);assert.equal(f.inspect().clock,40);
  // If wide recovery fails too, do not automatically navigate again.
@@ -47,7 +47,7 @@ async function documentRun(href,storage=store(),{fail=false}={}){
  assert.equal(failedWide.nav(),null);assert.equal(failedWide.label(),'Retry');assert.match(failedWide.tag(),/Tap Retry/);
  failedWide.click();assert.match(failedWide.nav(),/swell=aframe-107/);assert.notEqual(failedWide.nav(),failedWide.location.href);
  const ok=await documentRun(failedWide.nav(),failedWide.storage);
- assert.equal(ok.inspect().recording,T.defaultRecording);assert.equal(ok.inspect().clock,32);assert.equal(ok.inspect().total,479);
+ assert.equal(ok.inspect().recording,T.fallbackRecording);assert.equal(ok.inspect().clock,32);assert.equal(ok.inspect().total,479);
  // A killed page can reload its handoff; one automatic wide recovery
  // is permitted, but a killed recovery must present Retry without a loop.
  const killed=await documentRun(f.nav(),store());
@@ -61,7 +61,7 @@ async function documentRun(href,storage=store(),{fail=false}={}){
  assert.equal(killedWide.nav(),null);assert.equal(killedWide.label(),'Retry');
  killedWide.click();assert.match(killedWide.nav(),/swell=aframe-107/);
  const recoveredKilled=await documentRun(killedWide.nav(),k.storage);
- assert.equal(recoveredKilled.inspect().recording,T.defaultRecording);assert.equal(recoveredKilled.inspect().total,479);
+ assert.equal(recoveredKilled.inspect().recording,T.fallbackRecording);assert.equal(recoveredKilled.inspect().total,479);
  // Explicit single and explicit non-default single stay selected.
  for(const url of [base+'&single=1',base+'&volume=cfd&big=1&swell=aframe-1035&single=1']){
    const g=await documentRun(url);g.click();const stem=g.inspect().recording;g.done();g.click();assert.equal(g.nav(),null);assert.equal(g.inspect().recording,stem);assert.equal(g.inspect().clock,40);
@@ -74,11 +74,15 @@ async function documentRun(href,storage=store(),{fail=false}={}){
  // the in-flight recording. The query cannot redirect outside the origin.
  const stale=await documentRun(a.nav(),store());assert.equal(stale.loaded(),T.defaultRecording);assert.equal(stale.location.href,base);
  assert.equal(new URL(T.cleanEntry(base+'&entry='+encodeURIComponent('https://evil.example/'))).origin,'https://example.test');
- // A failed initial wide recording presents Retry, rather than
- // switching to a different wave. Fresh retry starts the first wedge.
+ // A failed initial high-resolution recording recovers once to the
+ // approved previous wedge. If that also fails, show a real Retry.
  const initial=await documentRun(T.restartUrl(base),store(),{fail:true});
- assert.equal(initial.nav(),null);assert.equal(initial.label(),'Retry');
- initial.click();const recovered=await documentRun(initial.nav(),initial.storage);
- assert.equal(recovered.inspect().recording,T.defaultRecording);assert.equal(recovered.inspect().clock,40);assert.equal(recovered.location.href,base);
+ assert.match(initial.nav(),/swell=aframe-107/);assert.match(initial.nav(),/single=1/);
+ const recovered=await documentRun(initial.nav(),initial.storage);
+ assert.equal(recovered.inspect().recording,T.fallbackRecording);assert.equal(recovered.inspect().clock,40);assert.equal(recovered.location.href,base);
+ const failInitialWide=await documentRun(initial.nav(),initial.storage,{fail:true});
+ assert.equal(failInitialWide.nav(),null);assert.equal(failInitialWide.label(),'Retry');
+ failInitialWide.click();const retry=await documentRun(failInitialWide.nav(),failInitialWide.storage);
+ assert.equal(retry.inspect().recording,T.defaultRecording);assert.equal(retry.inspect().clock,40);
  console.log('default replay, real handoff state, recovery retry, explicit singles, stale URLs and auto-start pass');
 })().catch(e=>{console.error(e);process.exitCode=1});

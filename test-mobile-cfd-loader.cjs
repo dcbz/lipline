@@ -5,7 +5,8 @@ global.Surf=require('./ocean');
 const C=require('./cfd-wave');C.configureScale(2.4);
 const expected={
  'aframe-107':'420476624dd34214b8efddbacd630a966edc2f4e4daae3ee2aba5fac1a3b8ab3',
- 'aframe-1035':'c94a330c072e4e9b13455e7f42242e2c70943f907da7f96760223474fa5ef60e'
+ 'aframe-1035':'c94a330c072e4e9b13455e7f42242e2c70943f907da7f96760223474fa5ef60e',
+ 'aframe-hi':'9f0cb1c25aedd63aeb0bb56dfe126746c876bbe702d751a3ec6b7b05d9c0994d'
 };
 let fault=null;
 global.fetch=async(url,{signal})=>{
@@ -35,7 +36,12 @@ async function verify(stem){
  console.log(stem,hash(d),'exact mobile channels and contact order');
 }
 (async()=>{
+ // Independent desktop decode establishes the canonical appearance,
+ // flow, mesh and contact-order digest for the new physical recording.
+ const desktop=await C.load(undefined,'aframe-hi',{required:true,compactStream:false});await C.warmContacts(desktop);
+ assert.equal(hash(desktop),expected['aframe-hi']);
  for(const stem of Object.keys(expected))await verify(stem);
+
  for(const mode of [{name:'aframe-107-motion.gz',code:503},{name:'aframe-1035-look.gz',truncated:true},{name:'aframe-107-normals.gz',truncated:true},{name:'aframe-1035.cfd3.gz',truncated:true}]){
    fault=mode;const stem=mode.name.startsWith('aframe-107')?'aframe-107':'aframe-1035';
    await assert.rejects(C.load(undefined,stem,{compactStream:true,required:true}));

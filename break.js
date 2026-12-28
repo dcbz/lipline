@@ -204,6 +204,15 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
     const w=Surf.clamp(r.rideTime/.55);
     desired.x+=.18*w;desired.y+=.12*w;
   }
+  // A taller rounded wedge has an oblique reflected crest. Align
+  // more closely with the rider heading, staying in the measured
+  // dry tube instead of moving sideways across the face.
+  const roundCamera=sea.data?.rampControl?.bufferedGuide;
+  if(roundCamera){
+    desired.x=(phone?.24:.05)-(phone?2.15:3.10)*Math.sin(yaw);
+    desired.z=Math.max(phone?1.90:1.75,3.25*Math.cos(yaw));
+    desired.y=1.1;
+  }
   const same=previous?.r===r&&previous.stable,old=same?previous.offset:desired.clone();
   const points=anchors?.length?anchors:[subject,V(r.x,r.y+.28,-r.z-.5),V(r.x,r.y+.22,-r.z+.27)];
   const core=points.length>18?[0,1,2,3,8,9,10,11,12,13].map(i=>points[i]):points;
@@ -291,7 +300,7 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
   const tried=new Set();
   function consider(o){
     if(aframe&&(Math.abs(o.x)>5.4||o.y>5.0||o.z>4.6))return;
-    const distance=o.distanceTo(old),base=o.distanceTo(desired)*.65+distance*3.6;
+    const distance=o.distanceTo(old),alignment=roundCamera?Math.max(0,.85-(-o.x*Math.sin(yaw)+o.z*Math.cos(yaw))/Math.max(.01,Math.hypot(o.x,o.z))):0,base=o.distanceTo(desired)*.65+distance*3.6+alignment*(phone?5:10);
     if(base>=bestCost)return;
     const key=o.toArray().map(v=>v.toFixed(5)).join(',');
     if(tried.has(key))return;tried.add(key);
@@ -313,10 +322,10 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
     score+=clear?0:7;
     if(loses())return;
     let hidden=0;
-    for(const q of airCore)if(surface.rayBlocked(p,q)){hidden++;score+=aframe?2.4:.42;if(loses())return;}
+    for(const q of airCore)if(surface.rayBlocked(p,q)){hidden++;score+=aframe?(roundCamera?8:2.4):.42;if(loses())return;}
     score+=surface.rayBlocked(p,ahead)?.4:0;
     if(loses())return;
-    if(aframe)score+=sightRisk(o)*1.8;
+    if(aframe)score+=sightRisk(o)*(roundCamera?3.3:1.8);
     if(score<bestDryCost){bestDry={p,o,target,clear,hidden};bestDryCost=score;}
     if(clear&&score<bestCost){best={p,o,target,clear,hidden};bestCost=score;}
   }

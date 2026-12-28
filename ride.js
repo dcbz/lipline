@@ -621,6 +621,18 @@
           r.vz+=clamp((q[2]+zlead-r.z)*24+(q[4]+energy*(rampControl.pocketSpeed??1)-r.vz)*4,-32,32)*w*dt;
         }
       }
+      // A held, buffered climb can trim down the validated lower-skin
+      // corridor before the dry shoulder opens. The existing physical
+      // launch test stays unchanged and cannot fire under a roof.
+      if(rampControl?.bufferedGuide&&r.takeoffBuffered&&!r.dryShoulderReady&&!r.surfaceSpinning&&!c.dive){
+        const q=sea.rampGuideAt?.(sea.time-dt);
+        if(q&&Math.hypot(q[1]-r.x,q[2]-r.z)<16){
+          const w=clamp(rampControl.bufferedGuide,0,.95);
+          const gx=q[3]+clamp((q[1]-r.x)*7,-8,8);
+          desiredVx+=(gx-desiredVx)*w;
+          r.vz+=clamp((q[2]-r.z)*27+(q[4]-r.vz)*3,-32,32)*w*dt;
+        }
+      }
       const safeVx=desiredVx>0?desiredVx*(1-.83*wallDrag):desiredVx;
       const rawAx = (safeVx - r.vx) * (7.4+4.0*r.bottomDrive+2*r.cutback) - g * water.sx * 0.12 + 0.07 * water.ux;
       // Finite rail authority: the body and board have inertia even

@@ -2,7 +2,7 @@
 // handoff preserves the heat while WebKit releases the outgoing document.
 // The handoff contains only local game state and is consumed exactly once.
 const SwellTransition=(()=>{
-  const KEY='lipline-wave-handoff-v1',ids=['aframe','aframe-1035','aframe-107','aframe-hi'],rotationIds=['aframe-hi','aframe-107','aframe-1035'],defaultRecording='aframe-hi',fallbackRecording='aframe-107';
+  const KEY='lipline-wave-handoff-v1',ids=['aframe','aframe-1035','aframe-107','aframe-hi','aframe-hero'],rotationIds=['aframe-hi','aframe-hero','aframe-107','aframe-1035'],defaultRecording='aframe-hi',fallbackRecording='aframe-107';
   const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
   function lowMemory(env={}){
     return !!(env.coarse||env.touch>0||env.width<=700||env.memory>0&&env.memory<=4||/iPhone|iPad|iPod/i.test(env.ua||''));

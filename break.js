@@ -208,16 +208,56 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
   // more closely with the rider heading, staying in the measured
   // dry tube instead of moving sideways across the face.
   const roundCamera=sea.data?.rampControl?.bufferedGuide;
+  const heroSight=!!sea.data?.rampControl?.heroSightCamera;
   if(roundCamera){
     desired.x=(phone?.24:.05)-(phone?2.75:2.8)*Math.sin(yaw);
     desired.z=Math.max(phone?1.90:1.75,2.75*Math.cos(yaw));
     desired.y=0.88;
+    if(heroSight){desired.z+=(phone?.20:.30+.16*(1-Surf.clamp(r.rideTime/.55)));desired.y-=.04;}
   }
   const same=previous?.r===r&&previous.stable,old=same?previous.offset:desired.clone();
   const points=anchors?.length?anchors:[subject,V(r.x,r.y+.28,-r.z-.5),V(r.x,r.y+.22,-r.z+.27)];
   const core=points.length>18?[0,1,2,3,8,9,10,11,12,13].map(i=>points[i]):points;
   const airCore=aframe&&surface.pointAir?core.filter(p=>surface.pointAir(p)):core;
   const ahead=V(r.x+.1,sea.height(r.x+.1,r.z+4.3)+.6,-r.z-4.3);
+  // Candidate-only lookahead through the actual bending air corridor.
+  // Sample real dry, forward-connected cross-sections once per frame.
+  // These are visual targets, never a steering or board-motion force.
+  const corridor=[];
+  if(heroSight&&r.inTube&&r.phase==='ride'&&surface.pocketAt){
+    for(const lead of [2.6,4.3,6.0,8.2]){
+      const z=r.z+lead,a=surface.pocketAt(z),h=a.roof-a.floor;
+      if(a.width<1.45||h<1.35||!sea.forwardOpenAt(a.x,z))continue;
+      let target=V(a.x,a.floor+h*.43,-z);
+      if(!surface.pointAir(target)){
+        const p=V(a.x,a.floor+h*.58,-z);if(!surface.pointAir(p))continue;target=p;
+      }
+      corridor.push({lead,target,width:a.width,height:h});
+    }
+  }
+  const rampView=[];
+  if(heroSight&&!r.inTube&&r.phase==='ride'&&r.rideTime>.55){
+    // Identify an exposed, steep continuous face rather than looking at
+    // the top of the closing lip. This is only an optical hint.
+    for(const lead of [3.4,5.2,7.0]){
+      const z=r.z+lead,ridge=sea.ridge(z);
+      for(const off of [2.0,3.0,4.2]){
+        const x=ridge+off,a=sea.aperture(x,z),rise=sea.height(x-.8,z)-sea.height(x+.4,z);
+        if(a>.35||rise<.78||rise>2.5||sea.terminalFoam(x,z)>.35)continue;
+        const q=V(x,sea.height(x,z)+.22,-z);if(!surface.pointAir(q))continue;
+        rampView.push({lead,target:q,rise});break;
+      }
+    }
+  }
+
+  // Reuse candidate points across the camera search rather than
+  // re-testing the same liquid samples for every candidate offset.
+  const heroFocusList=heroSight?(corridor.length?corridor.slice(-2).reverse():rampView.slice(0,2)):[];
+  const heroFocusPoints=[];
+  for(const a of heroFocusList)for(const slide of [0,-.19,.19]){
+    const q=a.target.clone();q.x+=slide*(a.width||0);
+    if(surface.pointAir(q))heroFocusPoints.push(q);
+  }
 
   // Separate gently from the falling lip as the actual air pocket closes.
   const aperture=sea.aperture(r.x,r.z);
@@ -231,6 +271,14 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
     const loading=Surf.clamp(r.bottomDrive*.8+Math.max(0,-r.vx)*.06,0,1);
     desired.x-=.65*loading;
     desired.y+=.19+.4*loading;desired.z+=phone?.28*loading:0;
+  }
+  if(heroSight&&r.phase==='ride'&&r.tube>.55){
+    const rise=Math.max(0,...[.24,.40,.58].map(t=>(sea.heightAt?.(r.x+r.vx*t,r.z+r.vz*t,t)??r.y)-r.y));
+    const release=r.inTube?squeeze*.65:1;
+    // Compensate continuously for the approaching real lower surface.
+    // No free-floating top-down camera; only measured contact rise.
+    desired.y+=Surf.clamp(rise*.42,0,.76)*release;
+    desired.z+=Surf.clamp(rise*.16,0,.3)*release;
   }
   const alpha=1-Math.exp(-Math.max(.001,dt)*3.0);
   const preferred=old.clone().lerp(desired,alpha);
@@ -246,7 +294,19 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
     const height=has?Surf.clamp(pocket.floor+(pocket.roof-pocket.floor)*.38,r.y+.35,r.y+1.7):r.y+.68;
     const weight=aframe?(phone?.50:.46):phone?.27:.52;
     const focusY=aframe?r.y+.85+Math.max(0,o.y-1.2)*.56:r.y+.68;
-    return V(subjectX+(aim-subjectX)*weight,focusY*(1-weight)+height*weight,-lookZ);
+    const ordinary=V(subjectX+(aim-subjectX)*weight,focusY*(1-weight)+height*weight,-lookZ);
+    if(!heroSight)return ordinary;
+    const p=anchor.clone().add(o),dist=ordinary.distanceTo(p);
+    if(!heroFocusList.length)return ordinary;
+    // Prefer a truly clear far corridor. If its centre is hidden the
+    // edge of the same physical opening may still be readable.
+    let focus=heroFocusList[0].target;
+    for(const q of heroFocusPoints)if(!surface.rayBlocked(p,q,null,.045)){focus=q;break;}
+    const aimDir=focus.clone().sub(p).normalize();
+    // Change the lens axis, not the point's world distance. A more
+    // horizontal view through the actual opening reads the wave ahead.
+    const desiredAim=p.clone().addScaledVector(aimDir,dist);
+    return ordinary.lerp(desiredAim,corridor.length?(phone?.74:.82):(phone?.60:.45));
   };
   const coneOK=(p,target)=>{
     const dir=target.clone().sub(p).normalize(),right=V(dir.z,0,-dir.x).normalize(),up=right.clone().cross(dir).normalize(),end=p.clone().addScaledVector(dir,.32);
@@ -274,7 +334,7 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
     }
     return t;
   };
-  const prediction=(aframe?[.10,.20,.32,.44,.58]:[.12,.24]).map(t=>({t,x:r.vx*t,z:r.vz*t,h:aframe?Surf.clamp((sea.heightAt?.(r.x+r.vx*t,r.z+r.vz*t,t)??r.y)-r.y,-.75,.75):0}));
+  const prediction=(aframe?[.10,.20,.32,.44,.58]:[.12,.24]).map(t=>({t,x:r.vx*t,z:r.vz*t,h:aframe?Surf.clamp((sea.heightAt?.(r.x+r.vx*t,r.z+r.vz*t,t)??r.y)-r.y,-.75,heroSight?1.45:.75):0}));
   const future=p=>prediction.reduce((risk,q)=>{
     if(!sea.cameraAirAt)return risk;
     const x=p.x+q.x,z=-p.z+q.z;
@@ -300,7 +360,7 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
   const tried=new Set();
   function consider(o){
     if(aframe&&(Math.abs(o.x)>5.4||o.y>5.0||o.z>4.6))return;
-    const distance=o.distanceTo(old),alignment=roundCamera?Math.max(0,.85-(-o.x*Math.sin(yaw)+o.z*Math.cos(yaw))/Math.max(.01,Math.hypot(o.x,o.z))):0,base=o.distanceTo(desired)*(roundCamera?1.15:.65)+distance*3.6+alignment*(phone?8:10)+(roundCamera?Math.max(0,o.y-1.35)*0.7:0);
+    const distance=o.distanceTo(old),alignment=roundCamera?Math.max(0,.85-(-o.x*Math.sin(yaw)+o.z*Math.cos(yaw))/Math.max(.01,Math.hypot(o.x,o.z))):0,base=o.distanceTo(desired)*(roundCamera?1.15:.65)+distance*3.6+alignment*(heroSight&&corridor.length?(phone?5.8:7.0):(phone?8:10))+(roundCamera?Math.max(0,o.y-1.35)*0.7:0);
     if(base>=bestCost)return;
     const key=o.toArray().map(v=>v.toFixed(5)).join(',');
     if(tried.has(key))return;tried.add(key);
@@ -323,6 +383,19 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
     if(loses())return;
     let hidden=0;
     for(const q of airCore)if(surface.rayBlocked(p,q)){hidden++;score+=aframe?(roundCamera?8:2.4):.42;if(loses())return;}
+    if(heroSight&&(corridor.length||rampView.length)){
+      const targets=corridor.length?corridor.slice(-2):rampView.slice(0,2);
+      const dir=target.clone().sub(p).normalize(),right=V(-dir.z,0,dir.x).normalize(),up=right.clone().cross(dir).normalize();
+      const spread=Math.tan(lens*Math.PI/360);
+      let visibleTarget=false;
+      for(const {target:look} of targets){
+        const d=look.clone().sub(p),depth=d.dot(dir);
+        const sx=depth>.1?Math.abs(d.dot(right)/(spread*aspect*depth)):8,sy=depth>.1?Math.abs(d.dot(up)/(spread*depth)):8;
+        if(sx<.94&&sy<.94&&!surface.rayBlocked(p,look,null,.045)){visibleTarget=true;break;}
+      }
+      // Camera safety, rider framing and continuity retain priority.
+      score+=visibleTarget?0:(corridor.length?4.3:2.2);
+    }
     score+=surface.rayBlocked(p,ahead)?.4:0;
     if(loses())return;
     if(aframe)score+=sightRisk(o)*(roundCamera?3.3:1.8);
@@ -398,7 +471,7 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
       const oldDir=previous.target.clone().sub(previous.position).normalize();
       const newDir=target.clone().sub(p).normalize();
       const angle=oldDir.angleTo(newDir),dist=p.distanceTo(target);
-      const cap=Math.max(.035,Math.max(.001,dt)*3.45);
+      const cap=Math.max(.035,Math.max(.001,dt)*(heroSight?3.0:3.45));
       const f=Math.min(1,cap/Math.max(.001,angle));
       const start=1-Math.exp(-Math.max(.001,dt)*12.5);
       for(const u of [Math.min(f,start),f,Math.min(1,f*1.4),Math.min(1,f*2),1]){

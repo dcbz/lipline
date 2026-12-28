@@ -436,9 +436,17 @@ const CFDWave=(()=>{
     return (h>>>0).toString(16);
   }
   class RecordedOcean{
-    constructor(data,seed=0){this.data=data;this.seed=seed;this.time=0;this.acc=0;this.cfd=true;this.waveScale=S/1.30;this.spot={...Surf.spots.wedge,length:data.frames.at(-1).time*TIME};this.terminalWall=true;this.frame=data.frames[0];const guide=data.rampGuide??rampGuide;this.rampGuide=data.trackIncident&&guide&&recordingSignature(data)===guide.signature?guide.points:null}
-    rampGuideAt(time=this.time){
-      const points=this.rampGuide,t=time/TIME;
+    constructor(data,seed=0){this.data=data;this.seed=seed;this.time=0;this.acc=0;this.cfd=true;this.waveScale=S/1.30;this.spot={...Surf.spots.wedge,length:data.frames.at(-1).time*TIME};this.terminalWall=true;this.frame=data.frames[0];const guide=data.rampGuide??rampGuide;this.rampGuide=data.trackIncident&&guide&&recordingSignature(data)===guide.signature?guide.points:null;
+      // The optional early-held route is an independently validated
+      // line on the same recorded surface. Its fingerprint includes
+      // the actual entry used to measure it, not a generated trajectory.
+      const early=data.bufferedRampGuide;
+      this.bufferedRampGuide=data.trackIncident&&early?.spawn&&recordingSignature({...data,spawn:early.spawn})===early.signature?early.points:null;
+    }
+    rampGuideAt(time=this.time){return this.guideAtPoints(this.rampGuide,time)}
+    bufferedRampGuideAt(time=this.time){return this.guideAtPoints(this.bufferedRampGuide,time)}
+    guideAtPoints(points,time=this.time){
+      const t=time/TIME;
       if(this.disableRampGuide||!points||t<points[0][0]||t>points.at(-1)[0])return null;
       let lo=0,hi=points.length-1;
       while(hi-lo>1){const mid=(lo+hi)>>1;if(points[mid][0]<t)lo=mid;else hi=mid;}

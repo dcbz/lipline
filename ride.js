@@ -621,11 +621,30 @@
           r.vz+=clamp((q[2]+zlead-r.z)*24+(q[4]+energy*(rampControl.pocketSpeed??1)-r.vz)*4,-32,32)*w*dt;
         }
       }
+      // Follow the *actual* forward-connected air corridor only during
+      // an ordinary pump. If the projected path unexpectedly pinches,
+      // seek a nearby board-width of clear water; the finite rail still
+      // has to carry the board there. No position, elevation, speed,
+      // collision or launch override, and a closed-out wave still wipes.
+      if(rampControl?.heroPocketSafety&&r.inTube&&r.tube>.35&&!r.lip&&!r.takeoffBuffered&&!r.surfaceSpinning&&!c.dive&&r.cutback<.18&&(r.pumpStroke||pumpAssist>.12)&&Math.abs(requested)<.98){
+        const h=.14,z=r.z+r.vz*h,x=r.x+r.vx*h;
+        const ap=sea.apertureAt(x,z,h),forward=sea.forwardOpenAt(x,z,h);
+        if(ap<1.9||!forward){
+          let best=null,value=-Infinity;
+          for(const dx of [-1.2,-.8,-.4,.4,.8,1.2]){
+            const a=sea.apertureAt(x+dx,z,h);
+            if(a<1.7||!sea.forwardOpenAt(x+dx,z,h)||sea.hitsBreakwall(x+dx,z))continue;
+            const score=Math.min(a,3.5)-Math.abs(dx)*.45;
+            if(score>value){value=score;best=dx;}
+          }
+          if(best!==null)desiredVx+=clamp(best/h,-5,5)*clamp(rampControl.heroPocketSafety,0,.75);
+        }
+      }
       // A held, buffered climb can trim down the validated lower-skin
       // corridor before the dry shoulder opens. The existing physical
       // launch test stays unchanged and cannot fire under a roof.
       if(rampControl?.bufferedGuide&&r.takeoffBuffered&&!r.dryShoulderReady&&!r.surfaceSpinning&&!c.dive){
-        const q=sea.rampGuideAt?.(sea.time-dt);
+        const q=sea.bufferedRampGuideAt?.(sea.time-dt)??sea.rampGuideAt?.(sea.time-dt);
         if(q&&Math.hypot(q[1]-r.x,q[2]-r.z)<16){
           const w=clamp(rampControl.bufferedGuide,0,.95);
           const gx=q[3]+clamp((q[1]-r.x)*7,-8,8);

@@ -20,6 +20,26 @@ function build(fail=false){
     assert.ok(Number.isFinite(uv.getX(i))&&Number.isFinite(uv.getY(i)));
     assert.ok(Math.abs(Math.hypot(norm.getX(i),norm.getY(i),norm.getZ(i))-1)<.001);
   }
+  // Face regions must use anatomical labels rather than chroma proxies.
+  const labels=g.attributes.faceMaterial,pos=g.attributes.position;
+  assert.equal(labels.count,pos.count);
+  let frontSkin=0,eyeCount=0,scalpCount=0;
+  for(let i=0;i<pos.count;i++){
+    const head=labels.getX(i),scalp=labels.getY(i),eye=labels.getZ(i);
+    assert.ok([head,scalp,eye].every(v=>v===0||v===1));
+    if(scalp){assert.equal(head,1);assert.equal(eye,0);scalpCount++;}
+    if(eye){assert.equal(head,1);assert.equal(scalp,0);eyeCount++;}
+    // Central forehead, cheeks, nose and jaw are neither clothing nor scalp.
+    if(head&&!eye&&pos.getY(i)<.11&&Math.abs(pos.getX(i))<.065&&pos.getZ(i)>.49&&pos.getZ(i)<.615){
+      assert.equal(scalp,0,'face vertex must not inherit scalp pigment');frontSkin++;
+    }
+  }
+  assert.ok(frontSkin>500&&eyeCount>100&&scalpCount>100);
+  const shader={uniforms:{},vertexShader:THREE.ShaderLib.standard.vertexShader,fragmentShader:THREE.ShaderLib.standard.fragmentShader};
+  human.mesh.material.onBeforeCompile(shader);
+  assert.ok(shader.vertexShader.includes('vFaceMaterial=faceMaterial;'));
+  assert.ok(shader.fragmentShader.includes('float hairMask=smoothstep(.35,.68,vFaceMaterial.g)'));
+  assert.ok(shader.fragmentShader.includes('float eyeMask=smoothstep(.3,.75,vFaceMaterial.b)'));
   assert.ok(human.hairDetail.geometry.attributes.uv.count>2000);
   const mat=human.mesh.material;
   assert.equal(mat.userData.skinReady.value,0);

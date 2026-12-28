@@ -99,8 +99,15 @@ suit[seam]=np.array([.26,.30,.32])
 shorts=(z<-.15)&covered;suit[shorts]*=.84
 col=skin*(1-cloth[:,None])+suit*cloth[:,None]
 # Fitted short dark hair on the anatomical scalp, not a separate helmet.
-yy=v[mask,1];zz=v[mask,2]
-hair=(yy>7.05+(np.clip(zz,0,1.6)*.38))&(group('head')>.60)&(~eye)
+# In the prone bind pose +Z is the crown, -Y faces forward.
+# The old source-space height cutoff misclassified the whole forehead,
+# cheeks, nose and eye sockets as scalp. Place a curved hairline above
+# the brows, round the temples, clear the ears and keep the nape low.
+head_region=(group('head')>.60)|eye
+depth=np.clip((y-.085)/.135,0,1)
+hairline=.638-.128*(depth*depth*(3-2*depth))
+hairline+=.011*np.clip((abs(x)-.055)/.027,0,1)
+hair=(z>hairline)&head_region&(~eye)
 hairtone=.65+.32*(.5+.5*np.sin(x*180+z*58))+.10*rng.random(len(pos))
 col[hair]=np.array([.195,.123,.075])*hairtone[hair,None]
 # A subtle mottled scalp/skin and eye detail for a close camera.
@@ -159,7 +166,7 @@ if len(sys.argv)>3:
  image.paste((75,71,68),(0,0,image.width,image.height),maskImage)
  image.save(sys.argv[4],quality=86,method=6)
 def enc(a,dtype):return base64.b64encode(np.asarray(a,dtype=dtype).tobytes()).decode()
-asset={'count':len(src),'boneInfo':boneInfo,'position':enc(pos[src],'<f4'),'normal':enc(norm[src],'<f4'),'uv':enc(tex,'<f4'),'index':enc(indices,'<u2'),'color':enc(np.clip(col[src]*255,0,255),'u1'),'indices':enc(sort[src],'u1'),'weights':enc(quant[src],'u1')}
+asset={'count':len(src),'boneInfo':boneInfo,'position':enc(pos[src],'<f4'),'normal':enc(norm[src],'<f4'),'uv':enc(tex,'<f4'),'index':enc(indices,'<u2'),'color':enc(np.clip(col[src]*255,0,255),'u1'),'faceMaterial':enc(np.stack([head_region,hair,eye],axis=1)[src].astype(np.uint8)*255,'u1'),'indices':enc(sort[src],'u1'),'weights':enc(quant[src],'u1')}
 if len(sys.argv)>5:
  # The optional licensed hairstyle maps each card vertex onto a
  # weighted triangle of the very same MakeHuman mesh. Fit it to

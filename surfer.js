@@ -3,7 +3,7 @@
 // Each material supplies base color, roughness and a derivative-filtered
 // micro-height field to Three's standard PBR lighting path.
 function riderSurface(mat,kind){
-  mat.customProgramCacheKey=()=> 'lipline-wet-surface-3:'+kind;
+  mat.customProgramCacheKey=()=> 'lipline-wet-surface-4:'+kind;
   const seaShade={value:0};mat.userData.seaShade=seaShade;
   const skinReady={value:0},skinSampler={value:null};
   if(kind==='human'){
@@ -47,18 +47,18 @@ function riderSurface(mat,kind){
       float gearHeight=0.,gearRough=.5;
     `);
     if(kind==='human'){
-      shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec2 vRiderUV;')
-        .replace('#include <begin_vertex>','#include <begin_vertex>\nvRiderUV=uv;');
-      shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec2 vRiderUV;uniform sampler2D riderSkin;uniform float riderSkinReady;');
+      shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute vec3 faceMaterial;varying vec2 vRiderUV;varying vec3 vFaceMaterial;')
+        .replace('#include <begin_vertex>','#include <begin_vertex>\nvRiderUV=uv;vFaceMaterial=faceMaterial;');
+      shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec2 vRiderUV;varying vec3 vFaceMaterial;uniform sampler2D riderSkin;uniform float riderSkinReady;');
     }
     let surface='';
     if(kind==='human')surface=`
       vec3 p=vRiderRest;
       vec3 c=diffuseColor.rgb;
-      // Existing asset colors identify hair, suit, skin and eyes; deliberate
-      // sharp cuffs and panels are evaluated analytically in bind pose.
-      float hairMask=smoothstep(.50,.55,p.z)*(1.-smoothstep(.16,.30,c.r));
-      float suitMask=(1.-smoothstep(.22,.50,c.r))*(1.-hairMask);
+      // Explicit anatomical labels, independent of the color of the skin or eyes.
+      float headMask=smoothstep(.05,.65,vFaceMaterial.r);
+      float hairMask=smoothstep(.35,.68,vFaceMaterial.g);
+      float suitMask=(1.-smoothstep(.22,.50,c.r))*(1.-hairMask)*(1.-headMask);
       // The athletic model has an exposed torso, opaque tailored boardshorts
       // and fitted fin socks. Rest-space cuts and piping follow the mesh.
       float armU=(abs(p.x)-.197)*.68-(p.z-.275)*.73;
@@ -104,8 +104,22 @@ function riderSurface(mat,kind){
       skin*=1.-.12*spine+.08*scap;
       float cuff=smoothstep(.21,.25,abs(p.x))*smoothstep(.025,.04,armU)*(1.-smoothstep(.089,.108,armU))*step(0.,p.x);
       skin=mix(skin,vec3(.009,.014,.016),cuff*.98);
-      float eyeMask=smoothstep(.60,.65,p.z)*smoothstep(.68,.80,c.b);
-      skin=mix(skin,pow(max(c,vec3(.001)),vec3(1.95)),eyeMask);
+      float eyeMask=smoothstep(.3,.75,vFaceMaterial.b);
+      // The eyeballs have their own semantic label and a centered iris in
+      // the front plane. Skin and scalp never inherit their dark pigment.
+      float irisRadius=length(vec2(abs(p.x)-.03083,p.z-.55535));
+      float iris=1.-smoothstep(.0054,.0062,irisRadius);
+      float pupil=1.-smoothstep(.0023,.0030,irisRadius);
+      vec3 irisColor=mix(vec3(.085,.052,.028),vec3(.18,.105,.051),grNoise(p*1250.));
+      vec3 eyeColor=mix(mix(vec3(.64,.60,.54),irisColor,iris),vec3(.008,.006,.004),pupil);
+      // Narrow organic brows above the eye socket, not a broad dark face mask.
+      float browU=clamp((abs(p.x)-.014)/.044,0.,1.);
+      float browArc=.578+.006*sin(3.14159*browU)-.003*browU;
+      float brow=(1.-smoothstep(.0014,.0036,abs(p.z-browArc)))*
+        smoothstep(.013,.019,abs(p.x))*(1.-smoothstep(.052,.059,abs(p.x)))*
+        (1.-smoothstep(.096,.112,p.y))*headMask*(1.-hairMask)*(1.-eyeMask);
+      skin=mix(skin,vec3(.095,.054,.031),brow*(.50+.18*grNoise(p*400.)));
+      skin=mix(skin,eyeColor,eyeMask);
       skin*=.86+.20*mottle+.07*pores;
       skin=mix(skin,skin*vec3(1.02,.82,.72),.22*smoothstep(.58,.85,mottle));
       float droplet=pow(max(0.,grNoise(p*235.)),7.);
@@ -161,6 +175,7 @@ function buildHumanSkin(parent){
     return new Type(bytes.buffer);
   }
   const geo=new THREE.BufferGeometry();
+  geo.setAttribute('faceMaterial',new THREE.BufferAttribute(decode(data.faceMaterial,Uint8Array),3,true));
   geo.setAttribute('position',new THREE.BufferAttribute(decode(data.position,Float32Array),3));
   geo.setAttribute('color',new THREE.BufferAttribute(decode(data.color,Uint8Array),3,true));
   geo.setAttribute('skinIndex',new THREE.BufferAttribute(decode(data.indices,Uint8Array),4));
@@ -180,12 +195,12 @@ function buildHumanSkin(parent){
   // A groom of overlapping alpha-cut strand cards, rooted in actual
   // scalp triangles. The underlying scalp carries only a thin root tint.
   // All texture pixels and groom geometry are original and deterministic.
-  const scalp=geo.attributes.position,scalpN=geo.attributes.normal,scalpC=geo.attributes.color;
+  const scalp=geo.attributes.position,scalpN=geo.attributes.normal;
   const locks=[],lockColors=[],lockIndices=[],lockUV=[],roots=[];
   let seed=98731;
   const random=()=>{seed=(1664525*seed+1013904223)>>>0;return seed/4294967296;};
   const V=(...a)=>new THREE.Vector3(...a);
-  const rootable=i=>scalp.getZ(i)>.54&&scalpC.getX(i)<.24&&scalpC.getY(i)<.16&&scalpC.getZ(i)<.12&&scalp.getY(i)>.074;
+  const rootable=i=>geo.attributes.faceMaterial.getY(i)>.9&&scalp.getZ(i)>.54&&scalp.getY(i)>.074;
   const samples=[];
   for(let k=0;k<geo.index.count;k+=3){
     const ids=[geo.index.getX(k),geo.index.getX(k+1),geo.index.getX(k+2)];

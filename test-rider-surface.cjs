@@ -11,7 +11,7 @@ const materials=new Map();
 pose.root.traverse(o=>{
   if(o.isMesh&&o.visible)for(const m of [].concat(o.material)){
     const key=m.customProgramCacheKey();
-    if(key.startsWith('lipline-wet-surface-3:'))materials.set(key.split(':')[1],m);
+    if(key.startsWith('lipline-wet-surface-4:'))materials.set(key.split(':')[1],m);
   }
 });
 assert.deepEqual([...materials.keys()].sort(),['deck','fin','human','rail','rubber','slick']);

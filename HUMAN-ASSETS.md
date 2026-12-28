@@ -117,3 +117,16 @@ The locked shoreline, reflecting wall, CFD wave data, water shader,
 control and trick physics are unchanged. Verify with
 `node test-hero-art.cjs`, the wide posture, round camera and round tricks
 tests, and the coastal lock tests.
+
+
+## Facial material correction (CFD71)
+
+The obsolete scalp cutoff included the forehead, nose, cheeks and eye
+sockets, and the shader mistook dark scalp colors for clothing. The
+regenerated asset encodes three explicit per-vertex head, scalp, and eye
+labels. The face uses skin pigment; only the anatomically curved scalp
+hairline receives hair pigment. Separate eye shading restores centered
+irises and restrained brows. The existing fitted hair, UVs, topology,
+bone landmarks, weights and all non-head positions are unchanged.
+`node test-hero-art.cjs` checks frontal head labels, exclusive eye/scalp
+regions and both loaded/offline material paths.

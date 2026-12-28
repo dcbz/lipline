@@ -7,7 +7,7 @@ const get=p=>{const b=zlib.gunzipSync(fs.readFileSync('wave-assets/cfd/'+p));ret
 const d=C.decodeBundle(get('aframe-107.cfd.gz'));d.swell='aframe';C.decodeLook(get('aframe-107-look.gz'),d);
 for(const mode of ['neutral','pump','air']){
  const r=C.bindRide(Line.startRide('wedge',0,12345),d),pose=env.rig(new THREE.Scene()),h=pose.root.userData.human;
- let minArch=Infinity,maxArch=-Infinity,head=0,minPelvis=999,maxPelvis=-999,maxGrip=0,maxStep=0,prev=null,frames=0,open=0,air=false,rows=[],maxChest=0,strokes={down:[],up:[]};
+ let minArch=Infinity,maxArch=-Infinity,head=0,minPelvis=999,maxPelvis=-999,maxGrip=0,maxStep=0,prev=null,frames=0,open=0,air=false,rows=[],maxChest=0,trimSamples=[],strokes={down:[],up:[]};
  const p=n=>h.rest[n].bone.position.clone();
  for(let i=0;i<1400&&!r.crash&&!r.ended;i++){
   const t=r.rideTime,q=t-.2;let inp={};
@@ -22,6 +22,10 @@ for(const mode of ['neutral','pump','air']){
       const k=r.pumpStroke>0?'down':'up';
       strokes[k].push({arch:chest.y-pelvis.y,lead:p('hand_l').z,trail:p('hand_r').z,hi:pelvis.y});
     }
+    if(mode==='neutral'&&r.inTube&&r.sea.aperture(r.x,r.z)>2.3&&r.rideTime>1.35){
+      const l=p('foot_l').y-p('calf_l').y,rr=p('foot_r').y-p('calf_r').y;
+      trimSamples.push([l,rr]);
+    }
     maxGrip=Math.max(maxGrip,...grip);
     const cur=['pelvis','spine_03','head','upperarm_l','upperarm_r','lowerarm_l','lowerarm_r','hand_l','hand_r','calf_l','calf_r','foot_l','foot_r'].map(p);
     if(prev)cur.forEach((v,j)=>{maxStep=Math.max(maxStep,v.distanceTo(prev[j]))});prev=cur;frames++;
@@ -30,13 +34,17 @@ for(const mode of ['neutral','pump','air']){
  }
  const avg=a=>a.length?Object.fromEntries(Object.keys(a[0]).map(k=>[k,a.reduce((s,x)=>s+x[k],0)/a.length])):null;
  const phases={down:avg(strokes.down),up:avg(strokes.up)};
- console.log(JSON.stringify({mode,frames,minArch,maxArch,maxChest,head,minPelvis,maxPelvis,maxGrip,maxStep,clean:!r.crash,air,ride:r.rideTime,points:r.points,phases,rows}));
+ const trim=trimSamples.length?trimSamples.reduce((a,b)=>[a[0]+b[0]/trimSamples.length,a[1]+b[1]/trimSamples.length],[0,0]):null;
+ console.log(JSON.stringify({mode,frames,minArch,maxArch,maxChest,head,minPelvis,maxPelvis,maxGrip,maxStep,clean:!r.crash,air,ride:r.rideTime,points:r.points,phases,trim,rows}));
  assert.ok(!r.crash&&frames>350,'approved physical ride remains supported');
  assert.ok(maxGrip<.025&&maxStep<.055,'no broken hand grip or abrupt grounded posture jump');
  const expected={neutral:479.03110888836403,pump:477.6770252252293,air:984.3658517256015};
  assert.ok(Math.abs(r.points-expected[mode])<1e-7,'visual pose cannot change the approved ride score');
  if(!process.env.POSE_SOURCE){
-   if(mode==='neutral')assert.ok(minArch>.16&&head>.30&&minPelvis>.15&&maxPelvis<.20,'neutral chest rises with hip support');
+   if(mode==='neutral'){
+     assert.ok(minArch>.16&&head>.30&&minPelvis>.15&&maxPelvis<.20,'neutral chest rises with hip support');
+     assert.ok(trimSamples.length>30&&trim[0]>.10&&trim[1]>.15,'natural raised fins in a genuine open barrel');
+   }
    else{assert.ok(maxArch>.19&&head>.34,'climbing pump extends the arched chest');assert.ok(phases.down&&phases.up&&Math.abs(phases.down.trail-phases.up.trail)>.035,'trailing hand slides during the two pump phases');}
  }
 }

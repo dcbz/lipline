@@ -3,12 +3,14 @@
 // Each material supplies base color, roughness and a derivative-filtered
 // micro-height field to Three's standard PBR lighting path.
 function riderSurface(mat,kind){
-  mat.customProgramCacheKey=()=> 'lipline-wet-surface-1:'+kind;
+  mat.customProgramCacheKey=()=> 'lipline-wet-surface-2:'+kind;
+  const seaShade={value:0};mat.userData.seaShade=seaShade;
   mat.onBeforeCompile=shader=>{
+    shader.uniforms.seaShade=seaShade;
     shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vRiderRest;')
       .replace('#include <begin_vertex>','#include <begin_vertex>\nvRiderRest=position;');
     shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>
-      varying vec3 vRiderRest;
+      varying vec3 vRiderRest;uniform float seaShade;
       float grSin(float phase){
         // Suppress detail when its wavelength falls below a pixel.
         return sin(phase)*(1.-smoothstep(.65,3.0,fwidth(phase)));
@@ -117,7 +119,7 @@ function riderSurface(mat,kind){
       diffuseColor.rgb*=.76+.20*grain-.15*ribs;
       gearRough=.57+.16*grain;gearHeight=grain*.00023+ribs*.00065;
     `;
-    shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\n'+surface)
+    shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\n'+surface+'\ndiffuseColor.rgb*=mix(vec3(1.),vec3(.68,.91,.82),seaShade);')
       .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=clamp(gearRough,.20,.85);')
       .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\nnormal=grBump(-vViewPosition,normal,gearHeight);');
   };
@@ -738,8 +740,9 @@ function buildSurfer(scene) {
     riderGrp.traverse(o=>{if(o.isMesh&&!keep.has(o))o.visible=false;});
     riderGrp.userData.human=human;
   }
+  const shaded=new Set();riderGrp.traverse(o=>{if(o.material?.userData?.seaShade)shaded.add(o.material.userData.seaShade);});
   const v = (...a) => new THREE.Vector3(...a);
-  let previous, poseState={load:0,reach:0,arch:0,twist:0,legs:0,sway:0,compression:0,fore:0,fin:0,look:0,heave:0,boardClearance:0,stroke:0,spine:0}, lastT=0;
+  let previous, poseState={load:0,reach:0,arch:0,twist:0,legs:0,sway:0,compression:0,fore:0,fin:0,look:0,heave:0,boardClearance:0,stroke:0,spine:0,trimLegs:0,seaShade:0}, lastT=0;
   const smooth=(a,b,x)=>{const u=Surf.clamp((x-a)/(b-a));return u*u*(3-2*u);};
   const mix=(a,b,t)=>a+(b-a)*t;
   const draw=(r,pitch,bank,yaw) => {
@@ -770,8 +773,11 @@ function buildSurfer(scene) {
     poseState.stroke=mix(poseState.stroke,stroke,f);
     const sink=Math.max(0,poseState.stroke),rise=Math.max(0,-poseState.stroke);
     const chamber=r.inTube&&r.sea.aperture?smooth(1.30,2.50,r.sea.aperture(r.x,r.z)):1;
-    const profile=planing?(.040+.024*rise-.022*sink)*chamber:0;
+    poseState.seaShade=mix(poseState.seaShade,!air&&r.inTube?.83:0,f);
+    for(const u of shaded)u.value=poseState.seaShade;
+    const profile=planing?(.040+.024*rise-.022*sink+.010*(r.inTube?1:0))*chamber:0;
     poseState.spine=mix(poseState.spine,profile,f);
+    poseState.trimLegs=mix(poseState.trimLegs,planing&&r.inTube?chamber*(1-Surf.clamp((r.legs||0)*2)):0,snap?1:1-Math.exp(-dt*4.5));
     const flow=r.sea.sample(r.x,r.z);
     const pulse=air?0:Surf.clamp(Math.abs(flow.st)*.11+Math.abs(flow.rebound)*.10,0,.32);
     poseState.heave=mix(poseState.heave,pulse,f);
@@ -781,7 +787,7 @@ function buildSurfer(scene) {
     poseState.compression=mix(poseState.compression,Surf.clamp(compress),f);
     poseState.sway=mix(poseState.sway,air?0:-load*.108, f);
     poseState.fore=mix(poseState.fore,air?-.018:.083*drive+.038*wash-.055*cut+(planing?.020*sink-.016*rise:0),f);
-    const supportedArch=(r.inTube?.36+.06*drive-.10*poseState.compression:.47+.12*drive-.16*poseState.compression)+(planing?(.035*rise-.024*sink)*chamber:0);
+    const supportedArch=(r.inTube?.36+.085*chamber+.06*drive-.10*poseState.compression:.47+.12*drive-.16*poseState.compression)+(planing?(.035*rise-.024*sink)*chamber:0);
     const desiredArch=wiped?-.36:air?.26+.19*invert-.12*aerialTuck+.40*spinTuck:Math.max(.10,supportedArch-.48*(r.duck||0)-(paddling?.17:0));
     poseState.arch=mix(poseState.arch,desiredArch,f);
     poseState.twist=mix(poseState.twist,-load*.52-.35*cut+.18*invert,f);
@@ -897,8 +903,8 @@ function buildSurfer(scene) {
       // Photo-reference invert: a pronounced asymmetric scissor of the fins;
       // yaw spins and barrel rolls tuck both knees instead.
       const foot=v(s*(.123+invert*(s>0?.30:.22)+.03*lift-.035*aerialTuck)+shift*.33+s*.035*poseState.fin,
-        .095+kick+.46*lift+(!air?.11*poseState.fin*(s*L>0?.10:1)+.10*drive*(s===1?1:0)+.075*cut*(s===-1?1:0):0)+(.19*(1-recover)+invert*(s>0?.34:-.15)+.25*aerialTuck)*(air?1:0),
-        (human?-1.08:-.951)+.29*lift+.035*poseState.fin+.17*invert*(s>0?1:-.45)+.20*aerialTuck);
+        .095+kick+.46*lift+(!air?poseState.trimLegs*(s>0?.15:.24):0)+(!air?.11*poseState.fin*(s*L>0?.10:1)+.10*drive*(s===1?1:0)+.075*cut*(s===-1?1:0):0)+(.19*(1-recover)+invert*(s>0?.34:-.15)+.25*aerialTuck)*(air?1:0),
+        (human?-1.08:-.951)+.29*lift+(!air?poseState.trimLegs*(s>0?.10:.15):0)+.035*poseState.fin+.17*invert*(s>0?1:-.45)+.20*aerialTuck);
       // At the peak of the invert use hip-relative leg extension. One
       // leg reaches up/out, the other down/out, as in a real scissor;
       // do not simply rotate an otherwise rigid prone body with the board.
@@ -916,7 +922,7 @@ function buildSurfer(scene) {
         p.surfaceFlex=snap?adjust:mix(p.surfaceFlex||0,adjust,Math.min(1,dt*15));
         foot.y+=p.surfaceFlex;
       }else p.surfaceFlex=0;
-      const legHint=v(s*(.105+invert*.10)+shift*.7,.125-.09*lift+.05*crouch+(air?.12:0)+kick*.5,-.59+fore*.4);
+      const legHint=v(s*(.105+invert*.10)+shift*.7,.125-.09*lift-.065*poseState.trimLegs+.05*crouch+(air?.12:0)+kick*.5,-.59+fore*.4);
       if(air&&['forward','reverse','backflip','ars'].includes(r.airTrick))legHint.copy(hip.clone().add(v(s*.09,-.62,-.16)));
       if(wiped)legHint.copy(hip.clone().add(v(s*.26,-.10,-.29)));
       if(air&&r.airTrick==='invert'){
@@ -942,7 +948,7 @@ function buildSurfer(scene) {
       p.finGroup.position.z=ankle.distanceTo(knee);
       p.finGroup.quaternion.copy(p.leg.group.quaternion).multiply(p.leg.lower.quaternion).invert();
       p.finGroup.rotateY(Math.PI+s*.08+invert*s*.36);
-      p.finGroup.rotateX(kick*2.1+.026+invert*s*.28-.72*lift-.22*aerialTuck-.48*spinTuck+s*L*.11+(planing&&lift<.1?.065*rise-.048*sink:0));
+      p.finGroup.rotateX(kick*2.1+.026+invert*s*.28-.72*lift-(!air?.54*poseState.trimLegs:0)-.22*aerialTuck-.48*spinTuck+s*L*.11+(planing&&lift<.1?.065*rise-.048*sink:0));
       if(Math.max(scissor,spinTuck)>.001){
         // Point the real fin down the extended shin, with its blade plane
         // following the leg instead of staying fixed to the board.

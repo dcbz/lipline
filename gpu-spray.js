@@ -44,10 +44,10 @@ function buildGPUWaveSpray(scene,mobile){
         float rad=mix(.0024,.020,pow(a,2.8))*(.8+.35*power);
         // A small subset of the *measured* energetic impact emitters
         // produce turbulent airborne mist, not a solid painted wall.
-        mist=mistGain*impact*step(.55,power)*step(.84,a);
+        mist=mistGain*impact*step(.39,power)*step(.70,a);
         float burst=impact*step(.78,b);
-        rad+=burst*.019*c;rad=mix(rad,.10+.18*b*b,mist);
-        vec3 v=vec3(.45+b*2.2,mix(.7+c*3.1,3.1+c*4.6,impact)*power,(a-.48)*2.65);
+        rad+=burst*.019*c;rad=mix(rad,.14+.28*b*b,mist);
+        vec3 v=vec3(.45+b*2.2,mix(.7+c*3.1,3.5+c*5.2,impact)*power,(a-.48)*2.65);
         v.y=mix(v.y,-.85-c*2.1,fall);
         v.x+=impact*(.5+a*1.65);v.y+=mist*(1.1+2.3*c)*power;
         v+=impact*vec3(clamp(meta.y,-3.,3.)*.55,max(0.,-meta.z)*.25,clamp(meta.w,-3.,3.)*.45);
@@ -70,10 +70,10 @@ function buildGPUWaveSpray(scene,mobile){
         axis=length(motion)>.1?normalize(motion):vec2(0.,1.);
         elongation=1.+min(2.3,length(motion)*.135)*(1.-.40*mist);
         float diameter=rad*pixels/max(.6,-view.z);
-        gl_PointSize=clamp(diameter*elongation,1.,mix(13.,${mobile?'32.':'48.'},mist));
+        gl_PointSize=clamp(diameter*elongation,1.,mix(13.,${mobile?'40.':'58.'},mist));
         opacity=smoothstep(.05,.34,power)*smoothstep(.02,.09,age)*(1.-smoothstep(life*.63,life,age))*
           smoothstep(.8,2.7,-view.z)*min(1.,diameter*diameter)*(.68+.24*c);
-        opacity*=mix(1.+.20*burst,.26*(1.-smoothstep(.22,.70,age)),mist);sparkle=step(.87,b)*(1.-mist);
+        opacity*=mix(1.+.20*burst,.35*(1.-smoothstep(.22,.76,age)),mist);sparkle=step(.87,b)*(1.-mist);
       }`,
     fragmentShader:`varying float opacity,elongation,sparkle,mist,mistSeed;varying vec2 axis;
       float salt(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}

@@ -105,3 +105,26 @@ cover successful warm load, pending/failed image, atomic late upgrade,
 required-wave recovery, HUD cue and identical locked coast geometry.
 No water recordings/geometry, physics, inputs, camera or actual textures
 changed; actual iPhone hardware has not been tested.
+
+CFD66 visual reference pass: original Bodyboarding THE GAME reel
+DheKlPQRNSQ used as visual inspiration, not as a source of assets.
+Measured roof thickness now attenuates sea-green transmission, with
+a continuous fixed-axis world noise for the flowing surface. Separate
+the advected lower-surface foam from actual vertex aeration: upward
+facing normal and roof/pocket gates prevent a horizontal foam field
+painting the vertical barrel face. Real contact GPU spray has stronger
+mist, with the same 24,576 / 49,152 particle budget and source slots.
+No geometry, contact, timing, wave guide, selection, controls or physics
+changed. More arched prone trim and asymmetrically raised fins in open
+barrels; chest/hip support and grip stay continuous; material takes
+green reflected light. Slightly closer chase only in the wide open
+pocket, retaining all dry-ray, full-rig and optical checks.
+Measured neutral ankle above knee (left/right) -0.029/-0.025 to
+0.229/0.303 m during open barrel; max grip error < 2e-16 m, largest
+grounded pose step 0.053 m. Exact previous scores neutral/pump/air.
+Both portrait and landscape: wide 357/357 framed, heavy 278/278 framed,
+317/317 and 237/237 prewash core clear, zero neutral sudden relocations.
+All six actual touch trick tests, human/invert/spin pose, split foam
+and mobile loader tests passed. Actual 390x844 A/B full heat 2300 both;
+p95 18.1/18.1 ms baseline vs 18.0/18.1 ms final. No JS errors; no
+physical iPhone performance test. Further AAA polish remains open.

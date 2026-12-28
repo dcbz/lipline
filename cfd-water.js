@@ -142,7 +142,45 @@ function buildCFDWater(scene,mobile,data,shader){
      .replace('current.a*1.62*vGround*(1.-.87*vPocket)',
        'current.a*2.35*(.45+.55*vGround)*(1.-.85*vPocket)')
      .replace('float foam=smoothstep(.16,.72,aeration);','float foam=smoothstep(.135,.69,aeration);')
-     .replace('vec3(1.70)','vec3(1.52)');
+     .replace('vec3(1.70)','vec3(1.52)')
+     // Sunlight passing through an actual overhanging sheet: sea-green
+     // transmission in the thin ceiling, dark water below it, and a
+     // measured thickness gradient instead of the old blue wash.
+     .replace('vec3 deep=vec3(.004,.069,.15),blue=vec3(.009,.24,.39),teal=vec3(.018,.70,.59);',
+       'vec3 deep=vec3(.003,.046,.056),blue=vec3(.008,.22,.19),teal=vec3(.028,.69,.48);')
+     .replace('vec3(.009,.44,.43),greenFace*(.36+.24*lightThrough)',
+       'vec3(.009,.37,.29),greenFace*(.44+.24*lightThrough)')
+     .replace('vec3(.016,.24,.29),vec3(.035,.52,.46)',
+       'vec3(.012,.19,.15),vec3(.045,.43,.32)')
+     .replace('float enclosure=clamp(max(vInner,vPocket*(.42+.52*wall)),0.,1.);',`
+       float enclosure=clamp(max(vInner,vPocket*(.42+.52*wall)),0.,1.);
+       float sheet=smoothstep(.025,.98,vInner);
+       float thickness=max(.065,vDepth);
+       float sunPath=thickness/max(.48,abs(dot(raw,sun)));
+       vec3 transmission=exp(-vec3(1.65,.44,.29)*sunPath);
+       float upper=smoothstep(.50,3.35,p.y)*(.60+.40*wall);
+       float roofGlow=max(sheet*.88,upper*.95)*(.78+.22*lightThrough);
+       vec3 litSheet=vec3(.045,.40,.30)+transmission*vec3(.20,.53,.40);
+       water=mix(water,litSheet,roofGlow*.88);
+       float under=vPocket*(1.-max(sheet,upper));
+       water*=1.-under*.16;
+       // Fine stretched highlights follow the overturning direction,
+       // modulated by the measured foam and thickness fields.
+       float silk=smoothstep(.46,.86,mid.x*.64+small.x*.36);
+       water+=vec3(.035,.15,.095)*silk*roofGlow*exp(-thickness*.4)*nearFade;
+     `)
+     .replace('vec3 axis=vec3(1.08,1.10,1.-.24*current.b);',
+       'vec3 axis=vec3(.82,.84,1.22);')
+     // The 2D advected foam is a surface field on the lower water skin.
+     // Never project it up the vertical face or across the air cavity.
+     .replace('float froth=clamp(max(vSurf.x,current.a*2.35*(.45+.55*vGround)*(1.-.85*vPocket))+wakeFoam*1.05+',
+       'float froth=clamp(max(vSurf.x*(1.-.75*max(sheet,upper)*smoothstep(.06,.72,vDepth)),current.a*2.35*(.45+.55*vGround)*(1.-.85*vPocket)*smoothstep(.25,.74,raw.y)*(1.-.96*sheet))+wakeFoam*1.05+')
+     .replace('float foamPatch=mix(mix(brush(fuv*3.9),brush(fuv2*3.9),blendFlow),mottling,.22),clump=mix(mix(brush(fuv*12.6+foamPatch*.6),brush(fuv2*12.6+foamPatch*.6),blendFlow),micro,.26);',
+       'float foamPatch=mix(mix(mix(brush(fuv*3.9),brush(fuv2*3.9),blendFlow),mottling,.22),mix(mid.x,mottling,.48),sheet),clump=mix(mix(mix(brush(fuv*12.6+foamPatch*.6),brush(fuv2*12.6+foamPatch*.6),blendFlow),micro,.26),mix(small.x,micro,.42),sheet);')
+     .replace('float bubbles=mix(brush(fuv*31.+clump*.5),.5,1.-fineFade),grain=mix(brush(fuv*65.),.5,1.-fineFade);',
+       'float bubbles=mix(mix(brush(fuv*31.+clump*.5),micro,sheet),.5,1.-fineFade),grain=mix(brush(fuv*65.),.5,1.-fineFade);')
+     .replace('vec3 whitewater=mix(vec3(.34,.52,.61),vec3(.99,.995,1.),light);',
+       'vec3 whitewater=mix(vec3(.32,.46,.45),vec3(.99,.995,.98),light);');
  }
  const initialFlow=shader.uniforms.flowMap.value;
  const mesh=new THREE.Mesh(new THREE.BufferGeometry(),shader);mesh.frustumCulled=false;scene.add(mesh);

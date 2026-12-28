@@ -213,6 +213,10 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
   // Separate gently from the falling lip as the actual air pocket closes.
   const aperture=sea.aperture(r.x,r.z);
   const squeeze=r.inTube?Surf.clamp((2.3-aperture)/1.5):0;
+  // Nudge the established trailing view closer only in the wide,
+  // body-sized open pocket. Safety constraints remain identical.
+  const openFrame=aframe&&sea.data?.rampControl?.pocketTrim&&r.inTube?Surf.clamp((aperture-2.3)/1.2)*Surf.clamp((r.rideTime-.5)/.65):0;
+  desired.z-=.29*openFrame;desired.y-=.075*openFrame;
   desired.x+=.85*squeeze;desired.y+=.12*squeeze;
   if(aframe&&r.lip>0){
     const loading=Surf.clamp(r.bottomDrive*.8+Math.max(0,-r.vx)*.06,0,1);
@@ -223,7 +227,7 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
   const preferred=old.clone().lerp(desired,alpha);
   const legal=p=>p.x<14.35&&surface.dry(p);
   const targetFor=o=>{
-    const lead=aframe?3.2:2.25,lookZ=r.z+lead,subjectX=r.x-o.x*lead/Math.max(1.7,o.z)*(aframe?.52:.78);
+    const lead=aframe?3.2-.22*openFrame:2.25,lookZ=r.z+lead,subjectX=r.x-o.x*lead/Math.max(1.7,o.z)*(aframe?.52:.78);
     if(!hollow)return V(subjectX,r.y+.68,-lookZ);
     // Read a real air aperture ahead, not the fixed world axis. Blend
     // toward it only when the body-sized gap exists and the path is dry.

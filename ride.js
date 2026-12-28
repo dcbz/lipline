@@ -889,6 +889,19 @@
         for(const [a,b] of tracked?[[.65,1],[.35,1],[0,1],[-.25,1],[.5,.65],[0,.65],[-.25,.65],[.2,.3],[0,.3],[0,0]]:[[.5,1],[0,1],[-.30,1],[.5,.7],[0,.7],[-.30,.7],[.1,.4]]){
           if(valid(x0+dx*a,z0+dz*b)){dx*=a;dz*=b;found=true;break;}
         }
+        // When a requested up-face step loses contact, the rail may
+        // instead scrub shoreward along the same reachable lower skin.
+        // Test a few board-width fractions, not a new position snap.
+        if(!found&&tracked&&sea.data?.rampGuide&&!r.lip&&!r.groundLost){
+          const max=11.3*vs*dt;
+          for(const a of [.35,.65,1]){
+            const xx=clamp(dx+max*a,-max,max);
+            for(const b of [1,.65,.3,0]){
+              if(valid(x0+xx,z0+dz*b)){dx=xx;dz*=b;found=true;break;}
+            }
+            if(found)break;
+          }
+        }
         if(found){r.vx=dx/dt;r.vz=dz/dt;r.cue='TRIM UNDER THE LIP';r.railSlide=true;}
         // If the measured moving water engulfs the board at every
         // reachable position, it is a wipeout, not a vertical snap.
@@ -1072,7 +1085,16 @@
         r.boost = clamp(r.boost + 0.26);
       }
     } else {
-      if(sea.cfd&&surface-(r.cfdGround??r.y)>(sea.data?.swell==='aframe'?.55:.65)){beginWipeout(r,'CAUGHT BY THE LIP');return;}
+      if(sea.cfd&&surface-(r.cfdGround??r.y)>(sea.data?.swell==='aframe'?.55:.65)){
+        // The lower skin of a genuinely open pocket can rise faster
+        // than a saved frame. The earlier reachable-contact check
+        // permits this exact case; don't immediately override it with
+        // a contradictory lip collision. Resolve through bounded
+        // board suspension and the existing depth/time wipeout checks.
+        const gap=sea.aperture(r.x,r.z),depth=surface-r.y;
+        const recover=sea.data?.trackIncident&&sea.data?.rampGuide&&!r.lip&&gap>1.0&&depth<.76&&r.y+.40<surface+gap-.08;
+        if(!recover){beginWipeout(r,'CAUGHT BY THE LIP');return;}
+      }
       settleGround(r,dt,surface);
     }
     r.points += dt * r.speed * (r.inTube ? 14 : 2.8);

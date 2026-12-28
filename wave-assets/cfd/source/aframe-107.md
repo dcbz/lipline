@@ -48,3 +48,31 @@ variation), frame mean 16.91/17.35ms vs 16.94/17.40ms for wide/heavy;
 p95 17.1/17.0ms vs 18.1/18.1ms. No JS errors. Deterministic ride and
 camera regressions pass; physical archives and ride code remain exactly
 unchanged. Not an actual iPhone hardware performance test.
+
+
+## CFD63 — lower-skin rail recovery
+
+A broad control sweep found a contradictory collision check: the
+reachable lower-contact logic would allow a brief rise in a genuinely
+open pocket, but the final per-frame height check still immediately
+triggered a lip wipeout. Ordinary unarmed contact now allows that
+limited recovery, subject to the same board suspension, depth, and
+duration checks. When the requested step has no reachable contact, the
+rail can scrub shoreward along a continuous sampled lower surface
+within its existing horizontal speed bound. No positions or heights
+are snapped; no new impulse or artificial air trigger. Armed air
+approaches and actual deep/closing water remain subject to wipeouts.
+
+700 representative fixed-step rail, steering, and pump runs, using the
+same exact wide and heavy CFD archives: wide clean 191/350 -> 290/350
+(99 previously failing runs survived, zero prior successes regressed);
+heavy 252/350 -> 265/350 (13 rescued, zero regressions). Max grounded
+vertical step 0.138m wide / 0.132m heavy at 90Hz. Neutral and GO-only
+routes retain the prior exact scores/timing; established 18/18
+takeoffs, wide ramp and all six touch tricks, camera, original true
+wipeout and contact tests passed. Actual phone-sized desktop browser
+reproduced a false wipeout at 3.067s after a brief ordinary up-face
+rail; the same input remained on the face at 5.511s after the fix,
+with the same 0.111m maximum grounded step and no JS errors.
+No actual iPhone hardware test. Wave mesh, aperture, velocities,
+motion, guide data, spawn and all visual/controls code unchanged.

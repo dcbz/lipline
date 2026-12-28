@@ -3,7 +3,7 @@
 // Each material supplies base color, roughness and a derivative-filtered
 // micro-height field to Three's standard PBR lighting path.
 function riderSurface(mat,kind){
-  mat.customProgramCacheKey=()=> 'lipline-wet-surface-2:'+kind;
+  mat.customProgramCacheKey=()=> 'lipline-wet-surface-3:'+kind;
   const seaShade={value:0};mat.userData.seaShade=seaShade;
   mat.onBeforeCompile=shader=>{
     shader.uniforms.seaShade=seaShade;
@@ -43,43 +43,43 @@ function riderSurface(mat,kind){
       // sharp cuffs and panels are evaluated analytically in bind pose.
       float hairMask=smoothstep(.50,.54,p.z)*(1.-smoothstep(.14,.24,c.r));
       float suitMask=(1.-smoothstep(.22,.50,c.r))*(1.-hairMask);
-      // Recover the real garment boundary from its anatomical cut, rather
-      // than the coarse vertex-color interpolation on the base mesh.
+      // The athletic model has an exposed torso, opaque tailored boardshorts
+      // and fitted fin socks. Rest-space cuts and piping follow the mesh.
       float armU=(abs(p.x)-.197)*.68-(p.z-.275)*.73;
-      float armRegion=smoothstep(.20,.25,abs(p.x))*(1.-smoothstep(.20,.24,armU))*smoothstep(.125,.145,armU);
-      float shortRegion=(1.-smoothstep(.23,.27,abs(p.x)))*smoothstep(-.57,-.54,p.z)*(1.-smoothstep(-.43,-.405,p.z));
-      suitMask=mix(suitMask,1.-smoothstep(.167,.174,armU),armRegion);
-      suitMask=mix(suitMask,smoothstep(-.492,-.485,p.z),shortRegion);
       float sock=smoothstep(.99,1.045,-p.z);
-      suitMask=max(suitMask,sock);
+      float shortsArea=(1.-smoothstep(.25,.30,abs(p.x)))*smoothstep(-.65,-.51,p.z)*(1.-smoothstep(-.09,-.065,p.z));
+      float shortCut=smoothstep(-.53,-.505,p.z)*(1.-smoothstep(-.097,-.089,p.z));
+      suitMask=max(sock,max(suitMask,shortsArea*shortCut));
       float skinMask=(1.-suitMask)*(1.-hairMask);
-      float back=smoothstep(.19,.26,p.y);
-      float trunk=(1.-smoothstep(.20,.265,abs(p.x)))*smoothstep(-.25,-.15,p.z)*(1.-smoothstep(.32,.42,p.z));
-      float sideEdge=abs(p.x)-(.105+.036*grSin(p.z*9.)+.018*smoothstep(.12,.32,p.z));
-      float sidePanel=trunk*smoothstep(-.006,.006,sideEdge)*smoothstep(-.19,-.12,p.z)*(1.-smoothstep(.27,.32,p.z));
-      float seam=trunk*grLine(sideEdge,.0028)*back;
-      float shoulder=trunk*back*grLine(p.z-.255+.10*abs(p.x),.0027);
-      float waist=back*(1.-smoothstep(.19,.24,abs(p.x)))*grLine(p.z+.185-.12*abs(p.x),.0025);
-      float sleeveEdge=armU-.165;
-      float sleeve=smoothstep(.22,.29,abs(p.x))*(1.-smoothstep(.48,.52,abs(p.x)))*grLine(sleeveEdge,.003);
-      float cuff=grLine(p.z+.482,.003)* (1.-smoothstep(.22,.28,abs(p.x)));
-      float seamAll=max(max(max(seam,shoulder),waist),max(sleeve,cuff));
-      float zipper=trunk*back*grLine(p.x,.0055)*smoothstep(-.13,-.10,p.z)*(1.-smoothstep(.305,.34,p.z));
+      float back=smoothstep(.17,.28,p.y);
+      float waist=grLine(p.z+.104+.027*abs(p.x),.009);
+      float hem=grLine(p.z+.489-.07*abs(p.x),.006);
+      float outer=grLine(abs(p.x)-(.145+.095*smoothstep(-.49,-.15,p.z)),.0045);
+      float inseam=grLine(abs(p.x)-.042,.0028);
+      float seamAll=max(max(waist,hem),max(outer,inseam))*suitMask;
       float stitches=step(.38,grSin(p.z*880.+p.x*620.))*seamAll;
       float fabric=grSin(p.x*1550.+p.z*490.)*grSin(p.z*1550.-p.y*690.);
       float grain=grNoise(p*195.);
-      float folds=grSin(p.z*97.+p.x*34.+4.*grNoise(p*12.));
-      float neopreneFold=folds*(.35+.65*grNoise(p*22.));
-      vec3 cloth=mix(vec3(.018,.027,.033),vec3(.007,.22,.25),sidePanel);
-      cloth*=.83+.20*grain+.10*fabric+.12*neopreneFold;
-      cloth=mix(cloth,vec3(.012,.016,.018)*(.88+.17*grain),sock);
-      cloth=mix(cloth,vec3(.035,.048,.055),seamAll*.82);
-      cloth=mix(cloth,vec3(.11,.16,.18),stitches*.40);
-      cloth=mix(cloth,vec3(.025,.032,.042),zipper);
-      cloth+=zipper*step(.12,grSin(p.z*1080.))*vec3(.05,.06,.065);
+      float folds=grSin(p.z*85.+p.x*47.+4.*grNoise(p*15.));
+      float neopreneFold=folds*(.28+.72*grNoise(p*24.));
+      float pipe=max(hem,outer)*.78;
+      vec3 cloth=vec3(.018,.030,.048)*(.82+.23*grain+.08*fabric+.14*neopreneFold);
+      cloth=mix(cloth,vec3(.009,.013,.016)*(.88+.17*grain),sock);
+      cloth=mix(cloth,vec3(.045,.095,.10),waist*.82);
+      cloth=mix(cloth,vec3(.24,.32,.32),pipe*.74);
+      cloth=mix(cloth,vec3(.10,.14,.15),stitches*.36);
+      float zipper=0.;
       // Warm sun-exposed skin, small freckles, and damp highlights.
       float mottle=grNoise(p*36.),pores=grNoise(p*530.);
-      vec3 skin=vec3(.43,.225,.125)*(.93+.10*grNoise(p*14.));
+      vec3 skin=vec3(.42,.238,.146)*(.94+.12*grNoise(p*14.));
+      // Very low-frequency anatomical occlusion makes the existing
+      // sculpted lumbar groove and shoulder blades read under wet light.
+      float trunk=back*(1.-smoothstep(.20,.265,abs(p.x)))*smoothstep(-.10,.03,p.z)*(1.-smoothstep(.30,.42,p.z));
+      float spine=exp(-p.x*p.x/.0012)*trunk;
+      float scap=exp(-pow((abs(p.x)-.108)/.042,2.)-pow((p.z-.175)/.11,2.))*trunk;
+      skin*=1.-.12*spine+.08*scap;
+      float cuff=smoothstep(.21,.25,abs(p.x))*smoothstep(.025,.04,armU)*(1.-smoothstep(.089,.108,armU))*step(0.,p.x);
+      skin=mix(skin,vec3(.009,.014,.016),cuff*.98);
       float eyeMask=smoothstep(.60,.65,p.z)*smoothstep(.68,.80,c.b);
       skin=mix(skin,pow(max(c,vec3(.001)),vec3(1.95)),eyeMask);
       skin*=.86+.20*mottle+.07*pores;
@@ -89,8 +89,8 @@ function riderSurface(mat,kind){
       float fineHair=grSin(p.x*1120.+p.z*490.+4.*grNoise(p*53.));
       vec3 hair=vec3(.035,.018,.009)*(.65+.32*darkHair+.22*fineHair+.28*grain);
       diffuseColor.rgb=mix(mix(skin,cloth,suitMask),hair,hairMask);
-      gearRough=mix(mix(.47+.13*mottle-.20*droplet,.49+.15*grain-.06*neopreneFold,suitMask),.34+.13*grain,hairMask);
-      gearHeight=skinMask*(pores*.00010+droplet*.0008)+suitMask*(fabric*.00013+neopreneFold*.00055+seamAll*.0011+zipper*.001)+hairMask*(darkHair*.0008+fineHair*.00014);
+      gearRough=mix(mix(.42+.15*mottle-.14*droplet,.56+.12*grain-.06*neopreneFold,suitMask),.34+.13*grain,hairMask);
+      gearHeight=skinMask*(pores*.00011+droplet*.00065+.0008*scap-.00055*spine+cuff*.0015)+suitMask*(fabric*.00013+neopreneFold*.00055+seamAll*.0011+zipper*.001)+hairMask*(darkHair*.0008+fineHair*.00014);
     `;
     else if(kind==='deck')surface=`
       vec3 p=vRiderRest;float foam=grNoise(p*240.),grain=grNoise(p*55.);
@@ -311,7 +311,7 @@ function buildSurfer(scene) {
     const deck = riderSurface(toonMat(0xe8b82e),'deck'); // sunflower deck
     const railc = riderSurface(toonMat(0xd83b27),'rail'); // dark rails
     const slick = riderSurface(toonMat(0xd94a0b),'slick'); // orange PE slick: visible at the apex of an invert
-    const fin = riderSurface(toonMat(0x159aa6),'fin'); // blue swim fins
+    const fin = riderSurface(toonMat(0x263d42),'fin'); // blue swim fins
 
     // ---------- the board: bodyboard plan-form — wide rounded nose, rail taper, swallow tail ----------
     const mkBoardShape = () => {
@@ -655,9 +655,9 @@ function buildSurfer(scene) {
       // A single contoured moulded pocket encloses the real foot, with
       // a heel strap and a taper into the blade rather than stacked ovals.
       const pocket=loft([
-        [-.056,.012,.028,.026],[-.027,.020,.050,.043],[.020,.026,.061,.059],
-        [.070,.025,.064,.059],[.123,.022,.062,.048],
-        [.177,.015,.043,.029],[.194,.008,.018,.012]
+        [-.056,.008,.025,.018],[-.027,.016,.047,.030],[.020,.018,.057,.042],
+        [.070,.016,.061,.040],[.123,.013,.060,.033],
+        [.177,.009,.043,.021],[.194,.005,.018,.009]
       ],dark,finGroup);
       pocket.position.x=-side*.039;
       tubeLine([[-side*.039-.040,.031,-.019],[-side*.039-.024,.055,-.034],

@@ -9,7 +9,7 @@ for line in (D/'base.obj').open():
   ids=[int(x.split('/')[0])-1 for x in line.split()[1:]]
   for i in range(1,len(ids)-1):faces.append([ids[0],ids[i],ids[i+1]]);groups.append(group)
 orig=np.array(verts,dtype=np.float64);v=orig.copy()
-for file,factor in [('male.target',.88),('athletic.target',.70)]:
+for file,factor in [('male.target',.97),('athletic.target',.98)]:
  for line in (D/file).open():
   if line.startswith('#') or not line.strip():continue
   a=line.split()
@@ -70,9 +70,9 @@ def along(n):
 arms=np.maximum(group('upperarm_l')*(along('upperarm_l')<.62),group('upperarm_r')*(along('upperarm_r')<.62))
 short=np.maximum(group('thigh_l')*(along('thigh_l')<.52),group('thigh_r')*(along('thigh_r')<.52))
 sock=group('foot_l','foot_r')
-cloth=np.clip(torso+arms+short+sock,0,1)
+cloth=np.clip(short+sock,0,1)
 # Entire pelvis covered, remove precise anatomical detail within garment.
-cloth=np.maximum(cloth,((z>-.49)&(z<-.13)&(np.abs(x)<.24)).astype(float))
+cloth=np.maximum(cloth,((z>-.52)&(z<-.10)&(np.abs(x)<.27)).astype(float))
 cloth=(cloth>.42).astype(float)
 # Local smooth shorts/wetsuit shell for covered areas, preserving seams.
 edgeA=np.concatenate((idx[:,0],idx[:,1],idx[:,2],idx[:,1],idx[:,2],idx[:,0]))
@@ -90,7 +90,7 @@ skin=np.tile(np.array([.76,.49,.33]),(len(pos),1))*tone[:,None]
 skin*=np.where(y[:,None]>.23,1.05,.97)
 suit=np.tile(np.array([.12,.155,.185]),(len(pos),1))*tone[:,None]
 panel=(np.abs(x)>.105)&(z>-.17)&(z<.28)&(y>.15)&(torso>.45)
-suit[panel]=np.array([.028,.48,.52])*tone[panel,None]
+suit[panel]=np.array([.10,.15,.18])*tone[panel,None]
 # Seam detail following suit boundaries and long back zipper, not a solid mannequin.
 seam=(abs(x)<.012)&(z>-.17)&(z<.31)&(y>.24)&covered
 suit[seam]=np.array([.26,.30,.32])
@@ -112,9 +112,29 @@ for e in [eyeL,eyeR]:
 normal=np.zeros_like(pos);tris=pos[idx];norm=np.cross(tris[:,1]-tris[:,0],tris[:,2]-tris[:,0])
 for i in range(3):np.add.at(normal,idx[:,i],norm)
 normal/=np.maximum(1e-8,np.linalg.norm(normal,axis=1,keepdims=True))
-pos[covered]+=normal[covered]*.005
+# A separate tailored boardshort silhouette, not painted-on neoprene:
+# rounded waist/hips, subtle loose hem, and a smaller tapered fin sock.
+shortShell=covered&(z>-.62)&(z<-.09)
+hem=np.exp(-((z+.475)/.060)**2)
+offset=np.where(shortShell,.009+.006*hem,.0035)
+# Smooth athletic scapula, trapezius and latissimus volume. Use the
+# actual dorsal surface and skin weights to keep the joint centres and
+# underlying skeleton intact (dimensions are metres in board space).
+def smooth(a,b,x):
+ u=np.clip((x-a)/(b-a),0,1);return u*u*(3-2*u)
+dorsal=smooth(.202,.285,y)*(1-smooth(.18,.237,np.abs(x)))*smooth(-.12,-.02,z)*(1-smooth(.29,.38,z))*(1-cloth)
+lat=np.exp(-((np.abs(x)-.114)/.063)**2-((z-.055)/.13)**2)
+trap=np.exp(-((np.abs(x)-.063)/.060)**2-((z-.239)/.086)**2)
+scap=np.exp(-((np.abs(x)-.112)/.042)**2-((z-.172)/.078)**2)
+spine=np.exp(-(x/.020)**2)*smooth(-.07,.02,z)*(1-smooth(.25,.32,z))
+pos[:,1]+=dorsal*(.011*lat+.009*trap+.007*scap-.0055*spine)
+# Small real drape folds on the shorts' outer thighs. The opaque
+# garment stays continuous over the pelvis and around both hems.
+fold=np.sin(z*86+np.abs(x)*34)*np.exp(-((z+.31)/.16)**2)
+offset+=np.where(shortShell,.0027*fold*smooth(.075,.19,np.abs(x)),0.)
+pos[covered]+=normal[covered]*offset[covered,None]
 pos[hair]+=normal[hair]*(.004+.004*np.sin(pos[hair,0]*155+pos[hair,2]*45)**2)[:,None]
 def enc(a,dtype):return base64.b64encode(np.asarray(a,dtype=dtype).tobytes()).decode()
 asset={'count':len(pos),'boneInfo':boneInfo,'position':enc(pos,'<f4'),'index':enc(idx.ravel(),'<u2'),'color':enc(np.clip(col*255,0,255),'u1'),'indices':enc(sort,'u1'),'weights':enc(quant,'u1')}
-out.write_text('// CC0 MakeHuman anatomical mesh, macro targets and MPFB game weights, transformed and clothed for LIPLINE. See HUMAN-ASSETS.md.\nglobalThis.LipHumanAsset='+json.dumps(asset,separators=(',',':'))+';\n')
+out.write_text('// CC0 MakeHuman anatomical mesh, macro targets and MPFB game weights, transformed and fitted with opaque boardshorts for LIPLINE. See HUMAN-ASSETS.md.\nglobalThis.LipHumanAsset='+json.dumps(asset,separators=(',',':'))+';\n')
 print('vertices',len(pos),'triangles',len(idx),'bones',len(names),'covered',covered.sum(),'hair',hair.sum(),'asset bytes',out.stat().st_size)

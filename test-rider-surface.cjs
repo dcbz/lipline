@@ -11,12 +11,12 @@ const materials=new Map();
 pose.root.traverse(o=>{
   if(o.isMesh&&o.visible)for(const m of [].concat(o.material)){
     const key=m.customProgramCacheKey();
-    if(key.startsWith('lipline-wet-surface-1:'))materials.set(key.split(':')[1],m);
+    if(key.startsWith('lipline-wet-surface-3:'))materials.set(key.split(':')[1],m);
   }
 });
 assert.deepEqual([...materials.keys()].sort(),['deck','fin','human','rail','rubber','slick']);
 for(const [key,mat] of materials){
-  let shader={vertexShader:THREE.ShaderLib.standard.vertexShader,fragmentShader:THREE.ShaderLib.standard.fragmentShader};
+  let shader={uniforms:{},vertexShader:THREE.ShaderLib.standard.vertexShader,fragmentShader:THREE.ShaderLib.standard.fragmentShader};
   mat.onBeforeCompile(shader);
   assert.ok(shader.vertexShader.includes('vRiderRest=position;'),key+' uses bind/object-space coordinates');
   assert.ok(shader.fragmentShader.includes('normal=grBump(-vViewPosition,normal,gearHeight);'),key+' uses micro-normal detail');

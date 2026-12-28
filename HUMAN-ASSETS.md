@@ -59,3 +59,25 @@ for the heavier recording), and `node test-wide-tricks.cjs`.
 Both camera layouts and all six aerial moves passed. A private 390x844
 browser baseline/candidate completed the same 2,300-point heat with
 matching frame pacing. No direct iPhone hardware benchmark.
+
+## Athletic rider rebuild (CFD67)
+
+Inspired by the user's new reference, rebuilt the original game athlete
+from the exact pinned CC0 MakeHuman/MPFB source files above. Stronger
+athletic and male morphs; modest dorsal latissimus, trapezius, scapula and
+lumbar sculpt with unchanged authoritative rig topology, regenerated
+bone landmarks and normalized weights. Adult shirtless bodyboarder
+wearing fully opaque tailored navy boardshorts, fin socks, subtle arm
+strap, slimmer charcoal rubber pockets/blades and rest-space garment
+piping/drape, wet skin detail; no model/texture copied from the reference.
+13,524 vertices, 27,036 triangles, 50 bones unchanged in count. Actual
+neutral/pump/air score equal to CFD66, grip error <2e-16m, max grounded
+pose step .053m, neutral chest/hip arch .170-.195m and raised ankles.
+Wide 357/357 and heavy 278/278 framed in portrait/landscape, all prewash
+core clear and no abrupt neutral camera relocations. 32/32 human air
+approaches, six real touch tricks, spin/invert pose, wipeout and six
+PBR surfaces verified. Actual 390x844 browser completed 2300 points,
+frame-time p95 16.8ms on both swells, no JavaScript errors. No direct
+iPhone hardware benchmark. Water shader, real wave geometry, physics,
+control, camera, loading and selection unchanged. Further wave shape
+evaluation is separate, not a mesh-only visual deformation.

@@ -5,8 +5,19 @@
 function riderSurface(mat,kind){
   mat.customProgramCacheKey=()=> 'lipline-wet-surface-3:'+kind;
   const seaShade={value:0};mat.userData.seaShade=seaShade;
+  const skinReady={value:0},skinSampler={value:null};
+  if(kind==='human'){
+    mat.userData.skinReady=skinReady;
+    skinSampler.value=new THREE.DataTexture(new Uint8Array([150,113,90,255]),1,1,THREE.RGBAFormat);
+    skinSampler.value.needsUpdate=true;
+    // Async optional atlas: riding never waits for a character texture.
+    if(typeof document!=='undefined')new THREE.TextureLoader().load('textures/rider-skin.webp',
+      tex=>{tex.encoding=THREE.LinearEncoding;tex.anisotropy=4;skinSampler.value.dispose();skinSampler.value=tex;skinReady.value=1;},undefined,
+      ()=>{ /* Keep the procedural skin if the connection is slow or offline. */ });
+  }
   mat.onBeforeCompile=shader=>{
     shader.uniforms.seaShade=seaShade;
+    if(kind==='human'){shader.uniforms.riderSkin=skinSampler;shader.uniforms.riderSkinReady=skinReady;}
     shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vRiderRest;')
       .replace('#include <begin_vertex>','#include <begin_vertex>\nvRiderRest=position;');
     shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>
@@ -35,13 +46,18 @@ function riderSurface(mat,kind){
       }
       float gearHeight=0.,gearRough=.5;
     `);
+    if(kind==='human'){
+      shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec2 vRiderUV;')
+        .replace('#include <begin_vertex>','#include <begin_vertex>\nvRiderUV=uv;');
+      shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec2 vRiderUV;uniform sampler2D riderSkin;uniform float riderSkinReady;');
+    }
     let surface='';
     if(kind==='human')surface=`
       vec3 p=vRiderRest;
       vec3 c=diffuseColor.rgb;
       // Existing asset colors identify hair, suit, skin and eyes; deliberate
       // sharp cuffs and panels are evaluated analytically in bind pose.
-      float hairMask=smoothstep(.50,.54,p.z)*(1.-smoothstep(.14,.24,c.r));
+      float hairMask=smoothstep(.50,.55,p.z)*(1.-smoothstep(.16,.30,c.r));
       float suitMask=(1.-smoothstep(.22,.50,c.r))*(1.-hairMask);
       // The athletic model has an exposed torso, opaque tailored boardshorts
       // and fitted fin socks. Rest-space cuts and piping follow the mesh.
@@ -71,7 +87,15 @@ function riderSurface(mat,kind){
       float zipper=0.;
       // Warm sun-exposed skin, small freckles, and damp highlights.
       float mottle=grNoise(p*36.),pores=grNoise(p*530.);
-      vec3 skin=vec3(.42,.238,.146)*(.94+.12*grNoise(p*14.));
+      // Broad, sun-warmed regional variation plus fine pigment, not a
+      // uniformly orange plastic shell. Chest/back receive the most sun.
+      float tan=back*smoothstep(-.50,.04,p.z)*(1.-smoothstep(.38,.52,p.z));
+      float warmth=grNoise(p*8.+vec3(2.7,0.,1.4));
+      vec3 skin=mix(vec3(.345,.195,.133),vec3(.42,.248,.160),tan)*(.90+.15*warmth);
+      vec3 photo=pow(max(texture2D(riderSkin,vRiderUV).rgb,vec3(.001)),vec3(2.2));
+      skin=mix(skin,photo*vec3(.96,.90,.84),riderSkinReady*.84);
+      float blush=exp(-pow((abs(p.x)-.38)/.065,2.)-pow((p.z-.075)/.09,2.));
+      skin=mix(skin,skin*vec3(1.09,.87,.86),blush*.65);
       // Very low-frequency anatomical occlusion makes the existing
       // sculpted lumbar groove and shoulder blades read under wet light.
       float trunk=back*(1.-smoothstep(.20,.265,abs(p.x)))*smoothstep(-.10,.03,p.z)*(1.-smoothstep(.30,.42,p.z));
@@ -84,12 +108,12 @@ function riderSurface(mat,kind){
       skin=mix(skin,pow(max(c,vec3(.001)),vec3(1.95)),eyeMask);
       skin*=.86+.20*mottle+.07*pores;
       skin=mix(skin,skin*vec3(1.02,.82,.72),.22*smoothstep(.58,.85,mottle));
-      float droplet=pow(max(0.,grNoise(p*235.)),12.);
+      float droplet=pow(max(0.,grNoise(p*235.)),7.);
       float darkHair=grSin(p.x*300.+p.z*170.+9.*grNoise(p*31.));
       float fineHair=grSin(p.x*1120.+p.z*490.+4.*grNoise(p*53.));
-      vec3 hair=vec3(.035,.018,.009)*(.65+.32*darkHair+.22*fineHair+.28*grain);
+      vec3 hair=vec3(.053,.028,.013)*(.67+.22*darkHair+.15*fineHair+.28*grain);
       diffuseColor.rgb=mix(mix(skin,cloth,suitMask),hair,hairMask);
-      gearRough=mix(mix(.42+.15*mottle-.14*droplet,.56+.12*grain-.06*neopreneFold,suitMask),.34+.13*grain,hairMask);
+      gearRough=mix(mix(.54+.14*mottle-.24*droplet,.56+.12*grain-.06*neopreneFold,suitMask),.34+.13*grain,hairMask);
       gearHeight=skinMask*(pores*.00011+droplet*.00065+.0008*scap-.00055*spine+cuff*.0015)+suitMask*(fabric*.00013+neopreneFold*.00055+seamAll*.0011+zipper*.001)+hairMask*(darkHair*.0008+fineHair*.00014);
     `;
     else if(kind==='deck')surface=`
@@ -142,7 +166,8 @@ function buildHumanSkin(parent){
   geo.setAttribute('skinIndex',new THREE.BufferAttribute(decode(data.indices,Uint8Array),4));
   geo.setAttribute('skinWeight',new THREE.BufferAttribute(decode(data.weights,Uint8Array),4,true));
   geo.setIndex(new THREE.BufferAttribute(decode(data.index,Uint16Array),1));
-  geo.computeVertexNormals();
+  if(data.uv)geo.setAttribute('uv',new THREE.BufferAttribute(decode(data.uv,Float32Array),2));
+  if(data.normal)geo.setAttribute('normal',new THREE.BufferAttribute(decode(data.normal,Float32Array),3));else geo.computeVertexNormals();
   const mat=riderSurface(new THREE.MeshStandardMaterial({vertexColors:true,roughness:.48,metalness:0}),'human');
   const mesh=new THREE.SkinnedMesh(geo,mat),rest={},bones=[];
   for(const item of data.boneInfo){
@@ -152,51 +177,117 @@ function buildHumanSkin(parent){
   }
   parent.add(mesh);mesh.updateMatrixWorld(true);
   mesh.bind(new THREE.Skeleton(bones));mesh.frustumCulled=false;
+  // A groom of overlapping alpha-cut strand cards, rooted in actual
+  // scalp triangles. The underlying scalp carries only a thin root tint.
+  // All texture pixels and groom geometry are original and deterministic.
   const scalp=geo.attributes.position,scalpN=geo.attributes.normal,scalpC=geo.attributes.color;
-  const locks=[],lockColors=[],lockIndices=[],roots=[];
+  const locks=[],lockColors=[],lockIndices=[],lockUV=[],roots=[];
   let seed=98731;
   const random=()=>{seed=(1664525*seed+1013904223)>>>0;return seed/4294967296;};
-  const candidate=[];
-  for(let i=0;i<scalp.count;i++){
-    if(scalp.getZ(i)>.555&&scalp.getY(i)>.105&&scalpC.getX(i)<.16&&scalpC.getY(i)<.13&&scalpC.getZ(i)<.10)candidate.push(i);
+  const V=(...a)=>new THREE.Vector3(...a);
+  const rootable=i=>scalp.getZ(i)>.54&&scalpC.getX(i)<.24&&scalpC.getY(i)<.16&&scalpC.getZ(i)<.12&&scalp.getY(i)>.074;
+  const samples=[];
+  for(let k=0;k<geo.index.count;k+=3){
+    const ids=[geo.index.getX(k),geo.index.getX(k+1),geo.index.getX(k+2)];
+    if(!ids.every(rootable))continue;
+    const [a,b,c]=ids.map(i=>new THREE.Vector3().fromBufferAttribute(scalp,i));
+    const area=b.clone().sub(a).cross(c.clone().sub(a)).length()*.5;
+    if(area<1e-7)continue;
+    const n=ids.map(i=>new THREE.Vector3().fromBufferAttribute(scalpN,i));
+    for(let j=0;j<Math.max(1,Math.ceil(area/.000055));j++){
+      let u=random(),v=random();if(u+v>1){u=1-u;v=1-v;}
+      samples.push({p:a.clone().lerp(b,u).addScaledVector(c.clone().sub(a),v),
+        n:n[0].clone().lerp(n[1],u).addScaledVector(n[2].clone().sub(n[0]),v).normalize()});
+    }
   }
-  for(let j=candidate.length-1;j>0;j--){const k=Math.floor(random()*(j+1));[candidate[j],candidate[k]]=[candidate[k],candidate[j]];}
-  for(const i of candidate){
-    const start=new THREE.Vector3().fromBufferAttribute(scalp,i);
-    if(roots.some(p=>p.distanceToSquared(start)<.00023))continue;
-    const n=new THREE.Vector3().fromBufferAttribute(scalpN,i).normalize();
-    // Swept direction follows the scalp from crown towards the nape.
-    const tangent=new THREE.Vector3(.24+.25*random(),.57,-.85);
-    tangent.addScaledVector(n,-tangent.dot(n)).normalize();
-    if(tangent.lengthSq()<.1)continue;
-    const right=tangent.clone().cross(n).normalize();
+  for(let j=samples.length-1;j>0;j--){const k=Math.floor(random()*(j+1));[samples[j],samples[k]]=[samples[k],samples[j]];}
+  const head=rest.head.head;
+  for(const {p:start,n} of samples){
+    const crown=THREE.MathUtils.smoothstep(start.z,.565,.665);
+    const spacing=.009-.001*crown;
+    if(roots.some(p=>p.distanceToSquared(start)<spacing*spacing))continue;
     roots.push(start.clone());
-    const length=.021+.021*random(),width=.0032+.0032*random(),rise=.0025+.0038*random();
-    const base=locks.length/3,rows=7,cols=6;
-    const shade=.72+.36*random();
-    for(let row=0;row<rows;row++){
-      const t=row/(rows-1),center=start.clone().addScaledVector(tangent,length*(t-.30))
-        .addScaledVector(n,-.001+rise*Math.sin(Math.PI*t))
-        .addScaledVector(right,.004*Math.sin(t*Math.PI*.9));
-      // Lower both tips into the cap; wet tufts remain compact.
-      const taper=.17+.83*Math.sin(Math.PI*t);
-      for(let c=0;c<cols;c++){
-        const a=c/cols*Math.PI*2;
-        const q=center.clone().addScaledVector(right,width*taper*Math.cos(a))
-          .addScaledVector(n,width*taper*.37*Math.sin(a)).sub(rest.head.head);
-        locks.push(q.x,q.y,q.z);
-        lockColors.push(.024*shade,.012*shade,.0065*shade);
-        if(row<rows-1){const x=base+row*cols+c,y=base+row*cols+(c+1)%cols;lockIndices.push(x,y,x+cols,y,y+cols,x+cols);}
+    // A side part and a softly spiralling crown, irregular wet clumps
+    // sweeping toward the nape. Short sides keep the ears exposed.
+    const lateral=start.x+.018;
+    const direction=V(.38+.22*Math.sin(start.z*26.+lateral*12.)+(random()-.5)*.10,
+      .38+.08*random(),-.92);
+    direction.addScaledVector(n,-direction.dot(n)).normalize();
+    if(direction.lengthSq()<.1)continue;
+    const across=direction.clone().cross(n).normalize();
+    const length=(.027+.023*random())*(.50+1.07*crown)+(random()>.91?.012:0);
+    const width=.005+.0035*random(),rise=.0015+.0065*crown+.002*random();
+    const bend=(random()-.5)*.011;
+    const light=.83+.40*random(),rootColor=[.033,.017,.008],tipColor=[.13,.064,.023];
+    // Two non-planar ribbons supply strand density at grazing angles;
+    // alpha-cut irregular silhouettes eliminate the old solid tufts.
+    for(let card=0;card<2;card++){
+      const axis=across.clone().multiplyScalar(card?.63:1).addScaledVector(n,card?.78:.10).normalize();
+      const base=locks.length/3,rows=9,col=3;
+      for(let row=0;row<rows;row++){
+        const t=row/(rows-1);
+        const center=start.clone().addScaledVector(direction,length*t)
+          .addScaledVector(n,-.001+rise*Math.sin(Math.PI*t*.88)+.002*t)
+          .addScaledVector(across,bend*t*t);
+        const taper=.25+.75*Math.sin(Math.PI*Math.pow(t,.75))+.16*t;
+        const shade=.22+.78*t;
+        for(let c=0;c<col;c++){
+          const u=c/(col-1),offset=(u-.5)*2;
+          const q=center.clone().addScaledVector(axis,offset*width*taper*(card?.66:1))
+            .addScaledVector(n,.0015*(1-offset*offset)*Math.sin(Math.PI*t)).sub(head);
+          locks.push(q.x,q.y,q.z);lockUV.push(u,t);
+          for(let j=0;j<3;j++)lockColors.push((rootColor[j]+(tipColor[j]-rootColor[j])*shade)*light*(.82+.18*(1-Math.abs(offset))));
+          if(row<rows-1&&c<col-1){const x=base+row*col+c;lockIndices.push(x,x+1,x+col,x+1,x+col+1,x+col);}
+        }
       }
     }
-    if(roots.length>=100)break;
+    if(roots.length>=360)break;
   }
   const hairGeo=new THREE.BufferGeometry();
   hairGeo.setAttribute('position',new THREE.Float32BufferAttribute(locks,3));
   hairGeo.setAttribute('color',new THREE.Float32BufferAttribute(lockColors,3));
+  hairGeo.setAttribute('uv',new THREE.Float32BufferAttribute(lockUV,2));
   hairGeo.setIndex(lockIndices);hairGeo.computeVertexNormals();
-  const hair=new THREE.Mesh(hairGeo,new THREE.MeshStandardMaterial({vertexColors:true,roughness:.40,metalness:0,side:THREE.DoubleSide}));
-  hair.name='Swept wet hair locks';hair.frustumCulled=false;rest.head.bone.add(hair);
+  const size=128,pixels=new Uint8Array(size*size*4);
+  const strands=Array.from({length:27},(_,i)=>({x:(i+.5)/27,phase:random()*6.28,w:.006+random()*.009,end:.57+.43*random(),shade:.50+.5*random()}));
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+    const u=(x+.5)/size,t=(y+.5)/size;let alpha=0,lum=0;
+    for(const h of strands){
+      if(t>h.end)continue;
+      const center=.5+(h.x-.5)*(1-.18*t)+.018*Math.sin(t*5+h.phase)*t;
+      const dist=Math.abs(u-center),a=1-THREE.MathUtils.smoothstep(dist,h.w*.57,h.w+ .006);
+      if(a>alpha){alpha=a;lum=h.shade;}
+    }
+    const k=(y*size+x)*4;
+    pixels[k]=pixels[k+1]=pixels[k+2]=Math.round(255*(.57+.43*lum));
+    pixels[k+3]=Math.round(255*alpha*Math.min(1,(1-t)*16));
+  }
+  const strandMap=new THREE.DataTexture(pixels,size,size,THREE.RGBAFormat);
+  strandMap.magFilter=THREE.LinearFilter;strandMap.minFilter=THREE.LinearMipmapLinearFilter;
+  strandMap.generateMipmaps=true;strandMap.needsUpdate=true;
+  const hair=new THREE.Mesh(hairGeo,new THREE.MeshStandardMaterial({map:strandMap,vertexColors:true,roughness:.44,metalness:0,alphaTest:.31,side:THREE.DoubleSide}));
+  hair.name='Layered wet strand groom';hair.frustumCulled=false;rest.head.bone.add(hair);
+  // Photographic CC0 hairstyle fitted to the exact morph, with
+  // tangent-space normal texture. Never make a slow texture request a
+  // prerequisite for riding: retain the procedural groom until ready.
+  let hairDetail=null;
+  if(data.groom){
+    const g=new THREE.BufferGeometry();
+    g.setAttribute('position',new THREE.BufferAttribute(decode(data.groom.position,Float32Array),3));
+    g.setAttribute('normal',new THREE.BufferAttribute(decode(data.groom.normal,Float32Array),3));
+    g.setAttribute('uv',new THREE.BufferAttribute(decode(data.groom.uv,Float32Array),2));
+    g.setIndex(new THREE.BufferAttribute(decode(data.groom.index,Uint16Array),1));
+    const m=new THREE.MeshStandardMaterial({color:0xbaa88f,roughness:.47,metalness:0,alphaTest:.38,side:THREE.DoubleSide});
+    hairDetail=new THREE.Mesh(g,m);hairDetail.visible=false;hairDetail.name='Fitted wet swept hair';hairDetail.frustumCulled=false;rest.head.bone.add(hairDetail);
+    if(typeof document!=='undefined'){
+      const loader=new THREE.TextureLoader();
+      Promise.all([loader.loadAsync('textures/rider-hair.webp'),loader.loadAsync('textures/rider-hair-normal.webp')]).then(([albedo,normal])=>{
+        albedo.encoding=THREE.sRGBEncoding;normal.encoding=THREE.LinearEncoding;
+        albedo.anisotropy=4;normal.anisotropy=4;m.map=albedo;m.normalMap=normal;m.normalScale.set(.65,.65);m.needsUpdate=true;
+        hairDetail.visible=true;hair.visible=false;
+      }).catch(()=>{ /* licensed maps are nice-to-have, never blocking */ });
+    }
+  }
   const rigid=(name,p,q,scale=1)=>{const b=rest[name].bone;b.position.copy(p);b.quaternion.copy(q);b.scale.setScalar(scale);};
   const segment=(name,a,b)=>{const info=rest[name],delta=b.clone().sub(a),len=delta.length();
     const q=new THREE.Quaternion().setFromUnitVectors(info.dir.clone().normalize(),delta.clone().normalize());
@@ -263,7 +354,7 @@ function buildHumanSkin(parent){
       }
     }
   }
-  return {mesh,hair,rest,rigid,segment,torsoMap,body,handPose,fingers};
+  return {mesh,hair,hairDetail,rest,rigid,segment,torsoMap,body,handPose,fingers};
 }
 // Metric rig adapted from the original open-ocean character.
 function buildSurfer(scene) {
@@ -311,7 +402,7 @@ function buildSurfer(scene) {
     const deck = riderSurface(toonMat(0xe8b82e),'deck'); // sunflower deck
     const railc = riderSurface(toonMat(0xd83b27),'rail'); // dark rails
     const slick = riderSurface(toonMat(0xd94a0b),'slick'); // orange PE slick: visible at the apex of an invert
-    const fin = riderSurface(toonMat(0x263d42),'fin'); // blue swim fins
+    const fin = riderSurface(toonMat(0x277273),'fin'); // muted ocean-teal rubber blade
 
     // ---------- the board: bodyboard plan-form — wide rounded nose, rail taper, swallow tail ----------
     const mkBoardShape = () => {
@@ -572,6 +663,7 @@ function buildSurfer(scene) {
       pair.group.quaternion.setFromUnitVectors(v(0,0,1),d.clone().normalize());
       pair.lower.position.copy(d.clone().applyQuaternion(pair.group.quaternion.clone().invert()));
       pair.lower.quaternion.setFromUnitVectors(v(0,0,1),e.clone().normalize().applyQuaternion(pair.group.quaternion.clone().invert()));
+      if(!pair.mesh.visible)return;
       const a=pair.mesh.geometry.attributes.position;
       const center=u=>{
         if(u<.40)return origin.clone().lerp(joint,u*2);
@@ -655,45 +747,49 @@ function buildSurfer(scene) {
       // A single contoured moulded pocket encloses the real foot, with
       // a heel strap and a taper into the blade rather than stacked ovals.
       const pocket=loft([
-        [-.056,.008,.025,.018],[-.027,.016,.047,.030],[.020,.018,.057,.042],
-        [.070,.016,.061,.040],[.123,.013,.060,.033],
-        [.177,.009,.043,.021],[.194,.005,.018,.009]
+        [-.052,.008,.027,.015],[-.027,.013,.041,.025],[.020,.012,.052,.033],
+        [.070,.009,.055,.030],[.123,.005,.056,.023],
+        [.170,.000,.050,.012],[.187,-.002,.040,.006]
       ],dark,finGroup);
       pocket.position.x=-side*.039;
       tubeLine([[-side*.039-.040,.031,-.019],[-side*.039-.024,.055,-.034],
         [-side*.039,.066,-.038],[-side*.039+.024,.055,-.034],[-side*.039+.040,.031,-.019]],.006,dark,finGroup);
-      const fs = new THREE.Shape();
-      fs.moveTo(-0.037, 0);
-      fs.quadraticCurveTo(-0.044, 0.06, -0.083, 0.124);
-      fs.quadraticCurveTo(-0.09, 0.17, -0.077, 0.225);
-      fs.quadraticCurveTo(0, 0.25, 0.083, 0.208);
-      fs.quadraticCurveTo(0.086, 0.14, 0.038, 0.02);
-      fs.closePath();
-      const fg = new THREE.ExtrudeGeometry(fs, {
-        depth: 0.009,
-        bevelEnabled: true,
-        bevelThickness: 0.004,
-        bevelSize: 0.004,
-        bevelSegments: 2,
-        steps: 1,
-        curveSegments: 10,
-      });
-      fg.rotateX(Math.PI / 2);
-      const flipper = new THREE.Mesh(fg, fin);
-      flipper.position.set(-side*.039,.001,.118);
-      flipper.scale.set(side,1,.90);
-      finGroup.add(flipper);
-      for (let i of [-1, 1])
-        tubeLine(
-          [
-            [-side*.039+i*.025,.007,.148],
-            [-side*.039+i*.056,.008,.211],
-            [-side*.039+i*.065,.007,.291],
-          ],
-          0.002,
-          dark,
-          finGroup,
-        );
+      // Single curved, asymmetrical rubber blade, tapered thickness and
+      // rounded trailing edge; thumb-like outside tip and short inside
+      // edge are shaped for fast prone bodyboard kicks, not diving fins.
+      const bladePos=[],bladeIdx=[],finRows=19,finCols=17;
+      for(let j=0;j<finRows;j++){
+        const t=j/(finRows-1);
+        const w=.036+.047*Math.sin(t*Math.PI*.67);
+        for(let i=0;i<finCols;i++){
+          const u=i/(finCols-1)*2-1;
+          const x=-side*.039+side*(w*u+.012*t*t);
+          const z=.120+t*(.205+.033*u)-.027*t*t*Math.pow(Math.abs(u),5);
+          const camber=.005+.017*t*t+.007*(1-u*u)*Math.sin(t*Math.PI);
+          bladePos.push(x,camber,z);
+          if(j<finRows-1&&i<finCols-1){
+            const a=j*finCols+i,b=a+finCols;
+            if(side>0)bladeIdx.push(a,b,a+1,a+1,b,b+1);else bladeIdx.push(a,a+1,b,a+1,b+1,b);
+          }
+        }
+      }
+      const count=bladePos.length/3;
+      for(let i=0;i<count;i++)bladePos.push(bladePos[i*3],bladePos[i*3+1]-(.004+.004*(1-Math.floor(i/finCols)/(finRows-1))),bladePos[i*3+2]);
+      const topIdx=bladeIdx.slice();for(let i=0;i<topIdx.length;i+=3)bladeIdx.push(topIdx[i]+count,topIdx[i+2]+count,topIdx[i+1]+count);
+      const rim=[];
+      for(let i=0;i<finCols;i++)rim.push(i);
+      for(let j=1;j<finRows;j++)rim.push(j*finCols+finCols-1);
+      for(let i=finCols-2;i>=0;i--)rim.push((finRows-1)*finCols+i);
+      for(let j=finRows-2;j>0;j--)rim.push(j*finCols);
+      for(let i=0;i<rim.length;i++){const a=rim[i],b=rim[(i+1)%rim.length];bladeIdx.push(a,b,b+count,a,b+count,a+count);}
+      const fg=new THREE.BufferGeometry();
+      fg.setAttribute('position',new THREE.Float32BufferAttribute(bladePos,3));fg.setIndex(bladeIdx);fg.computeVertexNormals();
+      const flipper=new THREE.Mesh(fg,fin);finGroup.add(flipper);
+      for (let i of [-1, 1]) tubeLine([
+        [-side*.039+i*.027,.010,.15],
+        [-side*.039+i*.049,.014,.213],
+        [-side*.039+i*.064,.024,.29]
+      ],.0028,dark,finGroup);
 
       pairs.push({ side, arm, hand, fingers, thumb, leg, finGroup, grip:null });
     }
@@ -736,7 +832,7 @@ function buildSurfer(scene) {
     const keep=new Set();
     riderGrp.userData.board.traverse(o=>keep.add(o));
     for(const pair of riderGrp.userData.pairs)pair.finGroup.traverse(o=>keep.add(o));
-    keep.add(human.mesh);keep.add(human.hair);
+    keep.add(human.mesh);keep.add(human.hair);if(human.hairDetail)keep.add(human.hairDetail);
     riderGrp.traverse(o=>{if(o.isMesh&&!keep.has(o))o.visible=false;});
     riderGrp.userData.human=human;
   }
@@ -775,9 +871,9 @@ function buildSurfer(scene) {
     const chamber=r.inTube&&r.sea.aperture?smooth(1.30,2.50,r.sea.aperture(r.x,r.z)):1;
     poseState.seaShade=mix(poseState.seaShade,!air&&r.inTube?.83:0,f);
     for(const u of shaded)u.value=poseState.seaShade;
-    const profile=planing?(.040+.024*rise-.022*sink+.010*(r.inTube?1:0))*chamber:0;
+    const profile=planing?(.054+.028*rise-.030*sink+.009*(r.inTube?1:0))*chamber:0;
     poseState.spine=mix(poseState.spine,profile,f);
-    poseState.trimLegs=mix(poseState.trimLegs,planing&&r.inTube?chamber*(1-Surf.clamp((r.legs||0)*2)):0,snap?1:1-Math.exp(-dt*4.5));
+    poseState.trimLegs=mix(poseState.trimLegs,planing?chamber*(r.inTube?1:.35+.22*rise)*(1-Surf.clamp((r.legs||0)*2)):0,snap?1:1-Math.exp(-dt*4.5));
     const flow=r.sea.sample(r.x,r.z);
     const pulse=air?0:Surf.clamp(Math.abs(flow.st)*.11+Math.abs(flow.rebound)*.10,0,.32);
     poseState.heave=mix(poseState.heave,pulse,f);
@@ -787,7 +883,7 @@ function buildSurfer(scene) {
     poseState.compression=mix(poseState.compression,Surf.clamp(compress),f);
     poseState.sway=mix(poseState.sway,air?0:-load*.108, f);
     poseState.fore=mix(poseState.fore,air?-.018:.083*drive+.038*wash-.055*cut+(planing?.020*sink-.016*rise:0),f);
-    const supportedArch=(r.inTube?.36+.085*chamber+.06*drive-.10*poseState.compression:.47+.12*drive-.16*poseState.compression)+(planing?(.035*rise-.024*sink)*chamber:0);
+    const supportedArch=(r.inTube?.36+.108*chamber+.06*drive-.10*poseState.compression:.50+.12*drive-.16*poseState.compression)+(planing?(.035*rise-.024*sink)*chamber:0);
     const desiredArch=wiped?-.36:air?.26+.19*invert-.12*aerialTuck+.40*spinTuck:Math.max(.10,supportedArch-.48*(r.duck||0)-(paddling?.17:0));
     poseState.arch=mix(poseState.arch,desiredArch,f);
     poseState.twist=mix(poseState.twist,-load*.52-.35*cut+.18*invert,f);
@@ -881,7 +977,7 @@ function buildSurfer(scene) {
       p.hand.position.z=handEnd.distanceTo(elbow);
       // Wrists orient fingers towards the rail while fingers curl around it,
       // then open and fan out during a release. Palm is no longer a fist.
-      const wanted=leading? v(s*.26,-.14,.97):v(s*.78,-.19,.46);
+      const wanted=leading? v(s*.34,-.21,.92):v(s*.88,-.21,.38);
       wanted.lerp(v(s*.6,-.05,.8),leading?0:reach).normalize();
       if(human){
         human.segment('upperarm_'+side,shoulder,elbow);
@@ -890,7 +986,7 @@ function buildSurfer(scene) {
       }
       const armQ=p.arm.group.quaternion.clone().multiply(p.arm.lower.quaternion).invert();
       p.hand.quaternion.setFromUnitVectors(v(0,0,1),wanted.applyQuaternion(armQ));
-      const curl=leading?.79:mix(.86,.10,reach*(1-extension));
+      const curl=leading?.92:mix(.96,.09,reach*(1-extension));
       if(human)human.fingers(side,curl);
       for(let i=0;i<p.fingers.length;i++){
         const {finger,tip}=p.fingers[i];
@@ -902,7 +998,7 @@ function buildSurfer(scene) {
       if(p.hipMesh)p.hipMesh.position.set(s*.068+shift*.72,.14-.021*crouch,-.25+fore*.65);
       // Photo-reference invert: a pronounced asymmetric scissor of the fins;
       // yaw spins and barrel rolls tuck both knees instead.
-      const foot=v(s*(.123+invert*(s>0?.30:.22)+.03*lift-.035*aerialTuck)+shift*.33+s*.035*poseState.fin,
+      const foot=v(s*(.123+invert*(s>0?.30:.22)+.03*lift-.035*aerialTuck)+shift*.33+s*.035*poseState.fin+s*.040*poseState.trimLegs,
         .095+kick+.46*lift+(!air?poseState.trimLegs*(s>0?.15:.24):0)+(!air?.11*poseState.fin*(s*L>0?.10:1)+.10*drive*(s===1?1:0)+.075*cut*(s===-1?1:0):0)+(.19*(1-recover)+invert*(s>0?.34:-.15)+.25*aerialTuck)*(air?1:0),
         (human?-1.08:-.951)+.29*lift+(!air?poseState.trimLegs*(s>0?.10:.15):0)+.035*poseState.fin+.17*invert*(s>0?1:-.45)+.20*aerialTuck);
       // At the peak of the invert use hip-relative leg extension. One
@@ -923,6 +1019,13 @@ function buildSurfer(scene) {
         foot.y+=p.surfaceFlex;
       }else p.surfaceFlex=0;
       const legHint=v(s*(.105+invert*.10)+shift*.7,.125-.09*lift-.065*poseState.trimLegs+.05*crouch+(air?.12:0)+kick*.5,-.59+fore*.4);
+      if(planing){
+        // Keep grounded knee flex in each leg's anatomical sagittal
+        // plane. A raised fin should flex toward the rider's back,
+        // rather than rotate the entire shin sideways like a frog kick.
+        const sagittal=hip.clone().add(v(s*.028,-.54,-.40));
+        legHint.lerp(sagittal,.67+.29*poseState.trimLegs);
+      }
       if(air&&['forward','reverse','backflip','ars'].includes(r.airTrick))legHint.copy(hip.clone().add(v(s*.09,-.62,-.16)));
       if(wiped)legHint.copy(hip.clone().add(v(s*.26,-.10,-.29)));
       if(air&&r.airTrick==='invert'){
@@ -932,6 +1035,25 @@ function buildSurfer(scene) {
       }
       const thighLen=human?human.rest['thigh_'+side].dir.length()*.94:.355,shinLen=human?human.rest['calf_'+side].dir.length()*.94:.373;
       let [knee,ankle]=riderGrp.userData.ik(hip,foot,legHint,thighLen,shinLen);
+      let groundedTuck=planing?Math.max(poseState.trimLegs*.80,lift*.90):0;
+      if(groundedTuck>.001){
+        // A grounded fin tuck must remain above the measured face as
+        // the board banks. Test each candidate flex against the water;
+        // a real shoulder slope sometimes requires the original trim.
+        const oldK=knee.clone(),oldA=ankle.clone(),oldThigh=oldK.clone().sub(hip).normalize(),oldShin=oldA.clone().sub(oldK).normalize();
+        const angle=.24+(s>0?.48:.72)*poseState.trimLegs+.92*lift;
+        const clearance=p=>{const q=p.clone().applyQuaternion(riderGrp.quaternion).add(riderGrp.position);return q.y-r.sea.height(q.x,-q.z);};
+        let chosen=0;
+        for(const f of [1,.75,.5,.25]){
+          const w=groundedTuck*f,thigh=oldThigh.clone().lerp(v(s*.08,-.035,-1).normalize(),w).normalize();
+          const shin=oldShin.clone().lerp(v(s*.04,Math.sin(angle),-Math.cos(angle)).normalize(),w).normalize();
+          const k=hip.clone().addScaledVector(thigh,thighLen),a=k.clone().addScaledVector(shin,shinLen);
+          if(clearance(k)>=Math.min(.025,clearance(oldK)-.008)&&clearance(a)>=Math.min(.055,clearance(oldA)-.008)){
+            knee=k;ankle=a;chosen=w;break;
+          }
+        }
+        groundedTuck=chosen;
+      }
       if(spinTuck>.001){
         // Anatomical tuck: keep thighs trailing along the deck, knees
         // slightly ventral (towards the water), and flex the shins BACK

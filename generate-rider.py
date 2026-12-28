@@ -1,13 +1,15 @@
 import numpy as np, json, base64, math, sys
 from pathlib import Path
 D=Path(sys.argv[1]);out=Path(sys.argv[2])
-verts=[];faces=[];groups=[];group=''
+verts=[];texcoords=[];faces=[];faceuv=[];groups=[];group=''
 for line in (D/'base.obj').open():
  if line.startswith('v '):verts.append(list(map(float,line.split()[1:4])))
+ elif line.startswith('vt '):texcoords.append(list(map(float,line.split()[1:3])))
  elif line.startswith('g '):group=line.split()[1]
  elif line.startswith('f ') and group in ['body','helper-l-eye','helper-r-eye']:
-  ids=[int(x.split('/')[0])-1 for x in line.split()[1:]]
-  for i in range(1,len(ids)-1):faces.append([ids[0],ids[i],ids[i+1]]);groups.append(group)
+  tokens=[x.split('/') for x in line.split()[1:]]
+  ids=[int(x[0])-1 for x in tokens];uvs=[int(x[1])-1 for x in tokens]
+  for i in range(1,len(ids)-1):faces.append([ids[0],ids[i],ids[i+1]]);faceuv.append([uvs[0],uvs[i],uvs[i+1]]);groups.append(group)
 orig=np.array(verts,dtype=np.float64);v=orig.copy()
 for file,factor in [('male.target',.97),('athletic.target',.98)]:
  for line in (D/file).open():
@@ -100,7 +102,7 @@ col=skin*(1-cloth[:,None])+suit*cloth[:,None]
 yy=v[mask,1];zz=v[mask,2]
 hair=(yy>7.05+(np.clip(zz,0,1.6)*.38))&(group('head')>.60)&(~eye)
 hairtone=.65+.32*(.5+.5*np.sin(x*180+z*58))+.10*rng.random(len(pos))
-col[hair]=np.array([.15,.096,.058])*hairtone[hair,None]
+col[hair]=np.array([.195,.123,.075])*hairtone[hair,None]
 # A subtle mottled scalp/skin and eye detail for a close camera.
 col[eye]=[.87,.85,.78]
 # eye helper's forward-facing extreme coloured brown; rest is sclera.
@@ -133,8 +135,69 @@ pos[:,1]+=dorsal*(.011*lat+.009*trap+.007*scap-.0055*spine)
 fold=np.sin(z*86+np.abs(x)*34)*np.exp(-((z+.31)/.16)**2)
 offset+=np.where(shortShell,.0027*fold*smooth(.075,.19,np.abs(x)),0.)
 pos[covered]+=normal[covered]*offset[covered,None]
-pos[hair]+=normal[hair]*(.004+.004*np.sin(pos[hair,0]*155+pos[hair,2]*45)**2)[:,None]
+pos[hair]+=normal[hair]*(.0008+.0012*np.sin(pos[hair,0]*155+pos[hair,2]*45)**2)[:,None]
+# Split only the UV seam vertices. Copy normals from the welded
+# sculpt, preserving smooth skin across UV chart boundaries.
+norm=np.zeros_like(pos);tris=pos[idx];fn=np.cross(tris[:,1]-tris[:,0],tris[:,2]-tris[:,0])
+for i in range(3):np.add.at(norm,idx[:,i],fn)
+norm/=np.maximum(np.linalg.norm(norm,axis=1,keepdims=True),1e-8)
+pairs=np.stack([idx.ravel(),np.array(faceuv).ravel()],axis=-1)
+unique,indices=np.unique(pairs,axis=0,return_inverse=True)
+src,uvs=unique.T;tex=np.array(texcoords)[uvs]
+if len(sys.argv)>3:
+ # Only publish the exposed skin atlas: cloth-covered triangles are
+ # baked opaque charcoal on the image as well as the real material.
+ from PIL import Image,ImageDraw,ImageFilter
+ image=Image.open(sys.argv[3]).convert('RGB')
+ image.thumbnail((2048,2048),Image.Resampling.LANCZOS)
+ maskImage=Image.new('L',image.size);draw=ImageDraw.Draw(maskImage)
+ uvtri=np.array(texcoords)[np.array(faceuv)]
+ for i,triangle in enumerate(idx):
+  if np.mean(cloth[triangle])>.34:
+   draw.polygon([(u*(image.width-1),(1-v)*(image.height-1)) for u,v in uvtri[i]],fill=255)
+ maskImage=maskImage.filter(ImageFilter.MaxFilter(7))
+ image.paste((75,71,68),(0,0,image.width,image.height),maskImage)
+ image.save(sys.argv[4],quality=86,method=6)
 def enc(a,dtype):return base64.b64encode(np.asarray(a,dtype=dtype).tobytes()).decode()
-asset={'count':len(pos),'boneInfo':boneInfo,'position':enc(pos,'<f4'),'index':enc(idx.ravel(),'<u2'),'color':enc(np.clip(col*255,0,255),'u1'),'indices':enc(sort,'u1'),'weights':enc(quant,'u1')}
+asset={'count':len(src),'boneInfo':boneInfo,'position':enc(pos[src],'<f4'),'normal':enc(norm[src],'<f4'),'uv':enc(tex,'<f4'),'index':enc(indices,'<u2'),'color':enc(np.clip(col[src]*255,0,255),'u1'),'indices':enc(sort[src],'u1'),'weights':enc(quant[src],'u1')}
+if len(sys.argv)>5:
+ # The optional licensed hairstyle maps each card vertex onto a
+ # weighted triangle of the very same MakeHuman mesh. Fit it to
+ # our anthropometric morph, then attach it rigidly to the head.
+ H=Path(sys.argv[5]);hp=[];huv=[];hf=[];ht=[]
+ for line in (H/'short02.obj').open():
+  if line.startswith('v '):hp.append(list(map(float,line.split()[1:4])))
+  elif line.startswith('vt '):huv.append(list(map(float,line.split()[1:3])))
+  elif line.startswith('f '):
+   t=[q.split('/') for q in line.split()[1:]]
+   vi=[int(q[0])-1 for q in t];ui=[int(q[1])-1 for q in t]
+   for j in range(1,len(vi)-1):hf.append([vi[0],vi[j],vi[j+1]]);ht.append([ui[0],ui[j],ui[j+1]])
+ mappingHair=[];dims=np.ones(3);inVerts=False
+ for line in (H/'short02.mhclo').open():
+  q=line.split()
+  if not q or q[0].startswith('#'):continue
+  if q[0] in ['x_scale','y_scale','z_scale']:
+   ax='xyz'.index(q[0][0]);dims[ax]=abs(v[int(q[1]),ax]-v[int(q[2]),ax])/float(q[3])
+  elif q[0]=='verts':inVerts=True
+  elif inVerts:
+   try:
+    if len(q)==9:mappingHair.append((list(map(int,q[:3])),list(map(float,q[3:6])),list(map(float,q[6:]))))
+    elif len(q)==1:mappingHair.append(([int(q[0])]*3,[1.,0.,0.],[0.,0.,0.]))
+    else:break
+   except ValueError:break
+ assert len(mappingHair)==len(hp),(len(mappingHair),len(hp))
+ fit=np.array([np.array(weights)@v[ids]+np.array(offset)*dims for ids,weights,offset in mappingHair])
+ hairpos=obj2local(fit)-np.array(boneInfo[names.index('head')]['head'])
+ # All card vertices are fitted to the head. Texture seams keep their
+ # own UVs, but the shared vertex normals are still continuous.
+ htri=np.array(hf);hn=np.zeros_like(hairpos);tri=hairpos[htri];fn=np.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0])
+ for j in range(3):np.add.at(hn,htri[:,j],fn)
+ hn/=np.maximum(np.linalg.norm(hn,axis=1,keepdims=True),1e-8)
+ u,ix=np.unique(np.stack([htri.ravel(),np.array(ht).ravel()],axis=-1),axis=0,return_inverse=True)
+ asset['groom']={'position':enc(hairpos[u[:,0]],'<f4'),'normal':enc(hn[u[:,0]],'<f4'),'uv':enc(np.array(huv)[u[:,1]],'<f4'),'index':enc(ix,'<u2')}
+ for src,dest in [('short02_diffuse.png','rider-hair.webp'),('short02_normal.png','rider-hair-normal.webp')]:
+  tex=Image.open(H/src);tex.thumbnail((1024,1024),Image.Resampling.LANCZOS)
+  tex.save(Path(sys.argv[4]).parent/dest,quality=88,method=6)
+ print('fitted hair',len(u),'vertices',len(ix)//3,'triangles','bounds',hairpos.min(0),hairpos.max(0))
 out.write_text('// CC0 MakeHuman anatomical mesh, macro targets and MPFB game weights, transformed and fitted with opaque boardshorts for LIPLINE. See HUMAN-ASSETS.md.\nglobalThis.LipHumanAsset='+json.dumps(asset,separators=(',',':'))+';\n')
 print('vertices',len(pos),'triangles',len(idx),'bones',len(names),'covered',covered.sum(),'hair',hair.sum(),'asset bytes',out.stat().st_size)

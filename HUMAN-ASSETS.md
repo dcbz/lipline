@@ -81,3 +81,39 @@ frame-time p95 16.8ms on both swells, no JavaScript errors. No direct
 iPhone hardware benchmark. Water shader, real wave geometry, physics,
 control, camera, loading and selection unchanged. Further wave shape
 evaluation is separate, not a mesh-only visual deformation.
+
+## Photographic hero and camera pass (CFD69)
+
+The body mesh uses seam-split texture UV vertices with copied welded
+normals (14,677 vertices, same 27,036 triangles and 50 bones). A licensed
+photographic albedo makes the skin less uniform; the source skin is
+reduced to 2048 pixels and cloth-covered UV triangles are themselves
+painted opaque in the distributed atlas. The wet micro-normal, clothing
+and gear material remain procedural and bind-space stable. Short02's
+approved MakeHuman barycentric mapping binds the hairstyle to our exact
+morphed head. The fitted 2,061-vertex, 3,344-triangle hairstyle uses
+photographic color/alpha and normal maps at 1024 pixels. All three WebP
+maps load asynchronously with a groom and skin fallback on stalled or
+failed downloads. No source texture contains player or user data.
+These are CC0 system assets from the official
+[MakeHuman CC0 system pack](https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html);
+each .mhmat/.mhclo explicitly confirms CC0 (2020). Precisely:
+- skins/young_caucasian_male/young_lightskinned_male_diffuse.png SHA256 862a26e335e958b70534cb5f0d7c47ef30ab148a56c42b3e9da969cf76f12963
+- hair/short02/short02.mhclo SHA256 625736cdb73e6d094df6e5a2df18f371781f1d2cd37b0ae15795c5d7051c3ec2
+- hair/short02/short02.obj SHA256 48f979114adfa712165a69cc55c45a70831af1fb3cba8e2a89120f0c87407b64
+- hair/short02/short02_diffuse.png SHA256 47fe33831a3929567c733356dd66243116e05df2ace1f884ddca0080b728229f
+- hair/short02/short02_normal.png SHA256 2cfac7619f8eec77dd90df979d912415058f4f0fc16940cba40a8eb1ae6d74b5
+
+To regenerate with NumPy and Pillow:
+`python generate-rider.py /path/to/pinned_sources rider-human.js /path/to/young_lightskinned_male_diffuse.png textures/rider-skin.webp /path/to/short02`.
+The player has stronger lumbar extension, independent shoulder/rail
+grip articulation, curved asymmetric short bodyboard fins, and
+anatomical ground knee flex constrained against the actual water surface.
+Hidden legacy limb geometry no longer rebuilds per-frame. The higher
+resolution wedge has a nearer, trailing shoulder camera; exact
+collision/ray constraints remain. The cliff silhouette is steeper,
+fractured and layered with actual ledges and denser coastal vegetation.
+The locked shoreline, reflecting wall, CFD wave data, water shader,
+control and trick physics are unchanged. Verify with
+`node test-hero-art.cjs`, the wide posture, round camera and round tricks
+tests, and the coastal lock tests.

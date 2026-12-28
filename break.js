@@ -209,9 +209,9 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
   // dry tube instead of moving sideways across the face.
   const roundCamera=sea.data?.rampControl?.bufferedGuide;
   if(roundCamera){
-    desired.x=(phone?.24:.05)-(phone?2.15:3.10)*Math.sin(yaw);
-    desired.z=Math.max(phone?1.90:1.75,3.25*Math.cos(yaw));
-    desired.y=1.1;
+    desired.x=(phone?.24:.05)-(phone?2.75:2.8)*Math.sin(yaw);
+    desired.z=Math.max(phone?1.90:1.75,2.75*Math.cos(yaw));
+    desired.y=0.88;
   }
   const same=previous?.r===r&&previous.stable,old=same?previous.offset:desired.clone();
   const points=anchors?.length?anchors:[subject,V(r.x,r.y+.28,-r.z-.5),V(r.x,r.y+.22,-r.z+.27)];
@@ -236,7 +236,7 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
   const preferred=old.clone().lerp(desired,alpha);
   const legal=p=>p.x<14.35&&surface.dry(p);
   const targetFor=o=>{
-    const lead=aframe?3.2-.22*openFrame:2.25,lookZ=r.z+lead,subjectX=r.x-o.x*lead/Math.max(1.7,o.z)*(aframe?.52:.78);
+    const lead=aframe?(roundCamera?3.15:3.2)-.22*openFrame:2.25,lookZ=r.z+lead,subjectX=r.x-o.x*lead/Math.max(1.7,o.z)*(aframe?.52:.78);
     if(!hollow)return V(subjectX,r.y+.68,-lookZ);
     // Read a real air aperture ahead, not the fixed world axis. Blend
     // toward it only when the body-sized gap exists and the path is dry.
@@ -300,7 +300,7 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
   const tried=new Set();
   function consider(o){
     if(aframe&&(Math.abs(o.x)>5.4||o.y>5.0||o.z>4.6))return;
-    const distance=o.distanceTo(old),alignment=roundCamera?Math.max(0,.85-(-o.x*Math.sin(yaw)+o.z*Math.cos(yaw))/Math.max(.01,Math.hypot(o.x,o.z))):0,base=o.distanceTo(desired)*.65+distance*3.6+alignment*(phone?5:10);
+    const distance=o.distanceTo(old),alignment=roundCamera?Math.max(0,.85-(-o.x*Math.sin(yaw)+o.z*Math.cos(yaw))/Math.max(.01,Math.hypot(o.x,o.z))):0,base=o.distanceTo(desired)*(roundCamera?1.15:.65)+distance*3.6+alignment*(phone?8:10)+(roundCamera?Math.max(0,o.y-1.35)*0.7:0);
     if(base>=bestCost)return;
     const key=o.toArray().map(v=>v.toFixed(5)).join(',');
     if(tried.has(key))return;tried.add(key);

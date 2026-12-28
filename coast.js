@@ -370,10 +370,10 @@ function coast(scene,options={}) {
   }
 
   function terrain(layer){
-    const near=layer===0,nx=near?241:101,sub=near?5:1,nz=near?12*sub+1:15,lo=-210,hi=105;
+    const near=layer===0,nx=near?(options.cfd?321:241):101,sub=near?(options.cfd?6:5):1,nz=near?12*sub+1:15,lo=-210,hi=105;
     const pos=[],cols=[],uv=[],stripIndices=[[],[],[]];
     const heights=[-.40,.015,.19,.21,.32,.41,.50,.61,.72,.83,.97,1.025,.95];
-    const depths=[-1,-.70,-.13,0,.015,.04,.06,.09,.13,.19,.48,1.12,3.1];
+    const depths=[-1,-.70,-.13,0,.006,.018,.032,.048,.078,.13,.33,1.12,3.1];
     for(let i=0;i<nx;i++){
       const x=lerp(lo,hi,i/(nx-1));
       const h=near?terrainHeight(x):20+9*Math.sin(x*.033+layer)+5*Math.sin(x*.082+layer*2)+2.8*Math.sin(x*.16);
@@ -395,25 +395,25 @@ function coast(scene,options={}) {
             // Fractured columns run vertically and intersect level bedding.
             // Coarse joints change width and depth from one outcrop to
             // the next, so the scan isn't just a wavy horizontal stripe.
-            const ridge=noise(x*.16,height*1.25),jointPhase=x*.34+noise(x*.069,height*.83)*4.2;
-            const crack=Math.pow(Math.max(0,1-Math.abs(Math.sin(jointPhase))),5.5);
+            const ridge=noise(x*.18,height*1.55),jointPhase=x*.42+noise(x*.069,height*.83)*4.2;
+            const crack=Math.pow(Math.max(0,1-Math.abs(Math.sin(jointPhase))),4.6);
             const seam=crack*(.45+.55*noise(x*.21,height*4.6));
             // Sedimentary beds run at nearly constant *absolute* elevations:
             // they must not undulate with the height of each headland.
-            const strata=h*height*1.18+noise(x*.049,0)*1.05;
+            const strata=h*height*1.43+noise(x*.049,0)*1.05;
             const ledge=Math.sin(strata),shelf=Math.tanh(ledge*2.5);
-            const rough=(ridge-.5)*7.7+(noise(x*.71,height*11)-.5)*1.35;
+            const rough=(ridge-.5)*7.7+(noise(x*.71,height*11)-.5)*1.55;
             const footBlend=clamp((j-3*sub)/sub),cap=clamp((j-9.6*sub)/(2*sub));
             yy=lerp(1.12,h*height,footBlend)+footBlend*(.12*Math.sin(x*.71+height*4.2)+.24*(noise(x*.38,height*8)-.5));
-            zz=z+sandWidth(x)*d+footBlend*(rough+seam*5.1+.94*shelf)*(1-.73*cap);
+            zz=z+sandWidth(x)*d+footBlend*(rough+seam*5.7+1.15*shelf)*(1-.73*cap);
             // Cliff scan already contains ochre strata; only subtly tint
             // each outcrop and its eroded shadows, not uniformly orange.
             if(grass)c=new THREE.Color(0xc1ce82).lerp(new THREE.Color(0x6a8550),clamp(noise(x*.19,height*8)*1.25));
             else{
               const weather=clamp(noise(x*.13,height*2.8)*1.3-.15);
-              const wet=1-.19*(1-clamp((yy-1.12)/3.0));
-              c=new THREE.Color(0xfff4dc).lerp(new THREE.Color(0xd3c9b3),weather)
-                .multiplyScalar(wet*(.89+.25*ridge+.065*ledge-.35*seam));
+              const wet=1-.27*(1-clamp((yy-1.12)/3.2));
+              c=new THREE.Color(0xffefd7).lerp(new THREE.Color(0xc8c0ad),weather)
+                .multiplyScalar(wet*(.85+.31*ridge+.11*ledge-.48*seam));
             }
             tx=x/12.2+(noise(x*.08,height*1.6)-.5)*.30;ty=yy/11.8+(noise(x*.047,0)-.5)*.20;
           }
@@ -439,11 +439,22 @@ function coast(scene,options={}) {
       const saved=seed;seed=31917;
       for(let i=5;i<nx-5;i+=3){
         const x=pos[3*i*nz],patch=noise(x*.12,1.9);
-        if(patch<.38)continue;
-        const j=48+Math.floor(random()*5),k=3*(i*nz+j);
-        const size=.46+random()*.78;
+        if(patch<(options.cfd?.29:.38))continue;
+        const j=10*sub-2+Math.floor(random()*5),k=3*(i*nz+j);
+        const size=options.cfd?.64+random()*1.18:.46+random()*.78;
         bush(pos[k],pos[k+1]-.04,-pos[k+2]-.17,size);
         if(patch>.7)bush(pos[k]+.72,pos[k+1]-.1,-pos[k+2]-.27,size*.64);
+      }
+      // Real protruding weathered sandstone buttresses, on the inland
+      // headland only; nothing is inserted into the recorded wave tank.
+      if(options.cfd)for(let i=4;i<nx-4;i+=4){
+        const x=pos[3*i*nz],patch=noise(x*.22,2.7);
+        if(patch<.42)continue;
+        const j=4*sub+Math.floor(random()*5*sub),k=3*(i*nz+j);
+        const w=1.15+random()*2.2,hh=.7+random()*1.7;
+        put(cliff,pos[k],pos[k+1],-pos[k+2]-.10,w,hh,1.0+random()*1.3,
+          [0xc8aa86,0xd7bd9b,0xe0c9a6,0xbda78c][Math.floor(random()*4)],(random()-.5)*.7,(random()-.5)*.22);
+        if(j>=8*sub&&random()<.38)bush(pos[k]+.3,pos[k+1]+hh*.48,-pos[k+2]-.1,.45+random()*.7);
       }
       seed=saved;
     }

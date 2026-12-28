@@ -76,3 +76,19 @@ rail; the same input remained on the face at 5.511s after the fix,
 with the same 0.111m maximum grounded step and no JS errors.
 No actual iPhone hardware test. Wave mesh, aperture, velocities,
 motion, guide data, spawn and all visual/controls code unchanged.
+
+CFD64 mobile loading: direct gzip response streams for the three appearance
+companions avoid holding their compressed copies while decoding. Contact CSR
+warmup reuses temporary bounds and write-cursor storage; every frame retains
+its own exact offsets and triangle references. No recorded geometry,
+appearance values, ride control/physics, wave selection or timing changed.
+Three fresh-process local Node measurements per recording showed median
+sampled peak ArrayBuffer allocation of 217.3 -> 177.1 MB (wide) and
+213.1 -> 175.9 MB (heavy), including contact warmup; actual iPhone memory
+was not measured. Exact decoded channels/contact refs matched both baseline
+hashes; missing/truncated assets and compact 404 fallback were exercised.
+Actual 390x844 browser scored 2300 in both baseline and revised full heats
+with both recordings and no JS errors, comparable frame pacing. Forced
+heavy and wide recovery failures correctly showed Retry and resumed the
+approved wide recording at 479 points / 32 seconds. Prior CFD63 rail
+recovery tests still pass on both recordings.

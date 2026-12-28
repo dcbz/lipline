@@ -186,12 +186,12 @@ const CFDWave=(()=>{
   async function warmContacts(data){
     if(!data.trackIncident)return;
     const from=(data.spawn?.t??0)-.12;
-    let k=0;
+    let k=0;const scratch={};
     for(const f of data.frames){
       if(f.time<from)continue;
       // Build the same exact CSR index used by the contact solver and
       // camera once during loading, rather than in a live video frame.
-      if(!f.contactBins)contactExact(data,f,worldX((data.bounds[0]+data.bounds[1])*.5),worldZ((data.bounds[2]+data.bounds[3])*.5));
+      if(!f.contactBins)contactExact(data,f,worldX((data.bounds[0]+data.bounds[1])*.5),worldZ((data.bounds[2]+data.bounds[3])*.5),scratch);
       if(++k%8===0)await new Promise(resolve=>setTimeout(resolve,0));
     }
   }
@@ -238,14 +238,23 @@ const CFDWave=(()=>{
     if(options.signal?.aborted)abort();else options.signal?.addEventListener('abort',abort,{once:true});
     const timer=setTimeout(abort,options.timeout??45000);
     const get=async name=>{const r=await fetch(base+name,{signal:controller.signal});if(!r.ok){const error=new Error('Missing CFD asset '+name);if(name.includes('.cfd3.gz')&&r.status===404)error.code='CFD_COMPACT_MISSING';throw error;}return r;};
-    const optional=async name=>{try{return await (await get(name)).arrayBuffer();}catch(e){console.warn('CFD companion unavailable',e);return null;}};
+    const optional=async name=>{try{
+      const r=await get(name);
+      // These companions are gzip archives, not HTTP Content-Encoding.
+      // Stream directly into the final decoded buffers: avoid retaining
+      // all three compressed downloads or copying them into Blob objects.
+      if(r.body&&typeof DecompressionStream!=='undefined')
+        return await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+      return await unpack(await r.arrayBuffer());
+    }catch(e){console.warn('CFD companion unavailable',e);return null;}};
     try{
-      // Decode immediately from the live response rather than keeping
+      // Decode the primary from the live response rather than keeping
       // a full compressed ArrayBuffer next to all decoded 3-D frames.
       const primary=(async()=>{const r=await get(stem+'.cfd3.gz?v=codec1');return r.body?decodeBundleReadable(r.body,true):decodeBundleStream(await r.arrayBuffer());})();
       const [data,motion,look,normals]=await Promise.all([primary,optional(stem+'-motion.gz?v=cfd49'),optional(stem+'-look.gz?v=cfd49'),optional(stem+'-normals.gz?v=cfd52')]);
       if(options.required&&(!motion||!look||!normals))throw Error('Incomplete recorded wave');
-      return finishSwell(data,{stem,motion,look,normals});
+      // Already uncompressed, attach directly without making another copy.
+      return await finishSwell(data,{stem,motion,look,normals});
     }finally{clearTimeout(timer);abort();options.signal?.removeEventListener('abort',abort);}
   }
   async function load(base='wave-assets/cfd/',stem='bank',options={}){
@@ -361,14 +370,18 @@ const CFDWave=(()=>{
     const q=clamp((rawX(x)-x0)/data.dx,0,nx-1.00001),v=clamp((rawZ(z)-z0)/data.dz,0,nz-1.00001),i=Math.floor(q),j=Math.floor(v),a=q-i,b=v-j,k=j*nx+i;
     return mix(mix(arr[k],arr[k+1],a),mix(arr[k+nx],arr[k+nx+1],a),b)*.001*S;
   }
-  function contactExact(data,f,x,z){
+  function contactExact(data,f,x,z,scratch=null){
     const X=rawX(x),Z=rawZ(z),[x0,x1,z0,z1]=data.bounds,cell=.32;
     if(X<=x0||X>=x1||Z<=z0||Z>=z1)return null;
     if(!f.contactBins){
       // Compact CSR cell lists instead of thousands of JS arrays per
       // frame. Retain the exact same triangles and query ordering.
       const nx=Math.ceil((x1-x0)/cell),nz=Math.ceil((z1-z0)/cell),p=f.p,ix=f.ix;
-      const offsets=new Uint32Array(nx*nz+1),bounds=new Uint16Array(ix.length/3*4);
+      const offsets=new Uint32Array(nx*nz+1),count=ix.length/3*4;
+      // Bounds and write cursors are temporary. Reuse them across the
+      // load-time warmup; only immutable offsets/refs belong to frames.
+      let bounds=scratch?.bounds;
+      if(!bounds||bounds.length<count){bounds=new Uint16Array(count);if(scratch)scratch.bounds=bounds;}
       const bx=x=>clamp(Math.floor((x*.001-x0)/cell),0,nx-1);
       const bz=z=>clamp(Math.floor((z*.001-z0)/cell),0,nz-1);
       for(let i=0,b=0;i<ix.length;i+=3,b+=4){
@@ -380,7 +393,10 @@ const CFDWave=(()=>{
       }
       for(let j=1;j<offsets.length;j++)offsets[j]+=offsets[j-1];
       const stride=ix.length/3<=65536?3:1;
-      const refs=stride===3?new Uint16Array(offsets.at(-1)):new Uint32Array(offsets.at(-1)),write=offsets.slice(0,-1);
+      const refs=stride===3?new Uint16Array(offsets.at(-1)):new Uint32Array(offsets.at(-1));
+      let write=scratch?.write;
+      if(!write||write.length!==offsets.length-1){write=new Uint32Array(offsets.length-1);if(scratch)scratch.write=write;}
+      write.set(offsets.subarray(0,-1));
       for(let i=0,b=0;i<ix.length;i+=3,b+=4){
         for(let j=bounds[b+2];j<=bounds[b+3];j++)for(let k=bounds[b];k<=bounds[b+1];k++)refs[write[j*nx+k]++]=i/stride;
       }

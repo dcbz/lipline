@@ -608,6 +608,103 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
   return next;
 }
 
+// Presentation rig. The collision planner may select a completely
+// different dry candidate in one frame. Never apply that cut directly to
+// the spectator camera. Maintain one world-space eye and one continuous
+// yaw/pitch pair; a steep or changing sightline cannot roll the horizon.
+function stabilizeView(r,aspect,dt,surface,desired,prior,anchors){
+  const V=(x,y,z)=>new THREE.Vector3(x,y,z),step=Surf.clamp(dt,.001,.075);
+  const anchor=V(r.x,r.y,-r.z),same=prior?.r===r,sea=r.sea;
+  const yawOf=d=>Math.atan2(d.x,-d.z),pitchOf=d=>Math.atan2(d.y,Math.hypot(d.x,d.z));
+  const direction=(yaw,pitch)=>V(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch));
+  const angleDiff=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
+  const pitchMin=-.96,pitchMax=.64; // never point at either lookAt pole
+  const safePitch=p=>Surf.clamp(p,pitchMin,pitchMax);
+  const delta=desired.target.clone().sub(desired.position);
+  if(!same){
+    const yaw=yawOf(delta),pitch=safePitch(pitchOf(delta)),position=desired.position.clone();
+    return {r,position,target:position.clone().add(direction(yaw,pitch)),yaw,pitch,fov:desired.fov,anchor,velocity:V(r.vx||0,0,-(r.vz||0)),dry:surface.dry(position)};
+  }
+  // Preserve rider's horizontal movement but damp out abrupt vertical
+  // support changes and collision-planner relocations. In a wipeout the
+  // rider is underwater; the independent board/camera path supplies its
+  // own momentum rather than following a tumbling body.
+  const a=anchor.clone().sub(prior.anchor);
+  const feed=r.crash?(desired.velocity||prior.velocity).clone():V(a.x/step,Surf.clamp(a.y/step,-7,7),a.z/step);
+  if(feed.length()>24)feed.setLength(24);
+  const error=desired.position.clone().sub(prior.position);
+  let goalVelocity=feed.multiplyScalar(r.crash?.72:.86).addScaledVector(error,r.crash?5.2:5.5);
+  if(goalVelocity.length()>29)goalVelocity.setLength(29);
+  const dv=goalVelocity.clone().sub(prior.velocity),limit=(r.crash?29:43)*step;
+  if(dv.length()>limit)dv.setLength(limit);
+  const velocity=prior.velocity.clone().add(dv);
+  const preferred=prior.position.clone().addScaledVector(velocity,step);
+  const legal=p=>p.x<14.35&&surface.dry(p);
+  const subject=desired.subject||anchor.clone().add(V(0,.35,0));
+  const body=anchors?.length>3?anchors.slice(0,4):[subject];
+  // Test actual dry geometry, not a projected heightmap. Penalize a
+  // covered head/torso gently, prioritising the existing physical eye
+  // over a one-frame cut to a different side of the wave.
+  let pos=null,best=Infinity;
+  function consider(p,forecast=true){
+    if(!legal(p))return;
+    let score=p.distanceTo(preferred)*6+p.distanceTo(desired.position)*.22;
+    if(score>=best)return;
+    if(forecast&&sea.cameraAirAt){
+      for(const t of [.10,.22,.34]){
+        const x=p.x+velocity.x*t,z=-p.z-velocity.z*t;
+        if(!sea.cameraAirAt(x,p.y+velocity.y*t,z,t))score+=.65+( .34-t)*1.8;
+      }
+    }
+    if(score>=best)return;
+    if(!r.crash)for(const q of body)if((!surface.pointAir||surface.pointAir(q))&&surface.rayBlocked(p,q))score+=.60;
+    if(score<best){best=score;pos=p;}
+  }
+  consider(preferred);
+  const danger=!pos||best>1.05;
+  if(danger){
+    // Local escape directions are deliberately sampled before the distant
+    // ideal camera. This keeps pitching lip avoidance a short glide.
+    for(const dx of [-.35,0,.35,.70])for(const dy of [-.18,0,.22,.45,.75])
+      for(const dz of [-.30,0,.30]){
+        const p=preferred.clone().add(V(dx,dy,dz));p.x=Math.min(13.9,p.x);consider(p);
+      }
+    consider(prior.position);
+    for(const k of [.12,.25,.45,.70,1])consider(preferred.clone().lerp(desired.position,k));
+  }
+  if(!pos){
+    // A real wall of water can swallow the lens. Choose the smallest
+    // dry relocation available, with the optical axis still rate-limited.
+    for(const dx of [-1.0,0,.6,1.2,2.0])for(const dz of [-.65,0,.65])for(const dy of [1,1.5,2.2,3.2]){
+      const p=preferred.clone().add(V(dx,dy,dz));p.x=Math.min(13.9,p.x);consider(p,false);
+    }
+    consider(desired.position,false);
+  }
+  if(!pos)pos=desired.position.clone();
+  // Keep the actual player's head within the phone view by changing
+  // where the aim is headed, never by instantly applying that rotation.
+  let focus=r.crash&&desired.wipeFocus?desired.wipeFocus.clone().lerp(subject,.40):desired.target.clone();
+  if(!r.crash){
+    const toSubject=subject.clone().sub(pos),toFocus=focus.clone().sub(pos);
+    const separation=Math.abs(angleDiff(yawOf(toSubject),yawOf(toFocus)));
+    const horizontal=Math.atan(Math.tan(Surf.clamp(desired.fov,50,90)*Math.PI/360)*aspect);
+    if(separation>horizontal*.66)focus.lerp(subject,Surf.clamp((separation-horizontal*.60)/Math.max(.12,horizontal),0,.8));
+  }
+  const d=focus.sub(pos);
+  const targetYaw=Math.hypot(d.x,d.z)<.20?prior.yaw:yawOf(d),targetPitch=safePitch(pitchOf(d));
+  const yawLimit=Math.min(.080,step*1.85);
+  const yaw=prior.yaw+Surf.clamp(angleDiff(targetYaw,prior.yaw)*(1-Math.exp(-step*12)),-yawLimit,yawLimit);
+  const pitchLimit=Math.min(.064,step*1.55);
+  const pitch=safePitch(prior.pitch+Surf.clamp((targetPitch-prior.pitch)*(1-Math.exp(-step*11)),-pitchLimit,pitchLimit));
+  const zoomLimit=Math.min(.75,step*18);
+  const fov=prior.fov+Surf.clamp(desired.fov-prior.fov,-zoomLimit,zoomLimit);
+  // A dry recovery can involve an exceptional position correction; don't
+  // turn that into the next frame's velocity / a second camera kick.
+  const measured=pos.clone().sub(prior.position).multiplyScalar(1/step);
+  const v=measured.length()>29?velocity:measured;
+  return {r,position:pos,target:pos.clone().add(direction(yaw,pitch)),yaw,pitch,fov,anchor,velocity:v,dry:legal(pos)};
+}
+
 // Neutral trim heading is relative to the translating wave face. During
 // a carve, spin or aerial the commanded board heading remains primary.
 function trimHeading(r){
@@ -797,7 +894,8 @@ const BreakView = (() => {
       pitch = 0,
       bank = 0,
       yaw = 0,
-      chase = null;
+      chase = null,
+      presentation = null;
     let stem=initialStem,prefetch=null,queuedStem=null,prefetchController=null;
     const canRotate=()=>options.get('single')!=='1'&&!navRotation&&(wedgeSet||waveMix&&!volume?.wall);
     const queue=()=>{
@@ -811,7 +909,7 @@ const BreakView = (() => {
       t += dt;
       // A sustained low frame rate feels like the rider is jumping
       // between positions. Adapt only render resolution, not physics.
-      if(mobile&&!menu&&!r.crash){
+      if(mobile&&!menu){
         slowTime=dt>.038?slowTime+dt:Math.max(0,slowTime-2*dt);
         if(slowTime>.28&&renderQuality>.53&&t-lastQualityChange>.75){
           renderQuality=Math.max(.50,renderQuality*.78);slowTime=0;lastQualityChange=t;resize();
@@ -836,12 +934,16 @@ const BreakView = (() => {
       const edges = surface(r, t);
       spray(r, dt, edges, canvas.height);
       if(gpuSpray)gpuSpray(r,dt,edges,canvas.height);
-      chase=chooseChase(r,camera.aspect,yaw,dt,surface,snap?null:chase,pose.anchors());
-      camera.position.copy(chase.position);
-      if(!r.wide&&Math.abs(camera.fov-chase.fov)>.10){camera.fov=chase.fov;camera.updateProjectionMatrix();}
-      camera.lookAt(chase.target);
-      // Keep the horizon stable during trick rotation and cutbacks.
-      camera.rotateZ(Surf.clamp(-bank*.035,-.035,.035));
+      const anchors=pose.anchors();
+      chase=chooseChase(r,camera.aspect,yaw,dt,surface,snap?null:chase,anchors);
+      // The planner's geometry-safe view is a target, not a camera cut.
+      // A continuous yaw/pitch presentation rig keeps the horizon upright.
+      const view=!r.wide&&r.sea.cfd?stabilizeView(r,camera.aspect,dt,surface,chase,snap?null:presentation,anchors):chase;
+      presentation=r.wide?null:view;
+      camera.position.copy(view.position);
+      if(!r.wide&&Math.abs(camera.fov-view.fov)>.035){camera.fov=view.fov;camera.updateProjectionMatrix();}
+      camera.up.set(0,1,0);
+      camera.lookAt(view.target);
       // No water cutaway: camera remains outside the crest.
       if (r.wide) {
         if(r.sea.cfd&&r.sea.waveScale>1){

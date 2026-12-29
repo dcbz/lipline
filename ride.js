@@ -89,11 +89,11 @@
     const by=sea.height(b.x,b.z)+.09;
     if(b.y<by+.30&&b.vy<1.2){b.vx*=Math.exp(-dt*4.2);b.vz*=Math.exp(-dt*4.2);b.wx*=Math.exp(-dt*4);b.wy*=Math.exp(-dt*4);b.wz*=Math.exp(-dt*4);}
     if(b.y<by){b.y=by;b.vy=Math.max(.08,-b.vy*.22);}
-    b.x=Math.min(WALL-.35,b.x);
+    b.x=Math.min((sea.shoreLimit?.()??WALL)-.35,b.x);
     const flow=sea.sample(r.x,r.z);
     r.vx+=(Math.max(.5,flow.ux+1.2)-r.vx)*Math.min(1,dt*2.4);
     r.vz+=(Math.max(.1,flow.uz+1.1)-r.vz)*Math.min(1,dt*2.45);
-    r.x=Math.min(WALL-.35,r.x+r.vx*dt);r.z+=r.vz*dt;
+    r.x=Math.min((sea.shoreLimit?.()??WALL)-.35,r.x+r.vx*dt);r.z+=r.vz*dt;
     const y=sea.height(r.x,r.z);
     // A falling rider is pulled down, tumbles under the water, then
     // floats back up. The spring represents drag/buoyancy, not a frozen pose.
@@ -206,16 +206,16 @@
   }
   function runout(r,dt){
     const t=r.phaseTime+=dt;
-    r.cue=r.outerLanding?'CLEAN AIR — RIDE OUT':'CLOSEOUT — STRAIGHT INTO FOAM';
+    r.cue=r.cleanExit?'CLEAN SHOULDER — RIDE OUT':r.outerLanding?'CLEAN AIR — RIDE OUT':'CLOSEOUT — STRAIGHT INTO FOAM';
     // There is no open shoulder after the terminal wall. Lock steering
     // and tricks, carry the rider forward, then let whitewater wash ashore.
     r.vx+=(2.9-r.vx)*Math.min(1,dt*2.8);
     r.vz+=(3.5-r.vz)*Math.min(1,dt*3.4);
-    r.x=Math.min(WALL-.55,r.x+r.vx*dt);r.z+=Math.max(1.8,r.vz)*dt;
+    r.x=Math.min((r.sea.shoreLimit?.()??WALL)-.55,r.x+r.vx*dt);r.z+=Math.max(1.8,r.vz)*dt;
     if(r.sea.data?.wall&&r.sea.hitsBreakwall(r.x,r.z)){beginWipeout(r,'HIT THE BREAKWALL');return;}
     settleGround(r,dt,undefined,true);r.speed=Math.hypot(r.vx,r.vz);
     r.railLoad*=Math.exp(-dt*8);r.lean=r.railLoad;r.legs*=Math.exp(-dt*6);
-    r.closeout=r.outerLanding?r.sea.lip(r.z).endFoam:Math.max(.7,r.sea.lip(r.z).endFoam);
+    r.closeout=r.outerLanding||r.cleanExit?r.sea.lip(r.z).endFoam:Math.max(.7,r.sea.lip(r.z).endFoam);
     if(t>1.35){r.ended=true;r.cue='WAVE COMPLETE';}
   }
   function step(r, c, dt) {
@@ -490,7 +490,11 @@
         // Capture the actual positive reflected current in the planing
         // line. A head-on or negative current supplies no bonus.
         targetSpeed+=clamp(positiveFlow*1.15,0,3.6)*clamp(reflect/.18);
-        targetSpeed+=r.manualPumpSeen||r.driveSeen?0:r.sidewashCarry*1.35;
+        const currentCoupling=sea.data?.rampControl?.currentCoupling;
+        // On a calibrated reflected swell, positive measured alongline
+        // transport also contributes under active rail/GO input. Existing
+        // recordings retain their proven handling; no bonus for opposing flow.
+        targetSpeed+=Number.isFinite(currentCoupling)?r.sidewashCarry*clamp(currentCoupling,0,3.0):(r.manualPumpSeen||r.driveSeen?0:r.sidewashCarry*1.35);
         // A neutral rider trims fast as a physically recorded pocket
         // narrows. The current, rather than a teleport, drives the exit.
         const nowGap=sea.aperture(r.x,r.z),future=sea.apertureAt(r.x+r.vx*.32,r.z+r.vz*.32,.32);
@@ -683,6 +687,28 @@
           r.vz+=clamp((q[2]-r.z)*24+(q[4]-r.vz)*3,-28,28)*w*dt;
         }
       }
+      // A fast pump out of an open barrel can otherwise steer through a
+      // rising lower skin before the board suspension can follow it.
+      // Modulate the *requested* finite rail velocity using the actual
+      // future lower surface, only for ordinary trim/pumps. Committed lip
+      // climbs, deliberate extreme carves and real collisions are unchanged.
+      if(rampControl?.railSafety&&!r.lip&&!r.surfaceSpinning&&!c.dive&&r.tube>.35&&(Math.abs(intent)<.90||r.pumpStroke)){
+        const h=clamp(rampControl.railLookAhead??.16,.10,.28),limit=clamp(rampControl.railRiseLimit??.36,.15,.50),px=r.x+(r.vx*.45+desiredVx*.55)*h,pz=r.z+r.vz*h;
+        const y=sea.heightAt(px,pz,h),rise=y-r.y-Math.max(0,r.boardVy||0)*h*.55;
+        const gap=sea.apertureAt(px,pz,h);
+        if(rise>limit&&(water.sx<-.2||gap<.2)){
+          let best=desiredVx,bestCost=Math.max(0,rise-limit)*4;
+          for(const delta of [1.4,2.8,4.2,5.6]){
+            const vx=desiredVx+delta,x=r.x+(r.vx*.45+vx*.55)*h;
+            if(sea.hitsBreakwall?.(x,pz))continue;
+            const a=sea.apertureAt(x,pz,h),height=sea.heightAt(x,pz,h)-r.y-Math.max(0,r.boardVy||0)*h*.55;
+            if(a>.25&&a<1.1)continue;
+            const cost=Math.max(0,height-limit)*4+delta*.12;
+            if(cost<bestCost){bestCost=cost;best=vx;}
+          }
+          desiredVx+=(best-desiredVx)*clamp(rampControl.railSafety,0,.95);
+        }
+      }
       const safeVx=desiredVx>0?desiredVx*(1-.83*wallDrag):desiredVx;
       const rawAx = (safeVx - r.vx) * (7.4+4.0*r.bottomDrive+2*r.cutback) - g * water.sx * 0.12 + 0.07 * water.ux;
       // Finite rail authority: the body and board have inertia even
@@ -783,6 +809,16 @@
       const available=Math.hypot(r.vx,r.vz);
       const redirected=Math.sqrt(Math.max(0,available*available-releaseVz*releaseVz));
       let releaseVx=sea.cfd?clamp(redirected*.82+Math.max(0,water.ux)*.30,1.5,6.1*vs):clamp(Math.abs(r.vx)*.42+Math.max(0,water.ux)*.50+releaseRise*.33,1.5,5.8*vs);
+      // Each recorded peak has its own measured release line. Preserve
+      // the horizontal speed while a more oblique ramp redirects a
+      // smaller fraction shoreward. This is still subject to the exact
+      // swept-liquid release and landing checks below.
+      const airShoreBias=sea.data?.rampControl?.airShoreBias;
+      if(sea.cfd&&Number.isFinite(airShoreBias)){
+        const launchSpeed=Math.hypot(releaseVx,releaseVz);
+        const heading=Math.atan2(releaseVx,releaseVz)*clamp(airShoreBias,.50,1);
+        releaseVx=Math.sin(heading)*launchSpeed;releaseVz=Math.cos(heading)*launchSpeed;
+      }
       // A loaded board can sit a little below a continuous steep face.
       // It must itself be rising, and the actual starting point must clear
       // the swept water surface. A plunging pocket never qualifies.
@@ -878,6 +914,15 @@
       if (!r.cue && r.cutback>.35) r.cue='CUTBACK';
       if (!r.cue && !r.surfaceSpinning && !r.spinCooldown && Math.abs(r.carveEnergy) > .29 && r.speed > 5.8) r.cue = 'LIFT FINS TO SPIN';
       if (r.danger > 0.05) r.cue = off > 5 ? '←  CUT BACK' : 'DRIVE OUT  →';
+      // Once the actual peeling face has dissipated, ridge detection can
+      // legitimately move to a distant swell. A supported rider already
+      // clear of the barrel should coast in, not chase that remote crest
+      // and get a fictitious lost-rail wipeout on flat open water.
+      if(sea.data?.rampControl?.cleanShoulderRunout&&r.fullRide&&r.tube>.55&&!r.lip&&!r.inTube&&off>10*ds&&
+        sea.aperture(r.x,r.z)<.18&&!sea.roofAhead(r.x,r.z,r.vx,r.vz)&&Math.abs(water.sx)<.35&&Math.abs(water.sz)<.35&&Math.abs(r.y-water.y)<.35&&r.speed>4.6){
+        r.cleanExit=true;r.phase='wash';r.phaseTime=0;r.danger=0;r.lip=0;r.surfaceSpinning=false;
+        runout(r,dt);return;
+      }
       if (r.danger >= 1 || r.contactHold>(r.fullRide?.49:.72) || (!sea.cfd&&r.x > WALL - 0.55)) {
         beginWipeout(r,r.contactHold>.48?'CAUGHT BY THE LIP':r.x>WALL-.55?'HIT THE BREAKWALL':'LOST THE RAIL');
         return;
@@ -938,7 +983,13 @@
       const x0=r.x,z0=r.z,prior=r.cfdGround??r.y;
       let dx=r.vx*dt,dz=r.vz*dt;
       const here=sea.height(x0,z0),tracked=sea.data?.trackIncident;
-      const loaded=tracked&&r.lip>0&&r.bottomDrive>.22&&r.railLoad<-.25&&water.sx<-.32&&sea.aperture(x0,z0)<.08&&!r.groundLost;
+      const armedRail=r.lip>0&&r.bottomDrive>.22&&r.railLoad<-.25;
+      // A normal bottom turn also loads the rail on a steep *unbroken*
+      // face. Its measured support can lift the board without requiring
+      // an armed jump. This never authorizes launch or roof penetration.
+      const loadedTrim=sea.data?.rampControl?.planingRail&&r.tube>.35&&!r.lip&&r.railLoad<-.18&&water.sx<-.40&&
+        r.y>=here-.32&&!c.dive&&!sea.roofAhead(x0,z0,r.vx,r.vz);
+      const loaded=tracked&&(armedRail||loadedTrim)&&water.sx<-.32&&sea.aperture(x0,z0)<.08&&!r.groundLost;
       r.contactBoost=loaded;
       const valid=(x,z)=>{
         const h=sea.height(x,z);
@@ -989,7 +1040,14 @@
     }else{r.x += r.vx*dt;r.z += r.vz*dt;}
     if(sea.cfd&&sea.hitsBreakwall(r.x,r.z)){beginWipeout(r,'HIT THE BREAKWALL');return;}
     if(sea.cfd&&!r.air&&r.fullRide&&r.x>WALL-.85){
-      r.phase='wash';r.phaseTime=0;r.closeoutLanded=true;return;
+      // The widened recording contains real landing water beyond the
+      // previous shore edge. After a clean landing, retain the backward
+      // recovery and run out on that surface, never clamp back to x=15.
+      if(!sea.data?.rampControl?.wideLanding||(!r.backflipRecovery&&!r.inTube&&sea.aperture(r.x,r.z)<.2&&Math.abs(r.y-sea.height(r.x,r.z))<.4)){
+        r.phase='wash';r.phaseTime=0;r.closeoutLanded=true;
+        if(sea.data?.rampControl?.wideLanding)r.cleanExit=sea.terminalFoam(r.x,r.z)<.3;
+        return;
+      }
     }
     // Resolve the moving crest contact every physics tick. A prone board
     // cannot travel across the roof of the barrel: either ride the highline,

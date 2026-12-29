@@ -1,5 +1,6 @@
 // A deeper, low chase view tracks the player without tracking trick rotation.
 // It searches the actual folded-water triangles for a clear line of sight.
+function cameraShore(r){return r.sea.shoreLimit?.()??15;}
 function desiredChase(r,aspect,yaw,dt,surface,previous,anchors){
   if(r.sea.cfd&&!r.crash&&!r.air&&!r.backflipRecovery)return stableRailChase(r,aspect,yaw,dt,surface,previous,anchors);
   const V=(x,y,z)=>new THREE.Vector3(x,y,z),sea=r.sea,portrait=aspect<1;
@@ -31,13 +32,13 @@ function desiredChase(r,aspect,yaw,dt,surface,previous,anchors){
   // Look through the breaking mouth into a 3-D window down the line.
   const viewWindow=[];
   for(const [dx,dy] of [[.4,1.25],[1.7,1.65],[3.1,.85]]){
-    const z=r.z+7.0,x=Math.min(13.9,r.inTube?tubeLook(z,dx*.62):r.x+dx);
+    const z=r.z+7.0,x=Math.min(cameraShore(r)-1.1,r.inTube?tubeLook(z,dx*.62):r.x+dx);
     viewWindow.push(V(x,sea.height(x,z)+dy,-z));
   }
   // Collision checks are made against the folded mesh, not the heightmap
   // alone. Additionally reject a camera if the first 0.32 m of its optical
   // cone collides with the water (a close crest can otherwise fill the view).
-  const legal=p=>p.x<14.35&&p.y>sea.height(p.x,-p.z)+.25&&surface.dry(p);
+  const legal=p=>p.x<cameraShore(r)-.65&&p.y>sea.height(p.x,-p.z)+.25&&surface.dry(p);
   const coreIndices=anchors&&anchors.length>18?[0,1,2,3,8,9,10,11,12,13]:points.map((_,i)=>i);
   const coreSet=new Set(coreIndices),airPoints=points.map(p=>surface.pointAir?surface.pointAir(p):true);
   const blocks=p=>{
@@ -60,7 +61,7 @@ function desiredChase(r,aspect,yaw,dt,surface,previous,anchors){
   }
   const make=(back,side,lift,raise=true)=>{
     const z=r.z-back,shelf=surface.shelfAt(z);
-    const x=Math.min(14.05,r.x+baseSide+side);
+    const x=Math.min(cameraShore(r)-.95,r.x+baseSide+side);
     let y=Math.max(r.y+baseHeight+lift,sea.height(x,z)+.48);
     const p=V(x,y,-z);
     if(raise&&!legal(p)){p.y=Math.max(y,shelf.top+.55,sea.height(x,z)+.65);}
@@ -282,7 +283,7 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
   }
   const alpha=1-Math.exp(-Math.max(.001,dt)*3.0);
   const preferred=old.clone().lerp(desired,alpha);
-  const legal=p=>p.x<14.35&&surface.dry(p);
+  const legal=p=>p.x<cameraShore(r)-.65&&surface.dry(p);
   const targetFor=o=>{
     const lead=aframe?(roundCamera?3.15:3.2)-.22*openFrame:2.25,lookZ=r.z+lead,subjectX=r.x-o.x*lead/Math.max(1.7,o.z)*(aframe?.52:.78);
     if(!hollow)return V(subjectX,r.y+.68,-lookZ);
@@ -497,7 +498,7 @@ function wipeoutChase(r,aspect,dt,surface,previous){
   const water=V(r.x,sea.height(r.x,r.z)+.30,-r.z);
   const subject=water.clone().lerp(board,.68+.14*Surf.clamp(r.crash/.5));
   const same=previous?.r===r,step=Surf.clamp(dt,.001,.075);
-  const legal=p=>p.x<14.35&&surface.dry(p);
+  const legal=p=>p.x<cameraShore(r)-.65&&surface.dry(p);
   const old=same?previous.position:subject.clone().add(V(4.6,2.1,3.2));
   const priorFocus=same?(previous.wipeFocus||previous.target):subject;
   const focus=priorFocus.clone().lerp(subject,1-Math.exp(-step*8.0));
@@ -505,7 +506,7 @@ function wipeoutChase(r,aspect,dt,surface,previous){
   const offset=same&&previous.wipeEntryOffset?previous.wipeEntryOffset:old.clone().sub(subject);
   const desiredOffset=offset.clone().lerp(V(4.7,2.0,3.7),cinematic);
   const goal=subject.clone().add(desiredOffset);
-  goal.x=Math.min(13.9,goal.x);
+  goal.x=Math.min(cameraShore(r)-1.1,goal.x);
   goal.y=Math.max(goal.y,sea.height(goal.x,-goal.z)+.55);
   const oldVelocity=same&&previous.velocity?previous.velocity.clone():V(0,0,0);
   if(oldVelocity.length()>15)oldVelocity.setLength(15);
@@ -540,7 +541,7 @@ function wipeoutChase(r,aspect,dt,surface,previous){
   // not a fresh unrelated set of cinematic camera placements.
   for(const lift of [0,.18,.36,.64,1.0,1.6,2.4])
     for(const side of [0,.22,.48,.85,1.4]){
-      const p=preferred.clone().add(V(side,lift,0));p.x=Math.min(13.9,p.x);consider(p);
+      const p=preferred.clone().add(V(side,lift,0));p.x=Math.min(cameraShore(r)-1.1,p.x);consider(p);
     }
   if(!position||position.distanceTo(preferred)>.32){
     // A lateral retreat or a short fore/aft move can be nearer than
@@ -549,14 +550,14 @@ function wipeoutChase(r,aspect,dt,surface,previous){
     for(const dz of [-.85,-.48,-.22,.22,.48,.85])
       for(const dx of [-.65,-.30,0,.30,.65])
         for(const dy of [-.20,0,.20,.45]){
-          const p=preferred.clone().add(V(dx,dy,dz));p.x=Math.min(13.9,p.x);consider(p);
+          const p=preferred.clone().add(V(dx,dy,dz));p.x=Math.min(cameraShore(r)-1.1,p.x);consider(p);
         }
   }
   if(!position){
     // Existing lens genuinely engulfed: use the closest dry exit,
     // retaining the direction and zoom rather than cutting to a new view.
     for(const back of [0,.6,1.2])for(const side of [0,1,2,3,4]){
-      const p=preferred.clone().add(V(side,0,back));p.x=Math.min(13.9,p.x);
+      const p=preferred.clone().add(V(side,0,back));p.x=Math.min(cameraShore(r)-1.1,p.x);
       p.y=Math.max(p.y,sea.height(p.x,-p.z)+.55,surface.shelfAt(-p.z).top+.65);consider(p);
     }
   }
@@ -659,7 +660,7 @@ function stabilizeView(r,aspect,dt,surface,desired,prior,anchors){
   if(dv.length()>limit)dv.setLength(limit);
   const velocity=prior.velocity.clone().add(dv);
   const preferred=prior.position.clone().addScaledVector(velocity,step);
-  const legal=p=>p.x<14.35&&surface.dry(p);
+  const legal=p=>p.x<cameraShore(r)-.65&&surface.dry(p);
   const subject=desired.subject||anchor.clone().add(V(0,.35,0));
   const body=anchors?.length>3?anchors.slice(0,4):[subject];
   // Test actual dry geometry, not a projected heightmap. Penalize a
@@ -687,7 +688,7 @@ function stabilizeView(r,aspect,dt,surface,desired,prior,anchors){
     // ideal camera. This keeps pitching lip avoidance a short glide.
     for(const dx of [-.35,0,.35,.70])for(const dy of [-.18,0,.22,.45,.75])
       for(const dz of [-.30,0,.30]){
-        const p=preferred.clone().add(V(dx,dy,dz));p.x=Math.min(13.9,p.x);consider(p);
+        const p=preferred.clone().add(V(dx,dy,dz));p.x=Math.min(cameraShore(r)-1.1,p.x);consider(p);
       }
     consider(prior.position);
     for(const k of [.12,.25,.45,.70,1])consider(preferred.clone().lerp(desired.position,k));
@@ -696,7 +697,7 @@ function stabilizeView(r,aspect,dt,surface,desired,prior,anchors){
     // A real wall of water can swallow the lens. Choose the smallest
     // dry relocation available, with the optical axis still rate-limited.
     for(const dx of [-1.0,0,.6,1.2,2.0])for(const dz of [-.65,0,.65])for(const dy of [1,1.5,2.2,3.2]){
-      const p=preferred.clone().add(V(dx,dy,dz));p.x=Math.min(13.9,p.x);consider(p,false);
+      const p=preferred.clone().add(V(dx,dy,dz));p.x=Math.min(cameraShore(r)-1.1,p.x);consider(p,false);
     }
     consider(desired.position,false);
   }
@@ -868,9 +869,9 @@ const BreakView = (() => {
       }
       for (let i = 0; i < rate * 0.75; i++) {
         const z = r.z + random() * 36;
-        const h = r.sea.height(14.8, z);
+        const h = r.sea.height(cameraShore(r)-.2, z);
         if (h < 0.36) continue;
-        dot(14.65, h, -z, -2 - random() * 3, random() * 6, random() * 2 - 1, 0.005 + random() ** 2 * 0.042);
+        dot(cameraShore(r)-.35, h, -z, -2 - random() * 3, random() * 6, random() * 2 - 1, 0.005 + random() ** 2 * 0.042);
       }
       info.needsUpdate = a.needsUpdate = velocity.needsUpdate = true;
     };
@@ -909,7 +910,7 @@ const BreakView = (() => {
     if(options.get('volume')==='cfd'&&options.get('big')==='1'&&typeof CFDWave!=='undefined')CFDWave.configureScale((initialStem==='hollow'||CFDWave.isWedgeRecording(initialStem))?2.4:longSwell?2.2:1.9);
     const lighting=buildDaylight(renderer,mobile);
     let volume=options.get('volume')==='cfd'&&typeof CFDWave!=='undefined'?await CFDWave.load(undefined,initialStem,{required:initialStem!=='aframe'&&CFDWave.isWedgeRecording(initialStem),timeout:memoryConstrained&&CFDWave.isWedgeRecording(initialStem)?120000:60000,compactStream:memoryConstrained}).catch(e=>{e.waveLoad=true;throw e;}):experimental&&options.get('volume')!=='shell'&&typeof UnifiedWave!=='undefined'?await UnifiedWave.load():experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
-    await coast(scene,{cfd:options.get('volume')==='cfd',wall:volume?.wall});
+    await coast(scene,{cfd:options.get('volume')==='cfd',wall:volume?.wall,shoreX:volume?.rampControl?.wideLanding?CFDWave.worldX(volume.bounds[1])+.55:undefined});
     if(volume?.kind==='cfd'){CFDWave.activate(volume);if(CFDWave.scale>1.3&&typeof CFDFoam!=='undefined')CFDFoam.build(volume);await CFDWave.warmContacts(volume);}
     if(volume?.kind==='union')UnifiedWave.activate(volume);
     let surface = buildWater(scene, mobile, volume);
@@ -943,8 +944,9 @@ const BreakView = (() => {
     let stem=initialStem,prefetch=null,queuedStem=null,prefetchController=null;
     const canRotate=()=>options.get('single')!=='1'&&!navRotation&&(wedgeSet||waveMix&&!volume?.wall);
     const queue=()=>{
-      if(!canRotate()||prefetch)return;
+      if(!canRotate()||prefetch||queuedStem)return;
       queuedStem=wedgeSet?rotation.next(stem):stem==='aframe'?'hollow':stem==='hollow'?'reef':'aframe';
+      if(wedgeSet&&SwellTransition.requiresCoastHandoff(stem,queuedStem))return;
       prefetchController=new AbortController();
       prefetch=CFDWave.fetchSwell(undefined,queuedStem,true,{signal:prefetchController.signal,timeout:25000}).catch(e=>{console.warn('Next swell unavailable',e);return null;});
     };
@@ -1024,7 +1026,7 @@ const BreakView = (() => {
     // canonical entry URL during a mobile handoff or recovery. The
     // heat controller restarts from that entry with a fresh document.
     draw.needsNewHeat=href=>SwellTransition.needsNewHeat(stem,options.get('single')==='1',href);
-    if(navRotation)draw.nextRecording=()=>rotation.next(stem);
+    if(wedgeSet)draw.nextRecording=()=>{if(navRotation)return rotation.next(stem);queue();return SwellTransition.requiresCoastHandoff(stem,queuedStem)?queuedStem:null;};
     if(canRotate())draw.nextSwell=async()=>{
       queue();
       // A slow or suspended network response must never stop the heat forever.

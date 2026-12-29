@@ -261,7 +261,7 @@ function coast(scene,options={}) {
   if(options.cfd&&typeof CFDWave!=='undefined'){
     const physical=options.wall,wallZ=CFDWave.worldZ(-6);
     const slope=physical?.slope||0,angle=Math.atan(slope),cos=Math.cos(angle),sin=Math.sin(angle);
-    const lo=physical?CFDWave.worldX(physical.rawX0):CFDWave.scale>1.3?Math.min(-36,CFDWave.worldX(-13.75)):CFDWave.worldX(-10.6),hi=16.5;
+    const lo=physical?CFDWave.worldX(physical.rawX0):CFDWave.scale>1.3?Math.min(-36,CFDWave.worldX(-13.75)):CFDWave.worldX(-10.6),hi=(options.shoreX??15)+1.5;
     const along=(hi-lo)/cos,rockX=(s,d)=>lo+s*cos+d*sin;
     const rockZ=(s,d)=>wallZ+s*sin-d*cos;
     const place=(g,s,y,d,w,h,depth,color,rot=0,tilt=0)=>put(g,rockX(s,d),y,rockZ(s,d),w,h,depth,color,angle+rot,tilt);
@@ -340,7 +340,7 @@ function coast(scene,options={}) {
   // swell travels +x and z follows the beach, away from the cross-shore
   // rock wall. A continuous sloping sand beach makes that direction
   // unambiguous, including when the phone camera looks down the line.
-  const shoreX=z=>15.0+.22*Math.sin(z*.047)+.10*Math.sin(z*.15);
+  const shoreX=z=>(options.shoreX??15)+.22*Math.sin(z*.047)+.10*Math.sin(z*.15);
   if(options.cfd){
     const vertices=[],colors=[],uv=[],indices=[],groups=[[],[]];
     const sections=[[-.55,-.19],[.10,.035],[.8,.13],[2,.28],[4,.54],[7,.82],[10,1.08],[13,1.37],[17,1.86],[21,2.27],[28,3.05],[44,3.6]];

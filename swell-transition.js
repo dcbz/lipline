@@ -2,8 +2,10 @@
 // handoff preserves the heat while WebKit releases the outgoing document.
 // The handoff contains only local game state and is consumed exactly once.
 const SwellTransition=(()=>{
-  const KEY='lipline-wave-handoff-v1',ids=['aframe','aframe-1035','aframe-107','aframe-hi','aframe-hero'],rotationIds=['aframe-hi','aframe-hero','aframe-107','aframe-1035'],defaultRecording='aframe-hi',fallbackRecording='aframe-107';
+  const KEY='lipline-wave-handoff-v1',ids=['aframe','aframe-1035','aframe-107','aframe-hi','aframe-hero','aframe-sidewash'],rotationIds=['aframe-hi','aframe-hero','aframe-107','aframe-1035','aframe-sidewash'],defaultRecording='aframe-hi',fallbackRecording='aframe-107';
   const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+  const wideGeometry=stem=>stem==="aframe-sidewash";
+  const requiresCoastHandoff=(from,to)=>!!to&&wideGeometry(from)!==wideGeometry(to);
   function lowMemory(env={}){
     return !!(env.coarse||env.touch>0||env.width<=700||env.memory>0&&env.memory<=4||/iPhone|iPad|iPod/i.test(env.ua||''));
   }
@@ -67,6 +69,6 @@ const SwellTransition=(()=>{
   }
   function canRecover(h){return !!h&&(h.recording!==fallbackRecording||!h.single);}
   function cleanUrl(href,h=null){return cleanEntry(href,h);}
-  return {ids,rotationIds,defaultRecording,fallbackRecording,lowMemory,valid,make,nextUrl,read,save,consume,fallback,canRecover,cleanUrl,cleanEntry,entryRecording,needsNewHeat,restartUrl,recoveryUrl};
+  return {ids,rotationIds,wideGeometry,requiresCoastHandoff,defaultRecording,fallbackRecording,lowMemory,valid,make,nextUrl,read,save,consume,fallback,canRecover,cleanUrl,cleanEntry,entryRecording,needsNewHeat,restartUrl,recoveryUrl};
 })();
 if(typeof module!=='undefined')module.exports=SwellTransition;

@@ -486,6 +486,7 @@ const CFDWave=(()=>{
       if(wall){const line=wall.rawZ0+wall.slope*(rawX(x)-wall.rawX0);return rawZ(z)<Math.max(-5.85,line+.10);}
       return rawZ(z)<-5.85&&rawX(x)>Math.min(-10.8,this.data.bounds[0]-.3)&&x<15;
     }
+    shoreLimit(){return this.data.rampControl?.wideLanding?worldX(this.data.bounds[1])+.55:15;}
     finished(x,z){return this.time>(this.data.frames.at(-1).time*TIME+.06)||rawZ(z)>this.data.bounds[3]+.25||rawX(x)>this.data.bounds[1]+.25;}
     aperture(x,z){return this.apertureAt(x,z,0)}
     apertureAt(x,z,t=0){

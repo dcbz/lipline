@@ -25,13 +25,13 @@ async function documentRun(href,storage=store(),{fail=false}={}){
 }
 (async()=>{
  // New normal heat begins wide, successive heavy handoff restores the
- // public URL, and completing that heat then clicking Ride again reloads
- // once to the default wide wave and resets all scoring/time.
+ // public URL, and completing that heat then clicking Retry reuses the resident
+ // wave immediately and resets all scoring/time.
  const a=await documentRun(base);assert.equal(a.loaded(),T.defaultRecording);a.click();a.progress();await a.advance();
  assert.match(a.nav(),/swell=aframe-1035/);a.hudTransition();assert.equal(a.center(),'LOADING NEXT SWELL');
  const b=await documentRun(a.nav(),a.storage);assert.equal(b.inspect().recording,'aframe-1035');assert.equal(b.inspect().clock,32);assert.equal(b.inspect().total,479);assert.equal(b.location.href,base);
- b.done();assert.equal(b.label(),'Retry');b.click();assert.equal(b.nav(),T.restartUrl(base));
- const c=await documentRun(b.nav(),b.storage);assert.equal(c.loaded(),T.defaultRecording);assert.equal(c.location.href,base);assert.equal(c.inspect().clock,40);assert.equal(c.inspect().total,0);assert.equal(c.inspect().wave,0);assert.ok(c.inspect().playing);c.progress();await c.advance();assert.match(c.nav(),/swell=aframe-1035/);
+ b.done();assert.equal(b.label(),'Retry');b.click();assert.equal(b.nav(),null);assert.equal(b.inspect().recording,'aframe-1035');assert.equal(b.inspect().clock,40);assert.equal(b.inspect().total,0);assert.equal(b.inspect().wave,0);assert.ok(b.inspect().playing);
+ const c=await documentRun(base);c.click();c.progress();await c.advance();assert.match(c.nav(),/swell=aframe-1035/);
  // An unavailable heavy swell resumes the saved heat on the approved
  // wide wedge (single mode for the remainder), never the original.
  const d=await documentRun(c.nav(),c.storage,{fail:true});
@@ -66,10 +66,10 @@ async function documentRun(href,storage=store(),{fail=false}={}){
  for(const url of [base+'&single=1',base+'&volume=cfd&big=1&swell=aframe-1035&single=1']){
    const g=await documentRun(url);g.click();const stem=g.inspect().recording;g.done();g.click();assert.equal(g.nav(),null);assert.equal(g.inspect().recording,stem);assert.equal(g.inspect().clock,40);
  }
- // Explicit non-single starting selection remains the intended starting
- // point after a later wave, rather than always forcing the default.
+ // A rotating entry can immediately retry its current approved swell.
+ // Refresh/share still preserves the original explicit entry.
  const explicit=base+'&volume=cfd&big=1&swell=aframe-1035';
- const g=await documentRun(explicit);g.click();g.progress();await g.advance();const h=await documentRun(g.nav(),g.storage);assert.equal(h.inspect().recording,T.defaultRecording);h.done();h.click();assert.equal(h.nav(),T.restartUrl(explicit));
+ const g=await documentRun(explicit);g.click();g.progress();await g.advance();const h=await documentRun(g.nav(),g.storage);assert.equal(h.inspect().recording,T.defaultRecording);h.done();h.click();assert.equal(h.nav(),null);assert.equal(h.inspect().recording,T.defaultRecording);assert.equal(h.inspect().clock,40);assert.equal(h.location.href,explicit);
  // A pasted/stale transition without matching storage never starts at
  // the in-flight recording. The query cannot redirect outside the origin.
  const stale=await documentRun(a.nav(),store());assert.equal(stale.loaded(),T.defaultRecording);assert.equal(stale.location.href,base);

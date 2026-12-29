@@ -35,7 +35,13 @@ const SwellTransition=(()=>{
   }
   function needsNewHeat(stem,single,href){
     const desired=entryRecording(href);
-    return !!desired&&(stem!==desired||!!single!==(new URL(href).searchParams.get('single')==='1'));
+    const requestedSingle=new URL(href).searchParams.get('single')==='1';
+    if(!desired)return false;
+    // A successful rotating heat can restart the already decoded swell.
+    // Only a fallback single-mode or explicit single recording needs a
+    // new document. The canonical entry still controls a fresh page load.
+    if(!single&&!requestedSingle&&rotationIds.includes(stem)&&rotationIds.includes(desired))return false;
+    return stem!==desired||!!single!==requestedSingle;
   }
   function restartUrl(href){
     const u=new URL(cleanEntry(href));u.searchParams.set('restart','1');return u.href;

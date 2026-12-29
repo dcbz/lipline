@@ -2,7 +2,7 @@
 // Sources are loss of the measured overhanging air pocket and resolved foam
 // droplets touching the fluid surface. It does not modify wave/board physics.
 (function(root){
- function build(data){
+ function build(data,{pressureImpact=true}={}){
   if(data.splitFoam)return data;
   const clamp=(t,a=0,b=1)=>Math.max(a,Math.min(b,t)),mix=(a,b,t)=>a+(b-a)*t;
   let previous=null,prevTime=0,prevFrame=null;
@@ -24,6 +24,17 @@
       const closing=clamp((prior.ap-present.ap)/Math.max(.03,dt)*.35)+clamp(present.closure)*.45;
       const landed=1-clamp(now/.55);
       impact*=landed*clamp(closing);plunge*=landed*clamp(closing);
+      // The downline pocket can stay open while the shoreward tip of
+      // the lip lands beside it. Detect that impact only at the previous
+      // measured lip edge, with a closed gap, rising lower surface and
+      // positive measured pressure impulse. A moving hollow or isolated
+      // whitecap without those contact conditions cannot create a plume.
+      const x=x0+q*dx,nearLip=Math.abs(x-prior.endX)<1.05;
+      if(pressureImpact&&nearLip&&wallDistance>1.6&&old>.60&&now<.30&&dh>.12&&f.velocity&&prevFrame.velocity){
+        const pressureImpulse=(f.velocity.values[k*5+4]-prevFrame.velocity.values[k*5+4])*.01;
+        const contact=clamp(old/.95)*clamp((.30-now)/.20)*clamp(dh/.75)*clamp((pressureImpulse-1.5)/5.5);
+        impact=Math.max(impact,contact);
+      }
     }
     // Foam generated at the measured reflecting cross-shore wall:
     // inject only where the recorded velocity actually turns back
@@ -49,9 +60,15 @@
       if(prior&&f.impactMap){
         const dt=f.time-priorTime,wall=data.wall;
         for(let k=0;k<f.impactMap.length;k++){
-          if(!f.impactMap[k])continue;
           const i=k%v.nx,j=Math.floor(k/v.nx),x=v.x+i*v.step,z=v.z+j*v.step;
           if(x<x0||x>x1||z<z0||z>z1)continue;
+          if(!f.impactMap[k]){
+            // Check only the small band beside the physical previous
+            // hanging lip; avoid broad new scans over the entire ocean.
+            if(!long||!pressureImpact)continue;
+            const row=Math.max(0,Math.min(sz-1,Math.round((z-z0)/dz))),p=prior.rows[row];
+            if(p.ap<.7||Math.abs(x-p.endX)>1.05)continue;
+          }
           const distance=wall?(z-wall.rawZ0-wall.slope*(x-wall.rawX0))/Math.hypot(1,wall.slope):z+6;
           if(wall&&distance<0)continue;
           const sig=sources(f,prior,i,j,k,(x-x0)/dx,(z-z0)/dz,distance,dt,v.values[k*5+3]*.001);

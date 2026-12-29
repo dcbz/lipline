@@ -1,6 +1,6 @@
 // A deeper, low chase view tracks the player without tracking trick rotation.
 // It searches the actual folded-water triangles for a clear line of sight.
-function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
+function desiredChase(r,aspect,yaw,dt,surface,previous,anchors){
   if(r.sea.cfd&&!r.crash&&!r.air&&!r.backflipRecovery)return stableRailChase(r,aspect,yaw,dt,surface,previous,anchors);
   const V=(x,y,z)=>new THREE.Vector3(x,y,z),sea=r.sea,portrait=aspect<1;
   const invertExtent=r.air&&r.airTrick==='invert'?(r.airStyle||0):0;
@@ -215,7 +215,7 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
     desired.y=0.88;
     if(heroSight){desired.z+=(phone?.20:.30+.16*(1-Surf.clamp(r.rideTime/.55)));desired.y-=.04;}
   }
-  const same=previous?.r===r&&previous.stable,old=same?previous.offset:desired.clone();
+  const same=previous?.r===r,old=same?previous.offset:desired.clone();
   const points=anchors?.length?anchors:[subject,V(r.x,r.y+.28,-r.z-.5),V(r.x,r.y+.22,-r.z+.27)];
   const core=points.length>18?[0,1,2,3,8,9,10,11,12,13].map(i=>points[i]):points;
   const airCore=aframe&&surface.pointAir?core.filter(p=>surface.pointAir(p)):core;
@@ -487,6 +487,127 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
     coneClear:cone,dry:legal(p),fallback:coreHidden>0||hidden>=3,offset:o,targetOffset:target.clone().sub(anchor)};
 }
 
+// One continuous camera rig through ride, launch, landing and wipeout.
+// The lens follows the expelled board and surface, never the submerged
+// rider's tumbling root. Geometry can force an emergency dry correction,
+// but otherwise neither a new shot nor a change of FOV can teleport it.
+function wipeoutChase(r,aspect,dt,surface,previous){
+  const V=(x,y,z)=>new THREE.Vector3(x,y,z),sea=r.sea,b=r.wipeBoard;
+  const anchor=V(r.x,r.y,-r.z),board=V(b.x,b.y,-b.z);
+  const water=V(r.x,sea.height(r.x,r.z)+.30,-r.z);
+  const subject=water.clone().lerp(board,.68+.14*Surf.clamp(r.crash/.5));
+  const same=previous?.r===r,step=Surf.clamp(dt,.001,.075);
+  const legal=p=>p.x<14.35&&surface.dry(p);
+  const old=same?previous.position:subject.clone().add(V(4.6,2.1,3.2));
+  const priorFocus=same?(previous.wipeFocus||previous.target):subject;
+  const focus=priorFocus.clone().lerp(subject,1-Math.exp(-step*8.0));
+  const ease=Surf.clamp(r.crash/.7),cinematic=ease*ease*(3-2*ease);
+  const offset=same&&previous.wipeEntryOffset?previous.wipeEntryOffset:old.clone().sub(subject);
+  const desiredOffset=offset.clone().lerp(V(4.7,2.0,3.7),cinematic);
+  const goal=subject.clone().add(desiredOffset);
+  goal.x=Math.min(13.9,goal.x);
+  goal.y=Math.max(goal.y,sea.height(goal.x,-goal.z)+.55);
+  const oldVelocity=same&&previous.velocity?previous.velocity.clone():V(0,0,0);
+  if(oldVelocity.length()>15)oldVelocity.setLength(15);
+  const aimVelocity=goal.clone().sub(old).multiplyScalar(4.2);
+  if(aimVelocity.length()>12)aimVelocity.setLength(12);
+  const velocity=oldVelocity.clone().lerp(aimVelocity,1-Math.exp(-step*7.0));
+  const preferred=old.clone().addScaledVector(velocity,step);
+  const priorDir=same?previous.target.clone().sub(old).normalize():focus.clone().sub(old).normalize();
+  function forecast(p){
+    if(!sea.cameraAirAt)return 0;
+    let risk=0;
+    for(const t of [.10,.22,.36]){
+      const x=p.x+velocity.x*t,z=-p.z-velocity.z*t;
+      if(!sea.cameraAirAt(x,p.y+velocity.y*t,z,t))risk+=(.45-t)*4;
+    }
+    return risk;
+  }
+  let position=null,best=Infinity;
+  function consider(p){
+    if(!legal(p))return;
+    const displacement=p.distanceTo(preferred);
+    let score=displacement*5.5+p.distanceTo(goal)*.24;
+    if(score>=best)return;
+    score+=forecast(p);
+    // A temporarily obscured board is preferable to cutting through
+    // the crest or relocating the camera on every plume.
+    if(surface.rayBlocked(p,board))score+=.6+1.35*cinematic;
+    if(score<best){best=score;position=p;}
+  }
+  consider(preferred);consider(old);
+  // Search small, shoreward/lift alternatives near the inertial path,
+  // not a fresh unrelated set of cinematic camera placements.
+  for(const lift of [0,.18,.36,.64,1.0,1.6,2.4])
+    for(const side of [0,.22,.48,.85,1.4]){
+      const p=preferred.clone().add(V(side,lift,0));p.x=Math.min(13.9,p.x);consider(p);
+    }
+  if(!position||position.distanceTo(preferred)>.32){
+    // A lateral retreat or a short fore/aft move can be nearer than
+    // lifting over the entire crest. Search around the inertial lens
+    // in three dimensions before taking the emergency high route.
+    for(const dz of [-.85,-.48,-.22,.22,.48,.85])
+      for(const dx of [-.65,-.30,0,.30,.65])
+        for(const dy of [-.20,0,.20,.45]){
+          const p=preferred.clone().add(V(dx,dy,dz));p.x=Math.min(13.9,p.x);consider(p);
+        }
+  }
+  if(!position){
+    // Existing lens genuinely engulfed: use the closest dry exit,
+    // retaining the direction and zoom rather than cutting to a new view.
+    for(const back of [0,.6,1.2])for(const side of [0,1,2,3,4]){
+      const p=preferred.clone().add(V(side,0,back));p.x=Math.min(13.9,p.x);
+      p.y=Math.max(p.y,sea.height(p.x,-p.z)+.55,surface.shelfAt(-p.z).top+.65);consider(p);
+    }
+  }
+  if(!position){position=goal.clone();position.y=Math.max(position.y,surface.shelfAt(-position.z).top+1);}
+  const desiredDir=focus.clone().sub(position).normalize();
+  const angle=priorDir.angleTo(desiredDir);
+  const fraction=same?Math.min(1-Math.exp(-step*11),step*4.1/Math.max(.001,angle)):1;
+  const dir=priorDir.clone().lerp(desiredDir,fraction).normalize();
+  const target=position.clone().addScaledVector(dir,Math.max(1.5,position.distanceTo(focus)));
+  const lens=aspect<1?82:69;
+  const fov=same?previous.fov+Surf.clamp(lens-previous.fov,-step*14,step*14):lens;
+  return {r,position,target,subject,ahead:focus,fov,dry:legal(position),blocked:surface.rayBlocked(position,board),coreOccluded:0,
+    coneClear:!surface.rayBlocked(position,position.clone().addScaledVector(dir,.3)),fallback:false,
+    offset:position.clone().sub(anchor),targetOffset:target.clone().sub(anchor),
+    velocity:position.clone().sub(old).multiplyScalar(1/step),wipeFocus:focus,wipeEntryOffset:offset,wipe:true};
+}
+function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
+  if(r.crash&&r.wipeBoard&&!r.wide)return wipeoutChase(r,aspect,dt,surface,previous);
+  const same=previous?.r===r,step=Surf.clamp(dt,.001,.075);
+  const next=desiredChase(r,aspect,yaw,dt,surface,previous,anchors);
+  // Grounded stable search already applies predictive clearance and
+  // damping. At phase boundaries preserve its last optical axis.
+  if(r.sea.cfd&&same&&(!next.stable||!previous.stable||previous.flightBlend)){
+    const anchor=new THREE.Vector3(r.x,r.y,-r.z),oldOffset=previous.offset;
+    const oldDir=previous.target.clone().sub(previous.position).normalize();
+    const newDir=next.target.clone().sub(next.position).normalize();
+    const dist=next.target.distanceTo(next.position),fov=previous.fov+Surf.clamp(next.fov-previous.fov,-step*20,step*20);
+    const points=anchors?.length?anchors: [next.subject];
+    const core=points.length>18?[0,1,2,3,8,9,10,11,12,13].map(i=>points[i]):points;
+    const frameOK=(pos,target,lens)=>{
+      const view=new THREE.PerspectiveCamera(lens,aspect,.035,600);view.position.copy(pos);view.lookAt(target);view.updateMatrixWorld(true);
+      return (next.stable?points:core).every(q=>{const v=q.clone().project(view);return Math.abs(v.x)<.95&&Math.abs(v.y)<.94&&v.z<1;});
+    };
+    const offsetDistance=oldOffset.distanceTo(next.offset);
+    const positionMix=Math.min(1-Math.exp(-step*8),step*6.4/Math.max(.001,offsetDistance));
+    const angle=oldDir.angleTo(newDir),aimMix=Math.min(1-Math.exp(-step*10),step*2.8/Math.max(.001,angle));
+    for(const k of [0,.25,.5,.8,1]){
+      const pos=anchor.clone().add(oldOffset.clone().lerp(next.offset,positionMix+(1-positionMix)*k));
+      const dir=oldDir.clone().lerp(newDir,aimMix+(1-aimMix)*k).normalize();
+      const target=pos.clone().addScaledVector(dir,dist),lens=fov+(next.fov-fov)*k;
+      const right=new THREE.Vector3(dir.z,0,-dir.x).normalize(),up=right.clone().cross(dir).normalize(),end=pos.clone().addScaledVector(dir,.30);
+      if(!surface.dry(pos)||[[0,0],[-.17,0],[.17,0],[0,.13],[0,-.13]].some(([a,b])=>surface.rayBlocked(pos,end.clone().addScaledVector(right,a).addScaledVector(up,b),null,.008))||!frameOK(pos,target,lens))continue;
+      if(core.some(q=>(!surface.pointAir||surface.pointAir(q))&&surface.rayBlocked(pos,q)))continue;
+      const lensGap=Math.abs(lens-next.fov);next.position=pos;next.target=target;next.fov=lens;next.offset=pos.clone().sub(anchor);next.targetOffset=target.clone().sub(anchor);next.dry=true;
+      next.flightBlend=k<1&&(offsetDistance>.10||angle>.04||lensGap>.2);break;
+    }
+  }
+  next.velocity=same?next.position.clone().sub(previous.position).multiplyScalar(1/step):new THREE.Vector3(r.vx||0,r.vy||0,-(r.vz||0));
+  return next;
+}
+
 // Neutral trim heading is relative to the translating wave face. During
 // a carve, spin or aerial the commanded board heading remains primary.
 function trimHeading(r){
@@ -716,26 +837,6 @@ const BreakView = (() => {
       spray(r, dt, edges, canvas.height);
       if(gpuSpray)gpuSpray(r,dt,edges,canvas.height);
       chase=chooseChase(r,camera.aspect,yaw,dt,surface,snap?null:chase,pose.anchors());
-      if(r.crash&&r.wipeBoard&&!r.wide){
-        // Follow the expelled board from a dry vantage with a real
-        // sightline to it. Point-only clearance can hide a whole wipeout
-        // behind the crest, especially when caught high on the lip.
-        const b=r.wipeBoard,z=r.z,base=r.sea.height(r.x,z);
-        const boardTarget=new THREE.Vector3(b.x,b.y,-b.z);
-        const waterTarget=new THREE.Vector3(r.x,base+.18,-z);
-        const target=waterTarget.clone().lerp(boardTarget,.68);
-        let desired=null;
-        for(const [side,back,lift] of [[5.0,2.0,.65],[4.7,1.6,1.35],[3.5,3.6,2.1],[4.5,3.0,3.5],[5.0,1.8,4.0],[1.7,4.8,5.0],[.4,4.8,6.0]]){
-          const x=Math.min(13.9,target.x+side),zz=-(target.z+back);
-          const y=Math.max(target.y+lift,b.y+.65,r.sea.height(x,zz)+.6,lift>2?surface.shelfAt(zz).top+.75:-10);
-          const candidate=new THREE.Vector3(x,y,-zz);
-          if(surface.dry(candidate)&&!surface.rayBlocked(candidate,boardTarget)){desired=candidate;break;}
-        }
-        if(desired){
-          chase.position.copy(desired);chase.target.copy(target);chase.fov=camera.aspect<1?76:66;
-          chase.fallback=false;chase.offset.copy(desired).sub(new THREE.Vector3(r.x,r.y,-r.z));
-        }
-      }
       camera.position.copy(chase.position);
       if(!r.wide&&Math.abs(camera.fov-chase.fov)>.10){camera.fov=chase.fov;camera.updateProjectionMatrix();}
       camera.lookAt(chase.target);

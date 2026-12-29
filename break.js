@@ -876,7 +876,7 @@ const BreakView = (() => {
       info.needsUpdate = a.needsUpdate = velocity.needsUpdate = true;
     };
   }
-  async function create(canvas,onLoad=()=>{}) {
+  async function create(canvas) {
     const mobile = matchMedia('(pointer:coarse)').matches;
     const renderer = new THREE.WebGLRenderer({
       canvas,
@@ -909,8 +909,7 @@ const BreakView = (() => {
     const initialStem=explicitWedge?swellMode:waveMix||swellMode==='aframe'?'aframe':swellMode==='hollow'?'hollow':swellMode==='reef'?'reef':swellMode==='peak'?'peak':swellMode==='peel'?'peel':'bank';
     if(options.get('volume')==='cfd'&&options.get('big')==='1'&&typeof CFDWave!=='undefined')CFDWave.configureScale((initialStem==='hollow'||CFDWave.isWedgeRecording(initialStem))?2.4:longSwell?2.2:1.9);
     const lighting=buildDaylight(renderer,mobile);
-    let volume=options.get('volume')==='cfd'&&typeof CFDWave!=='undefined'?await CFDWave.load(undefined,initialStem,{required:initialStem!=='aframe'&&CFDWave.isWedgeRecording(initialStem),timeout:memoryConstrained&&CFDWave.isWedgeRecording(initialStem)?120000:60000,compactStream:memoryConstrained,onProgress:p=>onLoad('download',p)}).catch(e=>{e.waveLoad=true;throw e;}):experimental&&options.get('volume')!=='shell'&&typeof UnifiedWave!=='undefined'?await UnifiedWave.load():experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
-    onLoad('prepare');
+    let volume=options.get('volume')==='cfd'&&typeof CFDWave!=='undefined'?await CFDWave.load(undefined,initialStem,{required:initialStem!=='aframe'&&CFDWave.isWedgeRecording(initialStem),timeout:memoryConstrained&&CFDWave.isWedgeRecording(initialStem)?120000:60000,compactStream:memoryConstrained}).catch(e=>{e.waveLoad=true;throw e;}):experimental&&options.get('volume')!=='shell'&&typeof UnifiedWave!=='undefined'?await UnifiedWave.load():experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
     await coast(scene,{cfd:options.get('volume')==='cfd',wall:volume?.wall,shoreX:volume?.rampControl?.wideLanding?CFDWave.worldX(volume.bounds[1])+.55:undefined});
     if(volume?.kind==='cfd'){CFDWave.activate(volume);if(CFDWave.scale>1.3&&typeof CFDFoam!=='undefined')CFDFoam.build(volume);await CFDWave.warmContacts(volume);}
     if(volume?.kind==='union')UnifiedWave.activate(volume);

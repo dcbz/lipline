@@ -365,15 +365,7 @@ document.addEventListener('visibilitychange', () => {
   last = performance.now();
   if (sound && document.hidden) volume.gain.setTargetAtTime(0, sound.ctx.currentTime, 0.02);
 });
-if(!leavingHandoff&&!pausedHandoff)BreakView.create(el('c'),(phase,p)=>{
-  if(leavingHandoff||pausedHandoff)return;
-  const prefix=handoff?'NEXT SWELL':'WEDGE';
-  if(phase==='prepare')el('tag').textContent='PREPARING WAVE PHYSICS…';
-  else if(p?.downloaded>0){
-    const mb=(p.downloaded/1e6).toFixed(0),totalMB=p.expected>0?(p.expected/1e6).toFixed(0):null;
-    el('tag').textContent='LOADING '+prefix+' · '+mb+(totalMB?' / '+totalMB:'')+' MB';
-  }
-})
+if(!leavingHandoff&&!pausedHandoff)BreakView.create(el('c'))
   .then((draw) => {
     if(leavingHandoff)return;
     render = draw;

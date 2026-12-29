@@ -147,44 +147,25 @@ const CFDWave=(()=>{
       return prepare({...manifest,frames,kind:'cfd'});
     }finally{try{await reader.cancel();}catch{}}
   }
-  // Compact companion predictors unpack in-place from one reusable
-  // per-frame scratch array instead of cloning entire mobile archives.
-  function restoreMotionPlanes(bytes,at,n,scratch){
-    const raw=new Uint8Array(bytes,at,n*2);
-    const tmp=scratch.subarray(0,n*2);tmp.set(raw);
-    const dst=new Int16Array(bytes,at,n),prev=[0,0,0];
-    for(let i=0;i<n;i++){
-      const u=tmp[i]|tmp[i+n]<<8,delta=(u>>>1)^-(u&1),k=i%3;
-      dst[i]=prev[k]+delta;prev[k]=dst[i];
-    }
-  }
-  function restoreBytePlanes(bytes,at,n,channels,delta,scratch){
-    const raw=new Uint8Array(bytes,at,n*channels),tmp=scratch.subarray(0,raw.length);tmp.set(raw);
-    for(let c=0;c<channels;c++){
-      let prev=0;for(let i=0;i<n;i++){const q=tmp[c*n+i],x=delta?(prev+q)&255:q;raw[i*channels+c]=x;prev=x;}
-    }
-  }
   function decodeMotion(bytes,data){
-    const v=new DataView(bytes),magic=v.getUint32(0,false),compact=magic===0x4d4f5432;
-    if((!compact&&magic!==0x4d4f5431)||v.getUint32(4,true)!==data.frames.length)throw Error('Invalid CFD motion archive');
-    const scratch=compact?new Uint8Array(Math.max(...data.frames.map(f=>f.n))*6):null;
+    const v=new DataView(bytes);if(v.getUint32(0,false)!==0x4d4f5431||v.getUint32(4,true)!==data.frames.length)throw Error('Invalid CFD motion archive');
     let at=8;
     for(const f of data.frames){
       if(v.getUint32(at,true)!==f.frame||v.getUint32(at+4,true)!==f.n)throw Error('CFD motion frame mismatch');
-      at+=8;if(compact)restoreMotionPlanes(bytes,at,f.n*3,scratch);f.motionPrev=new Int16Array(bytes,at,f.n*3);at+=f.n*6;if(compact)restoreMotionPlanes(bytes,at,f.n*3,scratch);f.motionNext=new Int16Array(bytes,at,f.n*3);at+=f.n*6;
+      at+=8;f.motionPrev=new Int16Array(bytes,at,f.n*3);at+=f.n*6;f.motionNext=new Int16Array(bytes,at,f.n*3);at+=f.n*6;
     }
     if(at!==bytes.byteLength)throw Error('Invalid CFD motion archive length');
     return data;
   }
   function decodeLook(bytes,data){
     const v=new DataView(bytes);
-    const magic=v.getUint32(0,false),compact=magic===0x4c4f4b34,forward=compact||magic===0x4c4f4b33;
+    const magic=v.getUint32(0,false),forward=magic===0x4c4f4b33;
     if((!forward&&magic!==0x4c4f4b32)||v.getUint32(4,true)!==data.frames.length)throw Error('Invalid CFD appearance archive');
-    data.lookScale=v.getFloat32(8,true);let at=12;const scratch=compact?new Uint8Array(Math.max(...data.frames.map(f=>f.n))*8):null;
+    data.lookScale=v.getFloat32(8,true);let at=12;
     for(const f of data.frames){
       const n=v.getUint32(at+4,true),cells=v.getUint32(at+8,true);
       if(v.getUint32(at,true)!==f.frame||n!==f.n||cells!==f.velocity.nx*f.velocity.nz)throw Error('CFD appearance frame mismatch');
-      at+=12;if(compact)restoreBytePlanes(bytes,at,n,8,false,scratch);f.look=new Uint8Array(bytes,at,n*8);at+=n*8;
+      at+=12;f.look=new Uint8Array(bytes,at,n*8);at+=n*8;
       f.foamMap=new Uint8Array(bytes,at,cells);at+=cells;
       f.impactMap=new Uint8Array(bytes,at,cells);at+=cells;
       if(forward){const nmask=data.supportGrid[0]*data.supportGrid[1];f.forwardMask=new Uint8Array(bytes,at,nmask);at+=nmask;}
@@ -194,12 +175,11 @@ const CFDWave=(()=>{
   }
   function decodeNormals(bytes,data){
     const v=new DataView(bytes);
-    const magic=v.getUint32(0,false),compact=magic===0x4e524d32;
-    if((!compact&&magic!==0x4e524d31)||v.getUint32(4,true)!==data.frames.length)throw Error('Invalid CFD normal archive');
-    let at=8;const scratch=compact?new Uint8Array(Math.max(...data.frames.map(f=>f.n))*3):null;
+    if(v.getUint32(0,false)!==0x4e524d31||v.getUint32(4,true)!==data.frames.length)throw Error('Invalid CFD normal archive');
+    let at=8;
     for(const f of data.frames){
       if(v.getUint32(at,true)!==f.frame||v.getUint32(at+4,true)!==f.n)throw Error('CFD normal frame mismatch');
-      at+=8;if(compact)restoreBytePlanes(bytes,at,f.n,3,true,scratch);f.normals=new Int8Array(bytes,at,f.n*3);at+=f.n*3;
+      at+=8;f.normals=new Int8Array(bytes,at,f.n*3);at+=f.n*3;
     }
     if(at!==bytes.byteLength)throw Error('Invalid CFD normal archive length');return data;
   }
@@ -258,38 +238,20 @@ const CFDWave=(()=>{
     if(options.signal?.aborted)abort();else options.signal?.addEventListener('abort',abort,{once:true});
     const timer=setTimeout(abort,options.timeout??45000);
     const get=async name=>{const r=await fetch(base+name,{signal:controller.signal});if(!r.ok){const error=new Error('Missing CFD asset '+name);if(name.includes('.cfd3.gz')&&r.status===404)error.code='CFD_COMPACT_MISSING';throw error;}return r;};
-    let downloaded=0,expected=0,headerCount=0,unknownLength=false,lastReport=0;
-    const progress=()=>{if(options.onProgress&&Date.now()-lastReport>=100){
-      lastReport=Date.now();options.onProgress({downloaded,expected:headerCount>=4&&!unknownLength?expected:0});
-    }};
-    const track=r=>{
-      if(!r.body||!options.onProgress||typeof TransformStream==='undefined')return r.body;
-      const n=Number(r.headers.get('content-length'));headerCount++;
-      if(n>0)expected+=n;else unknownLength=true;
-      return r.body.pipeThrough(new TransformStream({transform(chunk,c){
-        downloaded+=chunk.byteLength;progress();c.enqueue(chunk);
-      }}));
-    };
     const optional=async name=>{try{
       const r=await get(name);
       // These companions are gzip archives, not HTTP Content-Encoding.
       // Stream directly into the final decoded buffers: avoid retaining
       // all three compressed downloads or copying them into Blob objects.
       if(r.body&&typeof DecompressionStream!=='undefined')
-        return await new Response(track(r).pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+        return await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
       return await unpack(await r.arrayBuffer());
     }catch(e){console.warn('CFD companion unavailable',e);return null;}};
     try{
       // Decode the primary from the live response rather than keeping
       // a full compressed ArrayBuffer next to all decoded 3-D frames.
-      const primary=(async()=>{const r=await get(stem+'.cfd3.gz?v=codec1');return r.body?decodeBundleReadable(track(r),true):decodeBundleStream(await r.arrayBuffer());})();
-      // The five approved recordings have smaller, bit-exact companions.
-      // Legacy recordings still use the original archives.
-      const compact=['aframe-hi','aframe-hero','aframe-107','aframe-1035','aframe-sidewash'].includes(stem);
-      const companion=(kind,version)=>compact
-        ?optional(stem+'-'+kind+'-compact.gz?v=codec2').then(b=>b||optional(stem+'-'+kind+'.gz?v='+version))
-        :optional(stem+'-'+kind+'.gz?v='+version);
-      const [data,motion,look,normals]=await Promise.all([primary,companion('motion','cfd49'),companion('look','cfd49'),companion('normals','cfd52')]);
+      const primary=(async()=>{const r=await get(stem+'.cfd3.gz?v=codec1');return r.body?decodeBundleReadable(r.body,true):decodeBundleStream(await r.arrayBuffer());})();
+      const [data,motion,look,normals]=await Promise.all([primary,optional(stem+'-motion.gz?v=cfd49'),optional(stem+'-look.gz?v=cfd49'),optional(stem+'-normals.gz?v=cfd52')]);
       if(options.required&&(!motion||!look||!normals))throw Error('Incomplete recorded wave');
       // Already uncompressed, attach directly without making another copy.
       return await finishSwell(data,{stem,motion,look,normals});

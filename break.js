@@ -641,16 +641,22 @@ function stabilizeView(r,aspect,dt,surface,desired,prior,anchors){
   // rider is underwater; the independent board/camera path supplies its
   // own momentum rather than following a tumbling body.
   const a=anchor.clone().sub(prior.anchor);
-  const feed=r.crash?(desired.velocity||prior.velocity).clone():V(a.x/step,Surf.clamp(a.y/step,-7+3*tubeBlend,7-3*tubeBlend),a.z/step);
+  const terminal=!!r.crash||r.phase==='wash';
+  // The planner's dry relocation is not physical momentum. The board
+  // can skip upward on impact, and a collapsing crest may shift the
+  // planner metres in a frame. Follow the actual board/runout instead.
+  const b=r.crash?r.wipeBoard:null;
+  const feed=terminal?(b?V(b.vx,Surf.clamp(b.vy,-2.5,2.5),-b.vz):V(r.vx||0,Surf.clamp(a.y/step,-2.5,2.5),-(r.vz||0))):V(a.x/step,Surf.clamp(a.y/step,-7+3*tubeBlend,7-3*tubeBlend),a.z/step);
+  const terminalGoal=terminal?(prior.terminalGoal||prior.position).clone().lerp(desired.position,1-Math.exp(-step*5)):null;
   if(feed.length()>24)feed.setLength(24);
-  const error=desired.position.clone().sub(prior.position);
-  let goalVelocity=feed.multiplyScalar(r.crash?.72:.86).addScaledVector(error,r.crash?5.2:5.5-1.8*tubeBlend);
+  const error=(terminalGoal||desired.position).clone().sub(prior.position);
+  let goalVelocity=feed.multiplyScalar(terminal?.72:.86).addScaledVector(error,terminal?3.8:5.5-1.8*tubeBlend);
   if(goalVelocity.length()>29)goalVelocity.setLength(29);
   // Plan the eye's acceleration using the approaching recorded liquid.
   // A camera may be dry now yet sit directly in the path of the
   // collapsing crest half a second later. Only adjust when a nearby
   // continuous path has objectively better future air clearance.
-  if(sea.cameraAirAt&&!r.crash&&r.phase!=='wash'&&(sea.data?.recording==='aframe-1035'||sea.data?.rampControl?.wideLanding)){
+  if(sea.cameraAirAt&&(terminal||sea.data?.recording==='aframe-1035'||sea.data?.rampControl?.wideLanding)){
     const horizons=[.12,.23,.35,.48,.62];
     const risk=v=>horizons.reduce((n,h)=>{
       const p=prior.position.clone().addScaledVector(v,h);
@@ -666,7 +672,7 @@ function stabilizeView(r,aspect,dt,surface,desired,prior,anchors){
       goalVelocity=best;if(goalVelocity.length()>29)goalVelocity.setLength(29);
     }
   }
-  const dv=goalVelocity.clone().sub(prior.velocity),limit=(r.crash?29:43-14*tubeBlend)*step;
+  const dv=goalVelocity.clone().sub(prior.velocity),limit=(terminal?22:43-14*tubeBlend)*step;
   if(dv.length()>limit)dv.setLength(limit);
   const velocity=prior.velocity.clone().add(dv);
   const preferred=prior.position.clone().addScaledVector(velocity,step);
@@ -716,10 +722,17 @@ function stabilizeView(r,aspect,dt,surface,desired,prior,anchors){
   // Do not teleport through several metres of water to a dry vantage.
   // Preserve the moving eye and let the real splash wash briefly over
   // the lens. Controls are already locked during the tumble.
-  if(r.crash){
-    const correction=pos.clone().sub(prior.position);
-    const speed=prior.wetTime>.28?34:25,cap=step*speed;
-    if(correction.length()>cap)pos=prior.position.clone().add(correction.setLength(cap));
+  if(terminal){
+    // In locked runout/wipeout, a splash across the lens is preferable
+    // to snapping sideways or vertically when the lip explodes. Limit
+    // the *change of velocity*, not merely the overall travel speed.
+    // Keep following the inertial trajectory when it is dry; only
+    // gradually steer toward a safer eye when it is actually threatened.
+    const inertial=prior.position.clone().addScaledVector(prior.velocity,step);
+    const correction=pos.clone().sub(inertial);
+    const cap=step*step*(prior.wetTime>.08?82:legal(preferred)?26:48);
+    if(correction.length()>cap)pos=inertial.add(correction.setLength(cap));
+    pos.x=Math.min(cameraShore(r)-.67,pos.x);
   }else{
     // A clear intermediate point is also preferable on an ordinary
     // ride. Do not restrict a genuine emergency exit when the lens /
@@ -747,7 +760,7 @@ function stabilizeView(r,aspect,dt,surface,desired,prior,anchors){
     }
   }
   const wet=!legal(pos),wetTime=wet?(prior.wetTime||0)+step:0;
-  const lensTarget=r.crash&&wet?.72:0;
+  const lensTarget=terminal&&wet?.72:0;
   const lensSplash=(prior.lensSplash||0)+(lensTarget-(prior.lensSplash||0))*(1-Math.exp(-step*(lensTarget>0?21:9)));
   // Keep the actual player's head within the phone view by changing
   // where the aim is headed, never by instantly applying that rotation.
@@ -776,7 +789,7 @@ function stabilizeView(r,aspect,dt,surface,desired,prior,anchors){
   // turn that into the next frame's velocity / a second camera kick.
   const measured=pos.clone().sub(prior.position).multiplyScalar(1/step);
   const v=measured.length()>29?velocity:measured;
-  return {r,position:pos,target:pos.clone().add(direction(yaw,pitch)),yaw,pitch,fov,anchor,velocity:v,dry:!wet,wetTime,lensSplash,tubeBlend};
+  return {r,position:pos,target:pos.clone().add(direction(yaw,pitch)),yaw,pitch,fov,anchor,velocity:v,dry:!wet,wetTime,lensSplash,tubeBlend,terminalGoal};
 }
 
 // Neutral trim heading is relative to the translating wave face. During

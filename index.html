@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no" />
     <meta name="theme-color" content="#072837" />
     <title>LIPLINE — Breakwall</title>
-    <link rel="stylesheet" href="break.css?v=cfd54" />
+    <link rel="stylesheet" href="break.css?v=cfd79-replay" />
   </head>
   <body>
     <canvas id="c" aria-label="Bodyboard along the breakwall"></canvas>
@@ -21,13 +21,13 @@
           A / D or mouse: carve · W: paddle / drop · S: climb<br /><b>Pump W / S</b> down and up the face for speed.<br />
           Hold E to load the ramp (S for manual climb) · E in air: invert · F: fins / roll · Shift: boost<br />
           S + E: backflip · F then E/F: ARS<br />
-          Carve + F: spin · R: next wave · C: camera
+          Carve + F: spin · R: retry wave · N: next swell · C: camera
         </p>
         <p class="phone">
           Drag left/right to carve · pull down to climb<br /><b>Pump up / down</b> to build speed through the barrel.<br />
           <b>GO</b> paddle / drive · Hold <b>LIP</b> to load the ramp (pull down to climb manually) · <b>FINS</b> spin / roll<br />
           In air: Down + LIP: backflip · ROLL then ARS: combo<br />
-          Tap ↻ for another wedge.
+          Tap ↻ to retry instantly · NEXT loads a different swell.
         </p>
       </div>
     </main>
@@ -45,7 +45,8 @@
         <div id="joyGuide" aria-hidden="true"><span>↑</span><span>CARVE</span><span>↓</span></div>
         <div id="joy" hidden><div id="knob"></div></div>
         <button id="btnGo">GO</button><button id="btnLip">LIP</button>
-        <button id="btnR" aria-label="Next wave">↻</button>
+        <button id="btnR" aria-label="Retry current wave">↻</button>
+        <button id="btnNext" aria-label="Load next swell">NEXT</button>
         <button id="btnCam" aria-label="Switch camera">◩</button>
       </div>
     </div>
@@ -65,8 +66,8 @@
     <script src="lighting.js?v=cfd49"></script>
     <script src="gpu-spray.js?v=cfd66"></script>
     <script src="swell-transition.js?v=cfd78-restore"></script>
-    <script src="break.js?v=cfd78-restore"></script>
+    <script src="break.js?v=cfd79-replay"></script>
     <script src="render-state.js?v=cfd52"></script>
-    <script src="heat.js?v=cfd78-restore"></script>
+    <script src="heat.js?v=cfd79-replay"></script>
   </body>
 </html>

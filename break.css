@@ -458,3 +458,13 @@ a {
 /* Hybrid pointer devices need the same two-thumb vertical separation. */
 .has-touch #btnLegs{bottom:calc(var(--bottom) + 97px);right:calc(var(--right) + 17px);}
 @media (orientation:portrait){.has-touch #btnLegs{right:calc(var(--right) + 12px);}}
+
+/* Retry and load another physical swell are deliberately separate. */
+#btnNext {
+  width:48px;height:44px;
+  right:calc(var(--right) + 12.7em);top:var(--top);
+  font-size:11px;
+}
+@media (orientation:portrait) {
+  #btnNext {right:calc(var(--right) + 51px);top:calc(var(--top) + 39px);}
+}

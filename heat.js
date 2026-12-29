@@ -59,11 +59,14 @@ function retryWide(){
 function showLoadingHandoff(failed=false){
   if(!handoff)return;
   el('tag').textContent=failed?'Could not load the swell. Tap Retry.':'LOADING NEXT SWELL…';
-  el('btnStart').querySelector('strong').textContent='Retry';
-  el('btnStart').querySelector('span').textContent='Return to the wedge · heat score and time saved';
-  el('btnStart').onclick=retryWide;
+  const button=el('btnStart');
+  button.disabled=!failed;button.hidden=!failed;
+  button.querySelector('strong').textContent=failed?'Retry':'Loading swell…';
+  button.querySelector('span').textContent='Return to the wedge · heat score and time saved';
+  button.onclick=failed?retryWide:null;
 }
 function showStartRetry(message){
+  el('btnStart').hidden=false;el('btnStart').disabled=false;
   el('tag').textContent=message;
   el('btnStart').querySelector('strong').textContent='Retry';
   el('btnStart').querySelector('span').textContent='Return to the wedge';
@@ -96,7 +99,7 @@ function resumeHeat(h){
   el('startOverlay').hidden=true;el('hud').hidden=false;resetControls();
   SwellTransition.consume(heatStorage);handoff=null;
   try{history.replaceState(null,'',entryHref||SwellTransition.cleanUrl(location.href,h));}catch{}
-  el('btnStart').onclick=start;el('btnStart').querySelector('strong').textContent='Ride the wedge';
+  el('btnStart').hidden=false;el('btnStart').disabled=false;el('btnStart').onclick=start;el('btnStart').querySelector('strong').textContent='Ride the wedge';
   el('btnStart').querySelector('span').textContent='40-second heat · repeat the break';
 }
 function start() {
@@ -108,7 +111,7 @@ function start() {
   }
   // Retry resets scoring and controls in the already loaded swell.
   // A recovery single mode still reloads to restore normal rotation.
-  if(hasPlayed&&entryHref&&render.needsNewHeat?.(entryHref)){
+  if(hasPlayed&&entryHref&&!render.repeatResident&&render.needsNewHeat?.(entryHref)){
     try{el('tag').textContent='Loading the first swell…';location.replace(SwellTransition.restartUrl(entryHref));return;}catch{}
   }
   hasPlayed=true;pending=false;
@@ -122,10 +125,20 @@ function start() {
   el('hud').hidden = false;
   resetControls();
 }
-async function nextWave() {
+// Replay this ride in memory. Do not bank abandoned points or extend
+// the heat, and do not ask the renderer for another recorded swell.
+function retryWave(){
+  if(!playing||changingSwell)return;
+  const wide=state.wide,wave=state.wave;
+  state=Line.startRide('wedge',wave,1+((state.seed??wave)%65534));
+  if(typeof CFDWave!=='undefined'&&CFDWave.source())CFDWave.bindRide(state);
+  else if(typeof UnifiedWave!=='undefined')UnifiedWave.bindRide(state);
+  state.wide=wide;waveEnd=0;resetControls();visual?.reset();hud(state);
+}
+async function nextWave(advanceRecording=true) {
   if(changingSwell||!playing)return;
   if(clock<=0){finish();return;}
-  if(render?.nextRecording&&typeof SwellTransition!=='undefined'){
+  if(advanceRecording&&render?.nextRecording&&typeof SwellTransition!=='undefined'){
     const next=render.nextRecording();
     if(next){
       const h=SwellTransition.make({recording:next,clock,total:total+state.points,wave:state.wave+1,seed:1+((state.seed??state.wave)%65534),wide:state.wide,entry:entryHref?new URL(entryHref).search:undefined});
@@ -135,7 +148,7 @@ async function nextWave() {
       changingSwell=false;
     }
   }
-  if(render?.nextSwell){
+  if(advanceRecording&&render?.nextSwell){
     changingSwell=true;resetControls();
     el('centerMsg').textContent='LOADING NEXT SWELL';
     const wasPlaying=playing;
@@ -203,7 +216,8 @@ addEventListener('keydown', (e) => {
   if (e.repeat) return;
   if (e.code === 'KeyE') lip = true;
   if (e.code === 'KeyF') legsTap = true;
-  if (e.code === 'KeyR') nextWave();
+  if (e.code === 'KeyR') retryWave();
+  if (e.code === 'KeyN') nextWave(true);
   if (e.code === 'KeyC') state.wide = !state.wide;
   if (e.code === 'KeyM') muted = !muted;
   if (e.code === 'Escape') finish();
@@ -218,7 +232,8 @@ addEventListener('pointerdown', (e) => {
     if(button.id==='btnGo'){go=true;goPointer=e.pointerId;}
     if (button.id === 'btnLip') {lip = true;lipPointer=e.pointerId;}
     if (button.id === 'btnLegs') {legs = legsTap = true; legsPointer=e.pointerId;}
-    if (button.id === 'btnR') nextWave();
+    if (button.id === 'btnR') retryWave();
+    if (button.id === 'btnNext') nextWave(true);
     if (button.id === 'btnCam') state.wide = !state.wide;
   } else if (e.pointerType === 'mouse') {lip = true;lipPointer=e.pointerId;}
   else if (e.clientX < innerWidth * 0.55 && !tg.active) {
@@ -337,7 +352,7 @@ function loop(now) {
       simAccumulator -= STEP;
     }
     if(state.ended)waveEnd+=dt;
-    if (waveEnd > 0.66) nextWave();
+    if (waveEnd > 0.66) nextWave(!render?.repeatResident);
     hud(state);
     if (clock <= 0) finish();
   }

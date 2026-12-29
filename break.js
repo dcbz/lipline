@@ -1026,6 +1026,10 @@ const BreakView = (() => {
     // canonical entry URL during a mobile handoff or recovery. The
     // heat controller restarts from that entry with a fresh document.
     draw.needsNewHeat=href=>SwellTransition.needsNewHeat(stem,options.get('single')==='1',href);
+    // On phones, re-use the decoded physical recording for normal riding
+    // and retry. Only the separate Next Swell control may initiate a new
+    // download. This also covers recovery single mode, avoiding reloads.
+    draw.repeatResident=memoryConstrained&&CFDWave.isWedgeRecording(stem);
     if(wedgeSet)draw.nextRecording=()=>{if(navRotation)return rotation.next(stem);queue();return SwellTransition.requiresCoastHandoff(stem,queuedStem)?queuedStem:null;};
     if(canRotate())draw.nextSwell=async()=>{
       queue();

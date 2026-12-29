@@ -3,7 +3,7 @@ const T=require('./swell-transition'),Line=require('./ride');
 const source=fs.readFileSync('heat.js','utf8');
 const base='https://example.test/lipline/?v=cfd62';
 function store(){const m=new Map();return {getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)}}
-async function documentRun(href,storage=store(),{fail=false}={}){
+async function documentRun(href,storage=store(),{fail=false,repeatResident=false}={}){
  let next=null,loaded=null,loadedSingle=false;
  const address={href,replace(u){next=u;},reload(){next=this.href;}};
  const elements=new Map(),el=id=>{if(!elements.has(id))elements.set(id,{id,hidden:false,textContent:'',style:{},classList:{remove(){},add(){},toggle(){}},setAttribute(){},querySelector(s){return el(id+s)}});return elements.get(id)};
@@ -15,13 +15,13 @@ async function documentRun(href,storage=store(),{fail=false}={}){
    loadedSingle=p.get('single')==='1';
    if(fail){const e=Error('test failure');e.waveLoad=true;throw e;}
    const draw=()=>{};
-   draw.needsNewHeat=url=>T.needsNewHeat(loaded,loadedSingle,url);
+   draw.needsNewHeat=url=>T.needsNewHeat(loaded,loadedSingle,url);draw.repeatResident=repeatResident;
    if(!loadedSingle)draw.nextRecording=()=>loaded===T.defaultRecording?'aframe-1035':T.defaultRecording;
    return draw;
  }};
- vm.createContext(env);vm.runInContext(source+'\nthis.inspect=()=>({clock,total,playing,points:state.points,wave:state.wave,recording:state.recording,entryHref});this.done=()=>{clock=0;finish()};this.progress=()=>{clock=32;state.points=479};this.advance=nextWave;this.hudTransition=()=>{waveEnd=1;hud(state)};',env);
+ vm.createContext(env);vm.runInContext(source+'\nthis.inspect=()=>({clock,total,playing,points:state.points,wave:state.wave,recording:state.recording,entryHref});this.done=()=>{clock=0;finish()};this.progress=()=>{clock=32;state.points=479};this.advance=nextWave;this.retry=retryWave;this.auto=()=>nextWave(!render?.repeatResident);this.hudTransition=()=>{waveEnd=1;hud(state)};',env);
  await new Promise(resolve=>setImmediate(resolve));
- return {label:()=>el('btnStartstrong').textContent,tag:()=>el('tag').textContent,click:()=>el('btnStart').onclick(),inspect:env.inspect,done:env.done,progress:env.progress,advance:env.advance,hudTransition:env.hudTransition,center:()=>el("centerMsg").textContent,location:address,nav:()=>next,loaded:()=>loaded,storage};
+ return {label:()=>el('btnStartstrong').textContent,tag:()=>el('tag').textContent,click:()=>el('btnStart').onclick?.(),disabled:()=>el('btnStart').disabled,hidden:()=>el('btnStart').hidden,retry:env.retry,auto:env.auto,inspect:env.inspect,done:env.done,progress:env.progress,advance:env.advance,hudTransition:env.hudTransition,center:()=>el("centerMsg").textContent,location:address,nav:()=>next,loaded:()=>loaded,storage};
 }
 (async()=>{
  // New normal heat begins wide, successive heavy handoff restores the
@@ -32,10 +32,21 @@ async function documentRun(href,storage=store(),{fail=false}={}){
  const b=await documentRun(a.nav(),a.storage);assert.equal(b.inspect().recording,'aframe-1035');assert.equal(b.inspect().clock,32);assert.equal(b.inspect().total,479);assert.equal(b.location.href,base);
  b.done();assert.equal(b.label(),'Retry');b.click();assert.equal(b.nav(),null);assert.equal(b.inspect().recording,'aframe-1035');assert.equal(b.inspect().clock,40);assert.equal(b.inspect().total,0);assert.equal(b.inspect().wave,0);assert.ok(b.inspect().playing);
  const c=await documentRun(base);c.click();c.progress();await c.advance();assert.match(c.nav(),/swell=aframe-1035/);
+ // Phone: repeating a completed wave and tapping retry must never
+ // call location.replace or load another recording.
+ const mobile=await documentRun(base,store(),{repeatResident:true});mobile.click();
+ for(let i=0;i<5;i++){mobile.progress();await mobile.auto();assert.equal(mobile.nav(),null);assert.equal(mobile.inspect().recording,T.defaultRecording);assert.equal(mobile.inspect().clock,32);}
+ assert.equal(mobile.inspect().wave,5);assert.equal(mobile.inspect().total,5*479);
+ mobile.progress();mobile.retry();assert.equal(mobile.nav(),null);assert.equal(mobile.inspect().points,0);assert.equal(mobile.inspect().clock,32);assert.equal(mobile.inspect().wave,5);assert.equal(mobile.inspect().total,5*479);
+ mobile.done();mobile.click();assert.equal(mobile.nav(),null);assert.equal(mobile.inspect().clock,40);assert.equal(mobile.inspect().total,0);
+ // Only a deliberate Next Swell requests navigation.
+ mobile.progress();await mobile.advance();assert.match(mobile.nav(),/swell=aframe-1035/);
+ const rotated=await documentRun(mobile.nav(),mobile.storage,{repeatResident:true});
+ assert.equal(rotated.inspect().recording,'aframe-1035');rotated.done();rotated.click();assert.equal(rotated.nav(),null);assert.equal(rotated.inspect().clock,40);
  // An unavailable heavy swell resumes the saved heat on the approved
  // wide wedge (single mode for the remainder), never the original.
  const d=await documentRun(c.nav(),c.storage,{fail:true});
- assert.match(d.nav(),/swell=aframe-107&/);assert.match(d.nav(),/single=1/);assert.equal(d.label(),'Retry');
+ assert.match(d.nav(),/swell=aframe-107&/);assert.match(d.nav(),/single=1/);assert.equal(d.label(),'Loading swell…');assert.equal(d.hidden(),true);assert.equal(d.disabled(),true);
  const e=await documentRun(d.nav(),d.storage);assert.equal(e.inspect().recording,T.fallbackRecording);assert.equal(e.inspect().clock,32);assert.equal(e.inspect().total,479);assert.equal(e.location.href,base);
  e.done();assert.equal(e.label(),'Retry');e.click();assert.equal(e.nav(),T.restartUrl(base));
  const f=await documentRun(e.nav(),e.storage);assert.equal(f.inspect().recording,T.defaultRecording);assert.equal(f.inspect().clock,40);

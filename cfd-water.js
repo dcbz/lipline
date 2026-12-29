@@ -156,21 +156,28 @@ function buildCFDWater(scene,mobile,data,shader){
        float enclosure=clamp(max(vInner,vPocket*(.42+.52*wall)),0.,1.);
        float sheet=smoothstep(.025,.98,vInner);
        float thickness=max(.065,vDepth);
-       float sunPath=thickness/max(.48,abs(dot(raw,sun)));
-       vec3 transmission=exp(-vec3(1.65,.44,.29)*sunPath);
+       // The baked lip depth is a *vertical* water-column thickness.
+       // Convert it to a local normal thickness for oblique sunlight;
+       // a thin curled sheet must transmit much more light than the
+       // massive crest behind it. Do not paint a constant green roof.
+       float normalThickness=thickness*mix(1.,max(.28,abs(raw.y)),sheet);
+       float sunPath=normalThickness/max(.36,abs(dot(raw,sun)));
+       vec3 transmission=exp(-vec3(1.85,.46,.35)*sunPath);
        float upper=smoothstep(.50,3.35,p.y)*(.60+.40*wall);
-       float roofGlow=max(sheet*.88,upper*.95)*(.78+.22*lightThrough);
-       vec3 litSheet=vec3(.045,.40,.30)+transmission*vec3(.20,.53,.40);
-       water=mix(water,litSheet,roofGlow*.88);
+       float roofGlow=max(sheet*.94,upper*.91)*(.74+.26*lightThrough);
+       vec3 litSheet=vec3(.026,.29,.215)+transmission*vec3(.18,.64,.47);
+       water=mix(water,litSheet,roofGlow*.86);
        float under=vPocket*(1.-max(sheet,upper));
        water*=1.-under*.16;
        // Fine stretched highlights follow the overturning direction,
        // modulated by the measured foam and thickness fields.
-       float silk=smoothstep(.46,.86,mid.x*.64+small.x*.36);
-       water+=vec3(.035,.15,.095)*silk*roofGlow*exp(-thickness*.4)*nearFade;
+       float silk=smoothstep(.38,.85,mid.x*.70+small.x*.30);
+       float taut=(.24+.76*smoothstep(.0,.68,1.-normalThickness*.46))*roofGlow*nearFade;
+       water*=1.+taut*(.48*(silk-.5)+.18*(wide.x-.5));
+       water+=vec3(.034,.14,.10)*silk*taut;
      `)
      .replace('vec3 axis=vec3(1.08,1.10,1.-.24*current.b);',
-       'vec3 axis=vec3(.82,.84,1.22);')
+       'vec3 axis=mix(vec3(.82,.84,1.22),vec3(.56,.67,2.45),smoothstep(.12,.72,vInner));')
      // The 2D advected foam is a surface field on the lower water skin.
      // Never project it up the vertical face or across the air cavity.
      .replace('float froth=clamp(max(vSurf.x,current.a*2.35*(.45+.55*vGround)*(1.-.85*vPocket))+wakeFoam*1.05+',

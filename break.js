@@ -210,6 +210,10 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
   // dry tube instead of moving sideways across the face.
   const roundCamera=sea.data?.rampControl?.bufferedGuide;
   const heroSight=!!sea.data?.rampControl?.heroSightCamera;
+  // The longer sidewash recording has a validated exposed air face.
+  // Aim toward its actual dry section only outside the barrel; never
+  // enable the hero metadata (which also changes board physics).
+  const rampSight=heroSight||!!(sea.data?.rampControl?.wideLanding&&r.phase==='ride'&&!r.inTube&&r.tube>.25);
   if(roundCamera){
     desired.x=(phone?.24:.05)-(phone?2.75:2.8)*Math.sin(yaw);
     desired.z=Math.max(phone?1.90:1.75,2.75*Math.cos(yaw));
@@ -237,23 +241,24 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
     }
   }
   const rampView=[];
-  if(heroSight&&!r.inTube&&r.phase==='ride'&&r.rideTime>.55){
+  const wideSection=!!sea.data?.rampControl?.wideLanding;
+  if((rampSight&&!r.inTube||wideSection&&r.tube>.60)&&r.phase==='ride'&&r.rideTime>.55){
     // Identify an exposed, steep continuous face rather than looking at
     // the top of the closing lip. This is only an optical hint.
-    for(const lead of [3.4,5.2,7.0]){
+    for(const lead of wideSection?[3.4,5.2,7.0,9.0,1.5]:[3.4,5.2,7.0]){
       const z=r.z+lead,ridge=sea.ridge(z);
-      for(const off of [2.0,3.0,4.2]){
+      for(const off of wideSection?[5.6,7,4.2,3.0,8.5,2.0]:[2.0,3.0,4.2]){
         const x=ridge+off,a=sea.aperture(x,z),rise=sea.height(x-.8,z)-sea.height(x+.4,z);
         if(a>.35||rise<.78||rise>2.5||sea.terminalFoam(x,z)>.35)continue;
         const q=V(x,sea.height(x,z)+.22,-z);if(!surface.pointAir(q))continue;
-        rampView.push({lead,target:q,rise});break;
+        rampView.push({lead,target:q,rise});if(!wideSection)break;
       }
     }
   }
 
   // Reuse candidate points across the camera search rather than
   // re-testing the same liquid samples for every candidate offset.
-  const heroFocusList=heroSight?(corridor.length?corridor.slice(-2).reverse():rampView.slice(0,2)):[];
+  const heroFocusList=rampSight?(corridor.length?corridor.slice(-2).reverse():rampView.slice(0,2)):[];
   const heroFocusPoints=[];
   for(const a of heroFocusList)for(const slide of [0,-.19,.19]){
     const q=a.target.clone();q.x+=slide*(a.width||0);
@@ -296,7 +301,7 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
     const weight=aframe?(phone?.50:.46):phone?.27:.52;
     const focusY=aframe?r.y+.85+Math.max(0,o.y-1.2)*.56:r.y+.68;
     const ordinary=V(subjectX+(aim-subjectX)*weight,focusY*(1-weight)+height*weight,-lookZ);
-    if(!heroSight)return ordinary;
+    if(!rampSight)return ordinary;
     const p=anchor.clone().add(o),dist=ordinary.distanceTo(p);
     if(!heroFocusList.length)return ordinary;
     // Prefer a truly clear far corridor. If its centre is hidden the
@@ -307,7 +312,7 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
     // Change the lens axis, not the point's world distance. A more
     // horizontal view through the actual opening reads the wave ahead.
     const desiredAim=p.clone().addScaledVector(aimDir,dist);
-    return ordinary.lerp(desiredAim,corridor.length?(phone?.74:.82):(phone?.60:.45));
+    return ordinary.lerp(desiredAim,corridor.length?(phone?.74:.82):heroSight?(phone?.60:.45):(phone?.46:.35));
   };
   const coneOK=(p,target)=>{
     const dir=target.clone().sub(p).normalize(),right=V(dir.z,0,-dir.x).normalize(),up=right.clone().cross(dir).normalize(),end=p.clone().addScaledVector(dir,.32);
@@ -483,7 +488,7 @@ function stableRailChase(r,aspect,yaw,dt,surface,previous,anchors){
     }else if(coneOK(p,t))target=t;
   }
   const cone=coneOK(p,target),hidden=visible(p,points),coreHidden=visible(p,airCore);
-  return {r,stable:true,position:p,target,subject,ahead,fov:lens,
+  return {r,stable:true,position:p,target,subject,ahead,fov:lens,sectionCandidates:wideSection?rampView.map(q=>q.target):[],
     blocked:surface.rayBlocked(p,subject),obstructed:hidden,coreOccluded:coreHidden,visibleOccluded:hidden,coreTotal:coreHidden,
     coneClear:cone,dry:legal(p),fallback:coreHidden>0||hidden>=3,offset:o,targetOffset:target.clone().sub(anchor)};
 }
@@ -616,6 +621,11 @@ function chooseChase(r,aspect,yaw,dt,surface,previous,anchors){
 function stabilizeView(r,aspect,dt,surface,desired,prior,anchors){
   const V=(x,y,z)=>new THREE.Vector3(x,y,z),step=Surf.clamp(dt,.001,.075);
   const anchor=V(r.x,r.y,-r.z),same=prior?.r===r,sea=r.sea;
+  // A tube can flicker open/closed on adjacent CFD frames. Keep one
+  // calmer chase behavior throughout the passage and release it gently.
+  const tubeTarget=!r.crash&&!r.air&&r.phase==='ride'&&r.inTube?1:0;
+  const previousTube=same?(prior.tubeBlend||0):tubeTarget;
+  const tubeBlend=previousTube+(tubeTarget-previousTube)*(1-Math.exp(-step*(tubeTarget?10:3.5)));
   const yawOf=d=>Math.atan2(d.x,-d.z),pitchOf=d=>Math.atan2(d.y,Math.hypot(d.x,d.z));
   const direction=(yaw,pitch)=>V(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch));
   const angleDiff=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
@@ -624,17 +634,17 @@ function stabilizeView(r,aspect,dt,surface,desired,prior,anchors){
   const delta=desired.target.clone().sub(desired.position);
   if(!same){
     const yaw=yawOf(delta),pitch=safePitch(pitchOf(delta)),position=desired.position.clone();
-    return {r,position,target:position.clone().add(direction(yaw,pitch)),yaw,pitch,fov:desired.fov,anchor,velocity:V(r.vx||0,0,-(r.vz||0)),dry:surface.dry(position)};
+    return {r,position,target:position.clone().add(direction(yaw,pitch)),yaw,pitch,fov:desired.fov,anchor,velocity:V(r.vx||0,0,-(r.vz||0)),dry:surface.dry(position),tubeBlend};
   }
   // Preserve rider's horizontal movement but damp out abrupt vertical
   // support changes and collision-planner relocations. In a wipeout the
   // rider is underwater; the independent board/camera path supplies its
   // own momentum rather than following a tumbling body.
   const a=anchor.clone().sub(prior.anchor);
-  const feed=r.crash?(desired.velocity||prior.velocity).clone():V(a.x/step,Surf.clamp(a.y/step,-7,7),a.z/step);
+  const feed=r.crash?(desired.velocity||prior.velocity).clone():V(a.x/step,Surf.clamp(a.y/step,-7+3*tubeBlend,7-3*tubeBlend),a.z/step);
   if(feed.length()>24)feed.setLength(24);
   const error=desired.position.clone().sub(prior.position);
-  let goalVelocity=feed.multiplyScalar(r.crash?.72:.86).addScaledVector(error,r.crash?5.2:5.5);
+  let goalVelocity=feed.multiplyScalar(r.crash?.72:.86).addScaledVector(error,r.crash?5.2:5.5-1.8*tubeBlend);
   if(goalVelocity.length()>29)goalVelocity.setLength(29);
   // Plan the eye's acceleration using the approaching recorded liquid.
   // A camera may be dry now yet sit directly in the path of the
@@ -656,7 +666,7 @@ function stabilizeView(r,aspect,dt,surface,desired,prior,anchors){
       goalVelocity=best;if(goalVelocity.length()>29)goalVelocity.setLength(29);
     }
   }
-  const dv=goalVelocity.clone().sub(prior.velocity),limit=(r.crash?29:43)*step;
+  const dv=goalVelocity.clone().sub(prior.velocity),limit=(r.crash?29:43-14*tubeBlend)*step;
   if(dv.length()>limit)dv.setLength(limit);
   const velocity=prior.velocity.clone().add(dv);
   const preferred=prior.position.clone().addScaledVector(velocity,step);
@@ -669,7 +679,7 @@ function stabilizeView(r,aspect,dt,surface,desired,prior,anchors){
   let pos=null,best=Infinity;
   function consider(p,forecast=true){
     if(!legal(p))return;
-    let score=p.distanceTo(preferred)*6+p.distanceTo(desired.position)*.22;
+    let score=p.distanceTo(preferred)*6+p.distanceTo(desired.position)*(.22-.09*tubeBlend);
     if(score>=best)return;
     if(forecast&&sea.cameraAirAt){
       for(const t of [.10,.22,.34]){
@@ -714,6 +724,19 @@ function stabilizeView(r,aspect,dt,surface,desired,prior,anchors){
     // A clear intermediate point is also preferable on an ordinary
     // ride. Do not restrict a genuine emergency exit when the lens /
     // core rider would actually be obscured by the pitching geometry.
+    // Rate-limit motion *relative to the board*, not its forward speed.
+    // A safe nearby eye should glide around a pitching lip rather than
+    // cut laterally each time the recorded mesh changes. An actual
+    // liquid obstruction still takes priority over comfort.
+    if(tubeBlend>.12){
+      const carried=prior.position.clone().add(V(a.x,Surf.clamp(a.y,-4*step,4*step),a.z));
+      const offset=pos.clone().sub(carried),length=offset.length(),cap=step*(10-5.2*tubeBlend);
+      if(length>cap)for(const k of [1,1.5,2.2]){
+        if(cap*k>=length)break;
+        const p=carried.clone().add(offset.clone().setLength(cap*k));
+        if(legal(p)&&body.every(q=>(surface.pointAir&&!surface.pointAir(q))||!surface.rayBlocked(p,q))){pos=p;break;}
+      }
+    }
     const correction=pos.clone().sub(prior.position),length=correction.length(),cap=step*27;
     if(length>cap){
       for(const travel of [cap,cap*1.35,cap*1.7]){
@@ -737,17 +760,23 @@ function stabilizeView(r,aspect,dt,surface,desired,prior,anchors){
   }
   const d=focus.sub(pos);
   const targetYaw=Math.hypot(d.x,d.z)<.20?prior.yaw:yawOf(d),targetPitch=safePitch(pitchOf(d));
-  const yawLimit=Math.min(.080,step*1.85);
-  const yaw=prior.yaw+Surf.clamp(angleDiff(targetYaw,prior.yaw)*(1-Math.exp(-step*12)),-yawLimit,yawLimit);
-  const pitchLimit=Math.min(.064,step*1.55);
-  const pitch=safePitch(prior.pitch+Surf.clamp((targetPitch-prior.pitch)*(1-Math.exp(-step*11)),-pitchLimit,pitchLimit));
+  // Keep the lens quiet while trimming, except if the actual rider is
+  // about to leave the view. This is a framing emergency, not a scene cut.
+  const subjectDelta=subject.clone().sub(pos),hFov=Math.atan(Math.tan(Surf.clamp(desired.fov,50,90)*Math.PI/360)*aspect);
+  const yawUrgency=Surf.clamp((Math.abs(angleDiff(yawOf(subjectDelta),prior.yaw))-hFov*.57)/Math.max(.10,hFov*.30));
+  const pitchUrgency=Surf.clamp((Math.abs(pitchOf(subjectDelta)-prior.pitch)-.33)/.20);
+  const calm=tubeBlend*(1-Math.max(yawUrgency,pitchUrgency));
+  const yawLimit=Math.min(.080,step*(1.85-.75*calm));
+  const yaw=prior.yaw+Surf.clamp(angleDiff(targetYaw,prior.yaw)*(1-Math.exp(-step*(12-4*calm))),-yawLimit,yawLimit);
+  const pitchLimit=Math.min(.064,step*(1.55-.62*calm));
+  const pitch=safePitch(prior.pitch+Surf.clamp((targetPitch-prior.pitch)*(1-Math.exp(-step*(11-4*calm))),-pitchLimit,pitchLimit));
   const zoomLimit=Math.min(.75,step*18);
   const fov=prior.fov+Surf.clamp(desired.fov-prior.fov,-zoomLimit,zoomLimit);
   // A dry recovery can involve an exceptional position correction; don't
   // turn that into the next frame's velocity / a second camera kick.
   const measured=pos.clone().sub(prior.position).multiplyScalar(1/step);
   const v=measured.length()>29?velocity:measured;
-  return {r,position:pos,target:pos.clone().add(direction(yaw,pitch)),yaw,pitch,fov,anchor,velocity:v,dry:!wet,wetTime,lensSplash};
+  return {r,position:pos,target:pos.clone().add(direction(yaw,pitch)),yaw,pitch,fov,anchor,velocity:v,dry:!wet,wetTime,lensSplash,tubeBlend};
 }
 
 // Neutral trim heading is relative to the translating wave face. During
@@ -934,6 +963,8 @@ const BreakView = (() => {
     }
     addEventListener('resize', resize);
     resize();
+    const airSectionCue=document.getElementById('airSectionCue');
+    let cueX=0,cueY=0,cueAge=0;
     let prev,
       t = 0,
       pitch = 0,
@@ -991,6 +1022,30 @@ const BreakView = (() => {
       if(!r.wide&&Math.abs(camera.fov-view.fov)>.035){camera.fov=view.fov;camera.updateProjectionMatrix();}
       camera.up.set(0,1,0);
       camera.lookAt(view.target);
+      // Small discoverability cue anchored to the actual, uncovered
+      // rising face. Never draw a marker through a lip or in the flats.
+      if(airSectionCue){
+        const candidates=!menu&&!r.wide&&!r.crash&&!r.air&&r.phase==='ride'?chase.sectionCandidates||[]:[];
+        camera.updateMatrixWorld(true);
+        let uv=null,best=Infinity;
+        for(const section of candidates){
+          const q=section.clone().project(camera);
+          if(q.z>=1||Math.abs(q.x)>.85||Math.abs(q.y)>.78)continue;
+          // Aim the guide into the readable part of the view, never
+          // behind the player or through the actual lip.
+          const score=Math.abs(q.x+.34)+.7*Math.abs(q.y-.12);
+          if(score<best&&!surface.rayBlocked(view.position,section,null,.045)){uv=q;best=score;}
+        }
+        const visible=!!uv;
+        if(visible){
+          const x=(uv.x+1)*50,y=(1-uv.y)*50;
+          if(snap||cueAge===0){cueX=x;cueY=y;}else{
+            const ease=1-Math.exp(-dt*10);cueX+=(x-cueX)*ease;cueY+=(y-cueY)*ease;
+          }
+          cueAge+=dt;airSectionCue.style.left=cueX+'%';airSectionCue.style.top=cueY+'%';
+          airSectionCue.hidden=cueAge<.065;
+        }else{cueAge=0;airSectionCue.hidden=true;}
+      }
       // No water cutaway: camera remains outside the crest.
       if (r.wide) {
         if(r.sea.cfd&&r.sea.waveScale>1){

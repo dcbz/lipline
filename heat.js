@@ -320,8 +320,8 @@ function hud(r) {
   if(!waveEnd&&!r.crash&&!r.air&&!r.flash&&r.phase==='ride'&&!r.cue)
     msg.textContent=r.inTube?(r.openBarrel===false?'EXIT CLOSING — DRIVE OUT':(touchHUD?'BARREL — PUMP UP / DOWN':'BARREL — PUMP W / S')):'HOLD LIP TO LOAD THE RAMP';
   if(touchHUD&&!waveEnd&&!r.crash&&!r.air&&!r.flash&&r.phase==='ride'){
-    if(input.lipHeld&&r.rampAssisting)msg.textContent='HOLD LIP — RAMP AHEAD';
-    else if(/^(LIP ARMED|HOLD LIP|RAMP AHEAD|CARVE UP|CLOSEOUT RAMP)/.test(msg.textContent)&&!r.rampAssisting)msg.textContent=input.lipHeld?'HOLD LIP — CLIMBING':'HOLD LIP — LOAD RAIL';
+    if(input.lipHeld&&r.rampAssisting)msg.textContent='HOLD DOWN — RAMP AHEAD';
+    else if(/^(LIP ARMED|HOLD LIP|RAMP AHEAD|CARVE UP|CLOSEOUT RAMP)/.test(msg.textContent)&&!r.rampAssisting)msg.textContent=input.lipHeld?'PULL STICK DOWN':'HOLD LIP + PULL DOWN';
   }
   if(r.takeoffBuffered&&!r.crash&&!r.air)msg.textContent=r.phase==='ride'?'LIP BUFFERED — DRIVE OUT':'HOLD LIP — CATCHING WAVE';
   const available=!r.crash&&(!r.phase||r.phase==='ride');

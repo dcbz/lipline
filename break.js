@@ -635,6 +635,26 @@ function stabilizeView(r,aspect,dt,surface,desired,prior,anchors){
   const error=desired.position.clone().sub(prior.position);
   let goalVelocity=feed.multiplyScalar(r.crash?.72:.86).addScaledVector(error,r.crash?5.2:5.5);
   if(goalVelocity.length()>29)goalVelocity.setLength(29);
+  // Plan the eye's acceleration using the approaching recorded liquid.
+  // A camera may be dry now yet sit directly in the path of the
+  // collapsing crest half a second later. Only adjust when a nearby
+  // continuous path has objectively better future air clearance.
+  if(sea.cameraAirAt&&!r.crash&&r.phase!=='wash'&&(sea.data?.recording==='aframe-1035'||sea.data?.rampControl?.wideLanding)){
+    const horizons=[.12,.23,.35,.48,.62];
+    const risk=v=>horizons.reduce((n,h)=>{
+      const p=prior.position.clone().addScaledVector(v,h);
+      return n+(!sea.cameraAirAt(p.x,p.y,-p.z,h)?(1.5-h):0);
+    },0);
+    const baseRisk=risk(goalVelocity);
+    if(baseRisk>.5){
+      let best=goalVelocity,bestCost=baseRisk;
+      for(const [x,y,z] of [[1.8,0,0],[3.5,0,0],[5.5,0,0],[-2.1,0,0],[0,1.8,0],[0,3.5,0],[0,5.5,0],[2.5,2.5,0],[4,3,0],[0,2,-2],[0,2,2]]){
+        const delta=V(x,y,z),v=goalVelocity.clone().add(delta),cost=risk(v)+delta.length()*.095;
+        if(cost<bestCost){best=v;bestCost=cost;}
+      }
+      goalVelocity=best;if(goalVelocity.length()>29)goalVelocity.setLength(29);
+    }
+  }
   const dv=goalVelocity.clone().sub(prior.velocity),limit=(r.crash?29:43)*step;
   if(dv.length()>limit)dv.setLength(limit);
   const velocity=prior.velocity.clone().add(dv);
@@ -681,6 +701,30 @@ function stabilizeView(r,aspect,dt,surface,desired,prior,anchors){
     consider(desired.position,false);
   }
   if(!pos)pos=desired.position.clone();
+  // During a genuine wipeout a crashing plume can engulf the camera.
+  // Do not teleport through several metres of water to a dry vantage.
+  // Preserve the moving eye and let the real splash wash briefly over
+  // the lens. Controls are already locked during the tumble.
+  if(r.crash){
+    const correction=pos.clone().sub(prior.position);
+    const speed=prior.wetTime>.28?34:25,cap=step*speed;
+    if(correction.length()>cap)pos=prior.position.clone().add(correction.setLength(cap));
+  }else{
+    // A clear intermediate point is also preferable on an ordinary
+    // ride. Do not restrict a genuine emergency exit when the lens /
+    // core rider would actually be obscured by the pitching geometry.
+    const correction=pos.clone().sub(prior.position),length=correction.length(),cap=step*27;
+    if(length>cap){
+      for(const travel of [cap,cap*1.35,cap*1.7]){
+        if(travel>=length)break;
+        const nearer=prior.position.clone().add(correction.clone().setLength(travel));
+        if(legal(nearer)&&body.every(q=>(surface.pointAir&&!surface.pointAir(q))||!surface.rayBlocked(nearer,q))){pos=nearer;break;}
+      }
+    }
+  }
+  const wet=!legal(pos),wetTime=wet?(prior.wetTime||0)+step:0;
+  const lensTarget=r.crash&&wet?.72:0;
+  const lensSplash=(prior.lensSplash||0)+(lensTarget-(prior.lensSplash||0))*(1-Math.exp(-step*(lensTarget>0?21:9)));
   // Keep the actual player's head within the phone view by changing
   // where the aim is headed, never by instantly applying that rotation.
   let focus=r.crash&&desired.wipeFocus?desired.wipeFocus.clone().lerp(subject,.40):desired.target.clone();
@@ -702,7 +746,7 @@ function stabilizeView(r,aspect,dt,surface,desired,prior,anchors){
   // turn that into the next frame's velocity / a second camera kick.
   const measured=pos.clone().sub(prior.position).multiplyScalar(1/step);
   const v=measured.length()>29?velocity:measured;
-  return {r,position:pos,target:pos.clone().add(direction(yaw,pitch)),yaw,pitch,fov,anchor,velocity:v,dry:legal(pos)};
+  return {r,position:pos,target:pos.clone().add(direction(yaw,pitch)),yaw,pitch,fov,anchor,velocity:v,dry:!wet,wetTime,lensSplash};
 }
 
 // Neutral trim heading is relative to the translating wave face. During
@@ -940,6 +984,7 @@ const BreakView = (() => {
       // A continuous yaw/pitch presentation rig keeps the horizon upright.
       const view=!r.wide&&r.sea.cfd?stabilizeView(r,camera.aspect,dt,surface,chase,snap?null:presentation,anchors):chase;
       presentation=r.wide?null:view;
+      canvas.dataset.lensSplash=String(!r.wide&&!menu?(view.lensSplash||0):0);
       camera.position.copy(view.position);
       if(!r.wide&&Math.abs(camera.fov-view.fov)>.035){camera.fov=view.fov;camera.updateProjectionMatrix();}
       camera.up.set(0,1,0);

@@ -345,7 +345,7 @@ function loop(now) {
   const wash = playing
     ? Math.max(Line.clamp(waveEnd * 1.65), .18*Line.clamp((state.closeout-.72)/.28), Line.clamp(1 - state.t * 3) * (state.wave ? 1 : 0))
     : 0;
-  el('wash').style.opacity = changingSwell?1:wash;
+  el('wash').style.opacity = changingSwell?1:Math.max(wash,Number(el('c')?.dataset?.lensSplash)||0);
   if (sound) {
     const time = sound.ctx.currentTime;
     const level = playing && !muted && !document.hidden ? 0.22 + state.land * 0.32 + wash * 0.35 : 0;

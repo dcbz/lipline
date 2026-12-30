@@ -1,6 +1,71 @@
 // Rendering and camera queries of the actual recorded CFD surface.
 // A perimeter extension continues the open tank boundary into flat water.
 // The breaking crest is never deformed or augmented by another mesh.
+// A small persistent surface tracer for the board's two rails. Deposits
+// follow actual board contact, then advect with the recorded velocity.
+// No changes to wave geometry, forces, collision, or baked wave downloads.
+function makeRailWake(data,THREE){
+ const W=80,H=112,cell=.20,spanX=W*cell,spanZ=H*cell;
+ const pixels=new Uint8Array(W*H*4),tex=new THREE.DataTexture(pixels,W,H,THREE.RGBAFormat);
+ tex.minFilter=tex.magFilter=THREE.LinearFilter;tex.wrapS=tex.wrapT=THREE.ClampToEdgeWrapping;
+ const bounds=new THREE.Vector4(0,0,1/spanX,1/spanZ),marks=[];
+ const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
+ let owner=null,previous=null,last=-1,acc=0,dirty=false;
+ function reset(){marks.length=0;pixels.fill(0);tex.needsUpdate=true;previous=null;last=-1;acc=0;dirty=false;}
+ function update(r){
+   const sea=r.sea;if(sea!==owner||r.t<last-.01){reset();owner=sea;}
+   const now=r.t,dt=last<0?0:clamp(now-last,0,.12);last=now;
+   const riding=!r.crash&&!r.air&&!r.groundLost&&(r.phase==='ride'||r.phase==='wash'||r.phase==='drop');
+   const active=riding&&Math.abs(r.y-sea.height(r.x,r.z))<.50&&!sea.hitsBreakwall?.(r.x,r.z);
+   if(!active)previous=null;
+   if(!dt)return;
+   acc+=dt;if(acc<1/24)return;
+   const elapsed=Math.min(acc,.15);acc=0;
+   // The foam no longer sticks to or rotates with the board after a
+   // carve, spin or launch. Tracer life is an aeration decay, not a force.
+   for(let i=marks.length-1;i>=0;i--){
+     const q=marks[i],v=CFDWave.velocity(sea.frame,q.x,q.z);
+     q.x+=v.ux*elapsed;q.z+=v.uz*elapsed;q.age+=elapsed;
+     q.power*=Math.exp(-elapsed*(.96+.2*Math.abs(v.uz)));
+     if(q.age>1.65||q.power<.025||sea.hitsBreakwall?.(q.x,q.z)||CFDWave.outside(data,q.x,q.z)>.02)marks.splice(i,1);
+   }
+   if(active){
+     const v=CFDWave.velocity(sea.frame,r.x,r.z),speed=Math.hypot(r.vx,r.vz),rel=Math.hypot(r.vx-v.ux,r.vz-v.uz);
+     if(speed>.75&&rel>.5){
+       const dirX=r.vx/speed,dirZ=r.vz/speed,rail=clamp(r.railLoad||0,-1,1);
+       const a=previous||{x:r.x,z:r.z},travel=Math.hypot(r.x-a.x,r.z-a.z),n=Math.min(5,Math.max(1,Math.ceil(travel/.18)));
+       const power=clamp((rel-.5)/8,.11,.85),phase=r.phase==='drop'?.8:r.phase==='wash'?.50:1;
+       for(let i=1;i<=n;i++){
+         const u=i/n,cx=a.x+(r.x-a.x)*u-dirX*.29,cz=a.z+(r.z-a.z)*u-dirZ*.29;
+         for(const side of [-1,1]){
+           const x=cx+dirZ*side*.27,z=cz-dirX*side*.27;
+           if(CFDWave.outside(data,x,z)>.01||sea.hitsBreakwall?.(x,z))continue;
+           marks.push({x,z,age:0,power:power*phase*(.76+side*rail*.20),width:.11+.06*Math.abs(rail)});
+         }
+       }
+       if(marks.length>240)marks.splice(0,marks.length-240);
+     }
+     previous={x:r.x,z:r.z};
+   }
+   if(!marks.length&&!dirty)return;
+   // Rasterize only the small marked footprints into a 36 KiB texture.
+   // A moving, world-aligned patch follows the board without accruing
+   // state over the full large CFD recording.
+   const ox=Math.floor((r.x-spanX*.5)/cell)*cell,oz=Math.floor((r.z-spanZ*.75)/cell)*cell;
+   bounds.set(ox,oz,1/spanX,1/spanZ);pixels.fill(0);
+   for(const q of marks){
+     const sigma=q.width+.12*q.age,rad=Math.ceil(sigma*2.15/cell);
+     const ix=Math.floor((q.x-ox)/cell),iz=Math.floor((q.z-oz)/cell);
+     for(let j=Math.max(0,iz-rad);j<=Math.min(H-1,iz+rad);j++)for(let i=Math.max(0,ix-rad);i<=Math.min(W-1,ix+rad);i++){
+       const dx=ox+(i+.5)*cell-q.x,dz=oz+(j+.5)*cell-q.z,k=(j*W+i)*4;
+       pixels[k]=Math.max(pixels[k],Math.round(255*q.power*Math.exp(-(dx*dx+dz*dz)/(2*sigma*sigma))));
+     }
+   }
+   tex.needsUpdate=true;dirty=marks.length>0;
+ }
+ return {update,reset,texture:tex,bounds,marks};
+}
+
 function buildCFDWater(scene,mobile,data,shader){
  // Brighter water for the sunlit, painterly coast (only this mode).
  shader.fragmentShader=shader.fragmentShader.replace('gl_FragColor=vec4(pow(max(color,vec3(0.)),vec3(2.2)),1.);','gl_FragColor=vec4(pow(max(color,vec3(0.)),vec3(1.55)),1.);');
@@ -189,6 +254,17 @@ function buildCFDWater(scene,mobile,data,shader){
      .replace('vec3 whitewater=mix(vec3(.34,.52,.61),vec3(.99,.995,1.),light);',
        'vec3 whitewater=mix(vec3(.32,.46,.45),vec3(.99,.995,.98),light);');
  }
+ const railWake=makeRailWake(data,THREE);
+ shader.uniforms.railTrace={value:railWake.texture};
+ shader.uniforms.railTraceBounds={value:railWake.bounds};
+ shader.fragmentShader=shader.fragmentShader
+   .replace('uniform vec3 rider;','uniform vec3 rider;uniform sampler2D railTrace;uniform vec4 railTraceBounds;')
+   .replace('float froth=clamp(',`
+     vec2 traceUV=(vec2(p.x,-p.z)-railTraceBounds.xy)*railTraceBounds.zw;
+     float traceEdge=smoothstep(0.,.045,min(min(traceUV.x,traceUV.y),min(1.-traceUV.x,1.-traceUV.y)));
+     float persistentWake=texture2D(railTrace,traceUV).r*traceEdge*vGround;
+     wakeFoam=max(wakeFoam*.82,persistentWake*1.24);
+     float froth=clamp(`);
  const initialFlow=shader.uniforms.flowMap.value;
  const mesh=new THREE.Mesh(new THREE.BufferGeometry(),shader);mesh.frustumCulled=false;scene.add(mesh);
  const mat=shader.clone();mat.uniforms=shader.uniforms;mat.polygonOffset=smoothMotion;mat.polygonOffsetFactor=1;mat.polygonOffsetUnits=2;
@@ -468,7 +544,7 @@ function buildCFDWater(scene,mobile,data,shader){
   }return false;
  }
  const update=(r,time)=>{
-  sea=r.sea;setFrame(sea.frame);shader.uniforms.time.value=time;shader.uniforms.rider.value.set(r.x,r.y,-r.z);shader.uniforms.travel.value=r.vx/Math.max(4,r.speed);
+  sea=r.sea;setFrame(sea.frame);railWake.update(r);shader.uniforms.time.value=time;shader.uniforms.rider.value.set(r.x,r.y,-r.z);shader.uniforms.travel.value=r.vx/Math.max(4,r.speed);
   if(smoothMotion){
     const rawTime=sea.time/CFDWave.timeScale,neighbour=rawTime<active.time?data.frames[Math.max(0,activeIndex-1)]:data.frames[Math.min(data.frames.length-1,activeIndex+1)];
     const delta=neighbour.time-active.time,alpha=delta?clamp(Math.abs((rawTime-active.time)/delta),0,.5):0;
@@ -490,7 +566,7 @@ function buildCFDWater(scene,mobile,data,shader){
  update.mesh=mesh;
  update.dispose=()=>{
    scene.remove(mesh,edgeMesh);mesh.geometry.dispose();edgeMesh.geometry.dispose();
-   shader.dispose();mat.dispose();const textures=new Set([initialFlow,...textureCache.values(),...texturePool]);for(const t of textures)if(t)t.dispose();textureCache.clear();texturePool.length=0;edgeLayout=null;
+   railWake.texture.dispose();shader.dispose();mat.dispose();const textures=new Set([initialFlow,...textureCache.values(),...texturePool]);for(const t of textures)if(t)t.dispose();textureCache.clear();texturePool.length=0;edgeLayout=null;
    active=sea=positions=indices=bins=marked=null;data=null;
  };
  return update;

@@ -472,3 +472,37 @@ a {
 /* Visible physical launch face, not a button or automatic launch. */
 #airSectionCue{position:absolute;z-index:2;pointer-events:none;transform:translate(-50%,-100%);text-align:center;color:#fff6ad;white-space:nowrap;font-weight:800;font-style:italic;font-size:clamp(9px,1.5vw,13px);text-shadow:0 1px 4px #001b29,0 0 8px #001b29;opacity:.87;}
 #airSectionCue i{display:block;margin:3px auto 0;width:8px;height:8px;border-right:2px solid #fff6ad;border-bottom:2px solid #fff6ad;transform:rotate(45deg);filter:drop-shadow(0 1px 1px #001a24);}
+
+/* Keep a usable HTML recovery control even when the WebGL canvas is blank. */
+#graphicsRecovery {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: #061b28d9;
+  text-align: center;
+}
+#graphicsRecovery section {
+  width: min(420px, 100%);
+  padding: 24px;
+  border: 1px solid #b4f9fca8;
+  background: #082b39;
+  box-shadow: 0 12px 50px #00111e88;
+}
+#graphicsRecovery h2 { margin: 0 0 12px; }
+#graphicsRecovery p { line-height: 1.5; }
+#graphicsRecovery button {
+  width: 100%;
+  min-height: 48px;
+  padding: 12px;
+  background: var(--aqua);
+  color: var(--ink);
+}
+#graphicsRecovery small {
+  display: block;
+  margin-top: 14px;
+  font-weight: 500;
+  line-height: 1.45;
+}

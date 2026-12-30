@@ -13,6 +13,17 @@ const f=T.fallback(h),u=T.nextUrl(f,url);assert.equal(f.recording,T.fallbackReco
 assert.ok(T.save(storage,f));assert.deepEqual(T.read(storage,u),f);T.consume(storage);assert.equal(T.read(storage,u),null);
 assert.equal(new URL(T.cleanUrl(url)).searchParams.has('resume'),false);
 assert.equal(T.save({setItem(){throw Error('denied')}},h),false);
+const graphics=new URL(T.graphicsRecoveryUrl(url,'aframe-sidewash',true));
+assert.equal(graphics.searchParams.get('swell'),'aframe-sidewash');
+assert.equal(graphics.searchParams.get('gfx'),'safe');
+assert.equal(graphics.searchParams.get('restart'),'1');
+assert.equal(graphics.searchParams.has('resume'),false);
+assert.equal(graphics.searchParams.has('entry'),false);
+assert.equal(graphics.origin,'https://example.test');
+const menuRecovery=new URL(T.graphicsRecoveryUrl('https://example.test/lipline/?single=1','aframe-multi'));
+assert.equal(menuRecovery.searchParams.get('single'),'1');
+assert.equal(menuRecovery.searchParams.has('restart'),false);
+
 (async()=>{
  const orig=global.fetch;let cancelled=0;
  global.fetch=(url,{signal})=>new Promise((_,reject)=>{const abort=()=>{cancelled++;reject(Error('aborted'));};if(signal.aborted)abort();else signal.addEventListener('abort',abort,{once:true});});

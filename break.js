@@ -973,14 +973,17 @@ const BreakView = (() => {
     scene.add(rim);
 
     const lighting=buildDaylight(renderer,mobile,memoryConstrained,safe);
-    let contextLost=false;
+    let contextLost=false,rendererReady=false;
     canvas.addEventListener('webglcontextlost',e=>{
       e.preventDefault();contextLost=true;canvas.dataset.graphics='context-lost';
+      // A late context loss may be permanent. A subsequent reload must
+      // have the same safe-mode escape hatch as an interrupted boot.
+      if(memoryConstrained)try{sessionStorage.setItem(bootKey,String(Date.now()));bootTracked=true;}catch{}
       // Three automatically recreates its GPU objects if restored; stop
       // drawing rather than repeatedly submitting to a lost context.
     });
     canvas.addEventListener('webglcontextrestored',()=>{
-      contextLost=false;canvas.dataset.graphics=safe?'safe':memoryConstrained?'mobile':'full';lighting.resetMotion();resize();
+      contextLost=false;canvas.dataset.graphics=safe?'safe':memoryConstrained?'mobile':'full';lighting.resetMotion();if(rendererReady)resize();
     });
     canvas.dataset.graphics=safe?'safe':memoryConstrained?'mobile':'full';
     bootStage('BUILDING THE COAST…');
@@ -1006,7 +1009,7 @@ const BreakView = (() => {
       lighting.resize();
     }
     addEventListener('resize', resize);
-    resize();
+    rendererReady=true;resize();
     const airSectionCue=document.getElementById('airSectionCue');
     let cueX=0,cueY=0,cueAge=0;
     let prev,

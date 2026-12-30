@@ -46,6 +46,17 @@ const SwellTransition=(()=>{
   function restartUrl(href){
     const u=new URL(cleanEntry(href));u.searchParams.set('restart','1');return u.href;
   }
+  // Graphics recovery is distinct from a network/recording fallback:
+  // restart the exact resident recording, not the canonical first wave.
+  function graphicsRecoveryUrl(href,recording,start=false){
+    const u=new URL(cleanEntry(href));
+    if(ids.includes(recording)){
+      u.searchParams.set('volume','cfd');u.searchParams.set('big','1');u.searchParams.set('swell',recording);
+    }
+    u.searchParams.set('gfx','safe');
+    if(start)u.searchParams.set('restart','1');
+    return u.href;
+  }
   function recoveryUrl(href,start=false){
     const u=new URL(href),entry=new URL(cleanEntry(href)).search;
     u.searchParams.set('volume','cfd');u.searchParams.set('big','1');u.searchParams.set('swell',fallbackRecording);u.searchParams.set('single','1');
@@ -75,6 +86,6 @@ const SwellTransition=(()=>{
   }
   function canRecover(h){return !!h&&(h.recording!==fallbackRecording||!h.single);}
   function cleanUrl(href,h=null){return cleanEntry(href,h);}
-  return {ids,rotationIds,wideGeometry,requiresCoastHandoff,defaultRecording,fallbackRecording,lowMemory,valid,make,nextUrl,read,save,consume,fallback,canRecover,cleanUrl,cleanEntry,entryRecording,needsNewHeat,restartUrl,recoveryUrl};
+  return {ids,rotationIds,wideGeometry,requiresCoastHandoff,defaultRecording,fallbackRecording,lowMemory,valid,make,nextUrl,read,save,consume,fallback,canRecover,cleanUrl,cleanEntry,entryRecording,needsNewHeat,restartUrl,recoveryUrl,graphicsRecoveryUrl};
 })();
 if(typeof module!=='undefined')module.exports=SwellTransition;

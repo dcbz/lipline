@@ -40,6 +40,29 @@ function navigateHandoff(h){
   if(!heatStorage||!SwellTransition.save(heatStorage,h))return false;
   try{location.replace(SwellTransition.nextUrl(h,location.href));return true;}catch{SwellTransition.consume(heatStorage);return false;}
 }
+function graphicsLost(){return el('c')?.dataset?.graphics==='context-lost';}
+function retryGraphics(){
+  try{
+    const canvas=el('c'),loaded=canvas?.dataset?.recording;
+    const recording=loaded||handoff?.recording||SwellTransition.entryRecording(location.href);
+    const target=SwellTransition.graphicsRecoveryUrl(entryHref||location.href,recording,playing||pending||!!handoff);
+    if(target===location.href)location.reload();else location.replace(target);
+    leavingHandoff=true;return true;
+  }catch{
+    if(el('graphicsMessage'))el('graphicsMessage').textContent='Could not restart safely. Refresh the page to try again.';
+    return false;
+  }
+}
+function showGraphicsRecovery(message){
+  resetControls();
+  if(sound)volume.gain.setTargetAtTime(0,sound.ctx.currentTime,.02);
+  if(el('graphicsMessage'))el('graphicsMessage').textContent=message||'Waiting for the graphics device to recover. Your heat is paused.';
+  if(el('graphicsRecovery'))el('graphicsRecovery').hidden=false;
+}
+function hideGraphicsRecovery(){
+  if(el('graphicsRecovery'))el('graphicsRecovery').hidden=true;
+  resetControls();visual?.reset();simAccumulator=0;last=performance.now();
+}
 function retryEntry(){
   try{
     const target=SwellTransition.restartUrl(entryHref||location.href);
@@ -128,7 +151,7 @@ function start() {
 // Replay this ride in memory. Do not bank abandoned points or extend
 // the heat, and do not ask the renderer for another recorded swell.
 function retryWave(){
-  if(!playing||changingSwell)return;
+  if(!playing||changingSwell||graphicsLost())return;
   const wide=state.wide,wave=state.wave;
   state=Line.startRide('wedge',wave,1+((state.seed??wave)%65534));
   if(typeof CFDWave!=='undefined'&&CFDWave.source())CFDWave.bindRide(state);
@@ -136,7 +159,7 @@ function retryWave(){
   state.wide=wide;waveEnd=0;resetControls();visual?.reset();hud(state);
 }
 async function nextWave(advanceRecording=true) {
-  if(changingSwell||!playing)return;
+  if(changingSwell||!playing||graphicsLost())return;
   if(clock<=0){finish();return;}
   if(advanceRecording&&render?.nextRecording&&typeof SwellTransition!=='undefined'){
     const next=render.nextRecording();
@@ -210,7 +233,7 @@ function resetControls() {
 addEventListener('blur', resetControls);
 addEventListener('orientationchange', resetControls);
 addEventListener('keydown', (e) => {
-  if (!playing||changingSwell) return;
+  if (!playing||changingSwell||graphicsLost()) return;
   if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
   keys.add(e.code);
   if (e.repeat) return;
@@ -224,7 +247,7 @@ addEventListener('keydown', (e) => {
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('pointerdown', (e) => {
-  if (!playing||changingSwell) return;
+  if (!playing||changingSwell||graphicsLost()) return;
   const button = e.target.closest('button');
   if (button) {
     button.setPointerCapture(e.pointerId);
@@ -247,7 +270,7 @@ addEventListener('pointerdown', (e) => {
   }
 });
 addEventListener('pointermove', (e) => {
-  if (!playing||changingSwell) return;
+  if (!playing||changingSwell||graphicsLost()) return;
   if (e.pointerType === 'mouse') {
     mouse = Line.clamp((e.clientX / innerWidth - 0.5) * 2.6, -1, 1);
     mouseAt = performance.now();
@@ -351,7 +374,7 @@ const visual=typeof RenderInterpolation!=='undefined'&&typeof CFDWave!=='undefin
 function loop(now) {
   const dt = Math.min(0.1, (now - last) * 0.001);
   last = now;
-  if(el('c')?.dataset?.graphics==='context-lost'){
+  if(graphicsLost()){
     simAccumulator=0;
     if(playing)el('centerMsg').textContent='GRAPHICS PAUSED — WAIT FOR RECOVERY';
     else el('tag').textContent='Graphics paused. Reload if needed.';
@@ -398,6 +421,11 @@ document.addEventListener('visibilitychange', () => {
   last = performance.now();
   if (sound && document.hidden) volume.gain.setTargetAtTime(0, sound.ctx.currentTime, 0.02);
 });
+// Register before renderer construction so a pre-first-frame loss
+// also has an HTML escape route. Automatic restoration resumes in memory.
+el('btnGraphicsRecovery')&&(el('btnGraphicsRecovery').onclick=retryGraphics);
+el('c')?.addEventListener?.('webglcontextlost',()=>showGraphicsRecovery());
+el('c')?.addEventListener?.('webglcontextrestored',()=>hideGraphicsRecovery());
 if(!leavingHandoff&&!pausedHandoff)BreakView.create(el('c'))
   .then((draw) => {
     if(leavingHandoff)return;
@@ -414,6 +442,10 @@ if(!leavingHandoff&&!pausedHandoff)BreakView.create(el('c'))
   .catch((e) => {
     console.error(e);
     if(leavingHandoff)return;
+    if(!e.waveLoad){
+      showGraphicsRecovery('Graphics could not start. Restart this swell with the lighter renderer.');
+      return;
+    }
     if(handoff){
       if(SwellTransition.canRecover(handoff)&&retryWide())return;
       showLoadingHandoff(true);return;

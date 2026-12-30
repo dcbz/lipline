@@ -109,7 +109,7 @@ const CFDWave=(()=>{
   // Stream the decompressed archive one length-prefixed channel at a
   // time. Never materialize the entire ~107 MB uncompressed recording
   // alongside its decoded typed arrays on a phone.
-  async function decodeBundleStream(compressed){
+  async function decodeBundleStream(compressed,onProgress){
     const u=new Uint8Array(compressed,0,2);
     const gzip=u[0]===0x1f&&u[1]===0x8b;
     // Feed bounded views of the compressed archive instead of cloning
@@ -120,9 +120,9 @@ const CFDWave=(()=>{
       if(pos>=input.length){input=null;c.close();return;}
       const n=Math.min(input.length,pos+262144);c.enqueue(input.subarray(pos,n));pos=n;
     },cancel(){input=null;}});
-    return decodeBundleReadable(stream,gzip);
+    return decodeBundleReadable(stream,gzip,onProgress);
   }
-  async function decodeBundleReadable(stream,gzip=true){
+  async function decodeBundleReadable(stream,gzip=true,onProgress){
     if(gzip){if(typeof DecompressionStream==='undefined')throw Error('Missing gzip decoder');stream=stream.pipeThrough(new DecompressionStream('gzip'));}
     const reader=stream.getReader();let chunk=new Uint8Array(0),offset=0;
     async function read(n){
@@ -141,7 +141,7 @@ const CFDWave=(()=>{
       for(const f of manifest.frames){
         const input=[];for(let i=0;i<(spray?7:5);i++)input.push(await read(new DataView(await read(4)).getUint32(0,true)));
         const blocks=restoreBlocks(input,manifest,prior,magic);prior=blocks;frames.push(recordedFrame(f,blocks,unit,spray,true));
-        if(frames.length%4===0)await new Promise(resolve=>setTimeout(resolve,0));
+        if(frames.length%4===0||frames.length===manifest.frames.length){onProgress?.(frames.length,manifest.frames.length);await new Promise(resolve=>setTimeout(resolve,0));}
       }
       if(offset!==chunk.length||!(await reader.read()).done)throw Error('Unexpected streamed CFD trailing bytes');
       return prepare({...manifest,frames,kind:'cfd'});
@@ -250,7 +250,7 @@ const CFDWave=(()=>{
     try{
       // Decode the primary from the live response rather than keeping
       // a full compressed ArrayBuffer next to all decoded 3-D frames.
-      const primary=(async()=>{const r=await get(stem+'.cfd3.gz?v=codec1');return r.body?decodeBundleReadable(r.body,true):decodeBundleStream(await r.arrayBuffer());})();
+      const primary=(async()=>{const r=await get(stem+'.cfd3.gz?v=codec1');return r.body?decodeBundleReadable(r.body,true,options.onProgress):decodeBundleStream(await r.arrayBuffer(),options.onProgress);})();
       const [data,motion,look,normals]=await Promise.all([primary,optional(stem+'-motion.gz?v=cfd49'),optional(stem+'-look.gz?v=cfd49'),optional(stem+'-normals.gz?v=cfd52')]);
       if(options.required&&(!motion||!look||!normals))throw Error('Incomplete recorded wave');
       // Already uncompressed, attach directly without making another copy.

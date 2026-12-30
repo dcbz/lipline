@@ -35,3 +35,17 @@ for(const hdr of [true,false]){
  light.resize();assert.equal(step({dt:1/60,speed:11}).motionGain.value,0);
 }
 console.log('Depth-aware bounded motion blur resets and depth fallback passed');
+
+// Memory-constrained mobile startup should not allocate floating-point
+// render targets or compile the expensive full-screen motion shader.
+for(const safe of [false,true]){
+ const passes=[],renderer={capabilities:{isWebGL2:true},getContext:()=>({getExtension:()=>true}),getDrawingBufferSize:v=>v.set(480,854),setRenderTarget:t=>{renderer.target=t},render:s=>passes.push(s.children[0].material)};
+ const l=env.build(renderer,true,true,safe);l.resize();l.begin();
+ assert.equal(l.hdr,false);assert.equal(renderer.target.texture.type,THREE.UnsignedByteType);
+ assert.equal(!!renderer.target.depthTexture,!safe);
+ const cam=new THREE.PerspectiveCamera(62,480/854,.035,600);
+ l.finish(cam,{dt:1/60,speed:12});assert.equal(passes.length,safe?1:5);
+ const composite=passes.at(-1);assert.ok(!composite.fragmentShader.includes('oldClip=previousVP'));
+ l.finish(cam,{dt:1/60,speed:12});assert.equal(composite.uniforms.motionGain.value,0);
+}
+console.log('Lean mobile and one-pass safe recovery profiles passed');

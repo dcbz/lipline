@@ -920,26 +920,6 @@ const BreakView = (() => {
   }
   async function create(canvas) {
     const mobile = matchMedia('(pointer:coarse)').matches;
-    const renderer = new THREE.WebGLRenderer({
-      canvas,
-      antialias: !mobile,
-      powerPreference: 'high-performance',
-    });
-    THREE.ColorManagement.enabled = true;
-    renderer.outputEncoding = THREE.sRGBEncoding;
-    const scene = new THREE.Scene(),
-      camera = new THREE.PerspectiveCamera(60, 1, 0.035, 600);
-    scene.fog = new THREE.FogExp2(0xb4d4e6, 0.0018);
-    // Low-resolution prefiltered environment for the existing PBR maps.
-    // Keep direct solar lighting and the analytical sky authoritative.
-    try{if(renderer.capabilities.isWebGL2&&renderer.getContext().getExtension('EXT_color_buffer_float'))scene.environment=makeCoastalEnvironment(renderer).texture;}catch(e){console.warn('Ambient PBR fallback',e.message);}
-    scene.add(new THREE.HemisphereLight(0xfff4e6, 0x7baac1, 0.62));
-    const sun = new THREE.DirectionalLight(0xffe1b8, 1.48);
-    sun.position.set(6.2, 3.4, -7.6);
-    scene.add(sun);
-    const rim = new THREE.DirectionalLight(0xffdec0, 0.43);
-    rim.position.set(-4, 5, 3);
-    scene.add(rim);
     const options=new URLSearchParams(location.search);
     // The main game opens the tested single physical wedge. Explicit
     // legacy volume/swell options remain available for comparison.
@@ -953,11 +933,59 @@ const BreakView = (() => {
     const navRotation=wedgeSet&&memoryConstrained;
     const initialStem=explicitWedge?swellMode:waveMix||swellMode==='aframe'?'aframe':swellMode==='hollow'?'hollow':swellMode==='reef'?'reef':swellMode==='peak'?'peak':swellMode==='peel'?'peel':'bank';
     if(options.get('volume')==='cfd'&&options.get('big')==='1'&&typeof CFDWave!=='undefined')CFDWave.configureScale((initialStem==='hollow'||CFDWave.isWedgeRecording(initialStem))?2.4:longSwell?2.2:1.9);
-    const lighting=buildDaylight(renderer,mobile);
-    let volume=options.get('volume')==='cfd'&&typeof CFDWave!=='undefined'?await CFDWave.load(undefined,initialStem,{required:initialStem!=='aframe'&&CFDWave.isWedgeRecording(initialStem),timeout:memoryConstrained&&CFDWave.isWedgeRecording(initialStem)?120000:60000,compactStream:memoryConstrained}).catch(e=>{e.waveLoad=true;throw e;}):experimental&&options.get('volume')!=='shell'&&typeof UnifiedWave!=='undefined'?await UnifiedWave.load():experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
-    await coast(scene,{cfd:options.get('volume')==='cfd',wall:volume?.wall,shoreX:volume?.rampControl?.wideLanding?CFDWave.worldX(volume.bounds[1])+.55:undefined});
-    if(volume?.kind==='cfd'){CFDWave.activate(volume);if(CFDWave.scale>1.3&&typeof CFDFoam!=='undefined')CFDFoam.build(volume);await CFDWave.warmContacts(volume);}
+    // Do the large streamed decode and contact-index construction before
+    // allocating GPU render targets, PBR textures, PMREM or the rider rig.
+    // WebKit on phones shares a small memory budget for all of these.
+    const bootStage=(message)=>{canvas.dataset.loadStage=message;const tag=document.getElementById('tag');if(tag&&!document.getElementById('startOverlay')?.hidden)tag.textContent=message;};
+    bootStage('DOWNLOADING THE WAVE…');
+    let volume=options.get('volume')==='cfd'&&typeof CFDWave!=='undefined'?await CFDWave.load(undefined,initialStem,{required:initialStem!=='aframe'&&CFDWave.isWedgeRecording(initialStem),timeout:memoryConstrained&&CFDWave.isWedgeRecording(initialStem)?120000:60000,compactStream:memoryConstrained,onProgress:(done,count)=>bootStage(done===count?'PREPARING WAVE DETAIL…':'LOADING WAVE · '+Math.floor(done/count*100)+'%')}).catch(e=>{e.waveLoad=true;throw e;}):experimental&&options.get('volume')!=='shell'&&typeof UnifiedWave!=='undefined'?await UnifiedWave.load():experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
+    if(volume?.kind==='cfd'){bootStage('PREPARING WAVE PHYSICS…');CFDWave.activate(volume);if(CFDWave.scale>1.3&&typeof CFDFoam!=='undefined')CFDFoam.build(volume);await CFDWave.warmContacts(volume);}
     if(volume?.kind==='union')UnifiedWave.activate(volume);
+    // Let the decoder's temporary buffers be collected before WebGL
+    // initialization; a failed GPU boot selects a lean path next time.
+    await new Promise(resolve=>setTimeout(resolve,0));
+    bootStage('PREPARING GRAPHICS…');
+    const bootKey='lipline-gpu-boot-v86';let safe=options.get('gfx')==='safe',bootTracked=false;
+    if(memoryConstrained)try{
+      const previous=Number(sessionStorage.getItem(bootKey)||0);
+      if(previous>0&&Date.now()-previous<180000)safe=true;
+      sessionStorage.setItem(bootKey,String(Date.now()));bootTracked=true;
+    }catch{}
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: !mobile,
+      powerPreference: 'high-performance',
+    });
+    THREE.ColorManagement.enabled = true;
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    const scene = new THREE.Scene(),
+      camera = new THREE.PerspectiveCamera(60, 1, 0.035, 600);
+    scene.fog = new THREE.FogExp2(0xb4d4e6, 0.0018);
+    // Low-resolution prefiltered environment for the existing PBR maps.
+    // Keep direct solar lighting and the analytical sky authoritative.
+    try{if(!safe&&!memoryConstrained&&renderer.capabilities.isWebGL2&&renderer.getContext().getExtension('EXT_color_buffer_float'))scene.environment=makeCoastalEnvironment(renderer).texture;}catch(e){console.warn('Ambient PBR fallback',e.message);}
+    scene.add(new THREE.HemisphereLight(0xfff4e6, 0x7baac1, 0.62));
+    const sun = new THREE.DirectionalLight(0xffe1b8, 1.48);
+    sun.position.set(6.2, 3.4, -7.6);
+    scene.add(sun);
+    const rim = new THREE.DirectionalLight(0xffdec0, 0.43);
+    rim.position.set(-4, 5, 3);
+    scene.add(rim);
+
+    const lighting=buildDaylight(renderer,mobile,memoryConstrained,safe);
+    let contextLost=false;
+    canvas.addEventListener('webglcontextlost',e=>{
+      e.preventDefault();contextLost=true;canvas.dataset.graphics='context-lost';
+      // Three automatically recreates its GPU objects if restored; stop
+      // drawing rather than repeatedly submitting to a lost context.
+    });
+    canvas.addEventListener('webglcontextrestored',()=>{
+      contextLost=false;canvas.dataset.graphics=safe?'safe':memoryConstrained?'mobile':'full';lighting.resetMotion();resize();
+    });
+    canvas.dataset.graphics=safe?'safe':memoryConstrained?'mobile':'full';
+    bootStage('BUILDING THE COAST…');
+    await coast(scene,{cfd:options.get('volume')==='cfd',wall:volume?.wall,shoreX:volume?.rampControl?.wideLanding?CFDWave.worldX(volume.bounds[1])+.55:undefined});
+    bootStage('READY TO RIDE');
     let surface = buildWater(scene, mobile, volume);
     if(volume?.kind==='cfd')canvas.dataset.recording=volume.recording||volume.swell;
     const pose = buildSurfer(scene);
@@ -969,7 +997,7 @@ const BreakView = (() => {
     let renderQuality=1,slowTime=0,lastQualityChange=-10;
     function resize() {
       renderer.setPixelRatio(
-        Math.min(devicePixelRatio, Math.sqrt((mobile ? 850000 : 2550000)*renderQuality / (innerWidth * innerHeight))),
+        Math.min(devicePixelRatio, Math.sqrt((safe?300000:memoryConstrained?500000:2550000)*renderQuality / (innerWidth * innerHeight))),
       );
       renderer.setSize(innerWidth, innerHeight, false);
       camera.aspect = innerWidth / innerHeight;
@@ -998,6 +1026,7 @@ const BreakView = (() => {
       prefetch=CFDWave.fetchSwell(undefined,queuedStem,true,{signal:prefetchController.signal,timeout:25000}).catch(e=>{console.warn('Next swell unavailable',e);return null;});
     };
     const draw=(r, dt, menu) => {
+      if(contextLost)return;
       if(volume?.kind==='cfd'&&!r.sea.cfd)CFDWave.bindRide(r,volume);
       t += dt;
       // A sustained low frame rate feels like the rider is jumping
@@ -1090,6 +1119,7 @@ const BreakView = (() => {
         renderer.autoClear=true;
       }
       lighting.finish(camera,{dt,speed:Math.hypot(r.vx||0,r.vz||0),reset:snap||menu||r.wide||!!r.crash||!!r.groundLost});
+      if(bootTracked&&!renderer.getContext().isContextLost()){try{sessionStorage.removeItem(bootKey);}catch{}bootTracked=false;canvas.dataset.loadStage='PLAYABLE';}
       // Start the next compressed download after the first complete frame.
       if(canRotate()&&!prefetch)queue();
     };

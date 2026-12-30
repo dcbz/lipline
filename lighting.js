@@ -21,10 +21,10 @@ function makeCoastalEnvironment(renderer){
   const target=pmrem.fromEquirectangular(tex);tex.dispose();pmrem.dispose();
   return target;
 }
-function buildDaylight(renderer,mobile){
+function buildDaylight(renderer,mobile,conservative=false,safe=false){
   const gl=renderer.getContext(),webgl2=renderer.capabilities.isWebGL2;
-  const hdr=webgl2&&!!gl.getExtension('EXT_color_buffer_float');
-  const depth=webgl2||!!gl.getExtension('WEBGL_depth_texture');
+  const hdr=!conservative&&!safe&&webgl2&&!!gl.getExtension('EXT_color_buffer_float');
+  const depth=!safe&&(webgl2||!!gl.getExtension('WEBGL_depth_texture'));
   const opts={type:hdr?THREE.HalfFloatType:THREE.UnsignedByteType,minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,depthBuffer:true,stencilBuffer:false};
   const world=new THREE.WebGLRenderTarget(1,1,opts);
   world.texture.encoding=THREE.LinearEncoding;
@@ -104,7 +104,12 @@ function buildDaylight(renderer,mobile){
     void main(){
       vec3 c=texture2D(source,vUV).rgb;
       float z=texture2D(depthMap,vUV).r;
-      if(hasDepth>.5&&z<.99999){
+${conservative||safe?`      if(hasDepth>.5&&z<.99999){
+        float dist=linearDepth(z);
+        vec3 trans=exp(-vec3(.00115,.00165,.0025)*min(dist,300.));
+        c=c*trans+vec3(.54,.73,.91)*(1.-trans);
+      }
+`:`      if(hasDepth>.5&&z<.99999){
         float dist=linearDepth(z);
         vec3 worldPoint=unproject(vUV,z);
         vec3 ray=normalize(worldPoint-eyeWorld);
@@ -143,13 +148,13 @@ function buildDaylight(renderer,mobile){
         vec3 airLight=vec3(.43,.62,.82)*rayleigh+vec3(.31,.23,.13)*mie*.12;
         c=c*trans+airLight*(1.-trans);
       }
-      // Restrained edge antialiasing; preserve fine water and cliff detail.
+`}      // Restrained edge antialiasing; preserve fine water and cliff detail.
       vec3 n=texture2D(source,vUV+vec2(0.,pixel.y)).rgb,s=texture2D(source,vUV-vec2(0.,pixel.y)).rgb;
       vec3 e=texture2D(source,vUV+vec2(pixel.x,0.)).rgb,w=texture2D(source,vUV-vec2(pixel.x,0.)).rgb;
       vec3 lum=vec3(.299,.587,.114);
       float h=abs(dot(e-w,lum)),v=abs(dot(n-s,lum)),edge=smoothstep(.14,.65,max(h,v));
       c=mix(c,h>v?(e+w)*.5:(n+s)*.5,edge*.16);
-      c+=texture2D(bloom,vUV).rgb*strength+texture2D(rays,vUV).rgb;
+      ${safe?'':'c+=texture2D(bloom,vUV).rgb*strength+texture2D(rays,vUV).rgb;'}
       // Preserve the existing color grading and roll off only very bright
       // HDR values, avoiding a heavy tone mapping shift in the game.
       c=c/(1.+max(vec3(0.),c-1.)*.48);
@@ -165,7 +170,7 @@ function buildDaylight(renderer,mobile){
     resetMotion();renderer.getDrawingBufferSize(size);
     const width=Math.max(1,Math.round(size.x)),height=Math.max(1,Math.round(size.y));
     world.setSize(width,height);bw=Math.max(1,Math.ceil(width/(mobile?4:3)));bh=Math.max(1,Math.ceil(height/(mobile?4:3)));
-    bloomA.setSize(bw,bh);bloomB.setSize(bw,bh);ray.setSize(Math.max(1,Math.ceil(width/4)),Math.max(1,Math.ceil(height/4)));
+    if(!safe){bloomA.setSize(bw,bh);bloomB.setSize(bw,bh);ray.setSize(Math.max(1,Math.ceil(width/4)),Math.max(1,Math.ceil(height/4)));}
     threshold.uniforms.pixel.value.set(1/width,1/height);composite.uniforms.pixel.value.set(1/width,1/height);
     shafts.uniforms.aspect.value=width/height;
   }
@@ -180,12 +185,13 @@ function buildDaylight(renderer,mobile){
     const dt=frame.dt||0,stable=hasHistory&&!frame.reset&&dt>0&&dt<.075&&
       priorPosition.distanceTo(camera.position)<1.45&&priorForward.dot(forward)>.972;
     const speed=Math.max(0,frame.speed||0);
-    composite.uniforms.motionGain.value=stable&&depth?Math.min(1,Math.max(0,(speed-3)/7)) * Math.min(1,.028/dt):0;
+    composite.uniforms.motionGain.value=stable&&depth&&!conservative&&!safe?Math.min(1,Math.max(0,(speed-3)/7)) * Math.min(1,.028/dt):0;
     priorVP.copy(vp);priorPosition.copy(camera.position);priorForward.copy(forward);hasHistory=!frame.reset;
     v.copy(camera.position).addScaledVector(sunDirection,300).project(camera);
     const visibility=Math.max(0,Math.min(1,(forward.dot(sunDirection)-.19)/.38));
     shafts.uniforms.sunUV.value.set(v.x*.5+.5,v.y*.5+.5);
     shafts.uniforms.sunVisibility.value=Number.isFinite(v.x)&&Number.isFinite(v.y)?visibility:0;
+    if(safe){pass(composite,null);return;}
     pass(threshold,bloomA);
     blur.uniforms.source.value=bloomA.texture;blur.uniforms.stepUV.value.set(1.7/bw,0);pass(blur,bloomB);
     blur.uniforms.source.value=bloomB.texture;blur.uniforms.stepUV.value.set(0,1.7/bh);pass(blur,bloomA);

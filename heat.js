@@ -351,6 +351,12 @@ const visual=typeof RenderInterpolation!=='undefined'&&typeof CFDWave!=='undefin
 function loop(now) {
   const dt = Math.min(0.1, (now - last) * 0.001);
   last = now;
+  if(el('c')?.dataset?.graphics==='context-lost'){
+    simAccumulator=0;
+    if(playing)el('centerMsg').textContent='GRAPHICS PAUSED — WAIT FOR RECOVERY';
+    else el('tag').textContent='Graphics paused. Reload if needed.';
+    requestAnimationFrame(loop);return;
+  }
   if (playing&&!changingSwell) {
     controls();
     clock -= dt;

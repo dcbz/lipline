@@ -320,7 +320,19 @@ function hud(r) {
   if(!waveEnd&&!r.crash&&!r.air&&!r.flash&&r.phase==='ride'&&!r.cue)
     msg.textContent=r.inTube?(r.openBarrel===false?'EXIT CLOSING — DRIVE OUT':(touchHUD?'BARREL — PUMP UP / DOWN':'BARREL — PUMP W / S')):'HOLD LIP TO LOAD THE RAMP';
   if(touchHUD&&!waveEnd&&!r.crash&&!r.air&&!r.flash&&r.phase==='ride'){
-    if(input.lipHeld&&r.rampAssisting)msg.textContent='HOLD DOWN — RAMP AHEAD';
+    // The long wedge has a tested neutral GO → LIP line. Teach it at
+    // barrel entry, before the camera can see the exposed ramp. Don't ask
+    // for manual stick input on a line which needs neither a drag nor a tap.
+    // Preserve danger cues, post-air feedback and manual rail instructions.
+    const longLine=r.sea?.data?.sectionRunout&&r.sea.data.rampControl?.wideLanding;
+    const neutralLongLine=longLine&&!tg.active&&!r.manualPumpSeen&&!r.launchDiagnostics&&
+      !(r.danger>.05)&&!r.surfaceSpinning&&!input.steer;
+    if(neutralLongLine){
+      if(input.lipHeld)msg.textContent='HOLD GO + LIP — RAMP AHEAD';
+      else if(r.inTube&&r.openBarrel!==false)msg.textContent='BARREL — HOLD GO + LIP';
+      else if(!r.tube)msg.textContent='HOLD GO — ENTER BARREL';
+      else msg.textContent='HOLD GO — DRIVE OUT';
+    }else if(input.lipHeld&&r.rampAssisting)msg.textContent='HOLD DOWN — RAMP AHEAD';
     else if(/^(LIP ARMED|HOLD LIP|RAMP AHEAD|CARVE UP|CLOSEOUT RAMP)/.test(msg.textContent)&&!r.rampAssisting)msg.textContent=input.lipHeld?'PULL STICK DOWN':'HOLD LIP + PULL DOWN';
   }
   if(r.takeoffBuffered&&!r.crash&&!r.air)msg.textContent=r.phase==='ride'?'LIP BUFFERED — DRIVE OUT':'HOLD LIP — CATCHING WAVE';

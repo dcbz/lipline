@@ -227,13 +227,23 @@ function buildCFDWater(scene,mobile,data,shader){
        // massive crest behind it. Do not paint a constant green roof.
        float normalThickness=thickness*mix(1.,max(.28,abs(raw.y)),sheet);
        float sunPath=normalThickness/max(.36,abs(dot(raw,sun)));
-       vec3 transmission=exp(-vec3(1.85,.46,.35)*sunPath);
+       // Spectral Beer–Lambert extinction and single-scattering proxy.
+       // Suspended air increases scattering at a breaking crest, while
+       // the water preferentially absorbs longer red wavelengths.
+       float bubblesInWater=clamp(vSurf.x*.37,0.,.65);
+       vec3 absorb=vec3(1.35,.33,.21),scatter=vec3(.13,.25,.28)+bubblesInWater*vec3(.56,.58,.58);
+       vec3 extinction=absorb+scatter;
+       vec3 transmission=exp(-extinction*sunPath);
+       float mu=clamp(dot(eye,-sun),-1.,1.);
+       float g=.38;
+       float phaseHG=(1.-g*g)/pow(max(.12,1.+g*g-2.*g*mu),1.5);
+       vec3 inScatter=(scatter/extinction)*(1.-transmission)*(.33+.26*phaseHG);
        float upper=smoothstep(.50,3.35,p.y)*(.60+.40*wall);
-       float roofGlow=max(sheet*.94,upper*.91)*(.74+.26*lightThrough);
-       vec3 litSheet=vec3(.026,.29,.215)+transmission*vec3(.18,.64,.47);
-       water=mix(water,litSheet,roofGlow*.86);
+       float roofGlow=max(sheet*.94,upper*.82)*(.54+.46*lightThrough);
+       vec3 litSheet=vec3(.014,.105,.084)+transmission*vec3(.30,.80,.63)*(.43+.57*lightThrough)+inScatter*vec3(.60,.95,.88);
+       water=mix(water,litSheet,roofGlow*.87);
        float under=vPocket*(1.-max(sheet,upper));
-       water*=1.-under*.16;
+       water*=1.-under*.27;
        // Fine stretched highlights follow the overturning direction,
        // modulated by the measured foam and thickness fields.
        float silk=smoothstep(.38,.85,mid.x*.70+small.x*.30);
@@ -252,13 +262,53 @@ function buildCFDWater(scene,mobile,data,shader){
      .replace('float bubbles=mix(brush(fuv*31.+clump*.5),.5,1.-fineFade),grain=mix(brush(fuv*65.),.5,1.-fineFade);',
        'float bubbles=mix(mix(brush(fuv*31.+clump*.5),micro,sheet),.5,1.-fineFade),grain=mix(brush(fuv*65.),.5,1.-fineFade);')
      .replace('vec3 whitewater=mix(vec3(.34,.52,.61),vec3(.99,.995,1.),light);',
-       'vec3 whitewater=mix(vec3(.32,.46,.45),vec3(.99,.995,.98),light);');
+       'vec3 whitewater=mix(vec3(.27,.43,.46),vec3(.93,.97,.98),light);')
+     // Entrained air has a porous, cellular structure at the real foam
+     // edge. Strong foam remains white but the churn has blue shadowed
+     // bubble valleys instead of a smooth solid white sheet.
+     .replace('float pores=smoothstep(.55,.82,clump*.62+bubbles*.38);',
+       'float pores=smoothstep(.49,.79,clump*.55+bubbles*.45);')
+     .replace('foam*=1.-pores*.55*(1.-smoothstep(.66,1.21,froth));',
+       'foam*=1.-pores*(.63*(1.-smoothstep(.66,1.21,froth))+.18*nearFade);')
+     .replace('whitewater*=.84+.16*smoothstep(-.55,.85,norm.y);',
+       'float bubbleRelief=clamp(.64+.28*clump+.21*bubbles+.12*(grain-.5),.67,1.12);whitewater*=bubbleRelief*(.82+.18*smoothstep(-.55,.85,norm.y));')
+     // Broken highlight from the luminous opposing wall, plus resolved
+     // filaments. Keep narrow sun glints outside the barrel and avoid
+     // bright specular stripes in the dark air pocket.
+     .replace('water+=vec3(.034,.14,.10)*silk*taut;',
+       'water+=vec3(.034,.14,.10)*silk*taut;water*=1.+nearFade*(.27*(mid.x-.5)+.16*(small.x-.5))*(.55+.45*wall);')
+     .replace('vec3 reflectedLight=mix(skyReflection(reflected),interiorReflection,enclosure*.92);',
+       'vec3 reflectedLight=mix(skyReflection(reflected),interiorReflection,enclosure*.90);reflectedLight+=vec3(.035,.12,.10)*enclosure*nearFade*smoothstep(.49,.82,mid.x*.65+small.x*.35)*pow(1.-ndv,2.);');
+ }
+ // Sub-grid geometry, not a new wave model. The VOF mesh stays canonical
+ // for collision and the camera. Continuous normal displacement adds
+ // wind chop and wrinkled sheet silhouettes, with a hard centimetre cap.
+ if(smoothMotion&&optical&&long){
+   shader.vertexShader=shader.vertexShader
+     .replace('attribute vec3 motionPrev,motionNext;','uniform float time;attribute vec3 motionPrev,motionNext;')
+     .replace('n=normal;',`n=normal;
+       vec3 baseN=normalize(normal);
+       float contactFade=smoothstep(1.25,3.2,length(p-rider));
+       float lensFade=smoothstep(1.0,2.4,length(p-cameraPosition));
+       float depthFade=smoothstep(.09,.40,waterDepth);
+       float edgeFade=smoothstep(.18,.85,edge);
+       float wrinkleGain=contactFade*lensFade*depthFade*edgeFade;
+       // A 2–4 metre travelling ripple spectrum on the resolved mesh.
+       // Fine capillary scales remain in the filtered fragment normals.
+       vec3 k1=vec3(2.65,1.35,.78),k2=vec3(-.95,2.25,2.08),k3=vec3(3.8,-.65,1.42);
+       float r1=dot(k1,p)+time*2.1,r2=dot(k2,p)-time*1.55,r3=dot(k3,p)+time*2.8;
+       float a1=.025,a2=.013,a3=.007;
+       float wrinkle=(a1*sin(r1)+a2*sin(r2)+a3*sin(r3))*wrinkleGain;
+       p+=baseN*wrinkle;
+       vec3 gradient=wrinkleGain*(a1*cos(r1)*k1+a2*cos(r2)*k2+a3*cos(r3)*k3);
+       n=normalize(baseN-gradient+baseN*dot(baseN,gradient));`);
  }
  const railWake=makeRailWake(data,THREE);
  shader.uniforms.railTrace={value:railWake.texture};
  shader.uniforms.railTraceBounds={value:railWake.bounds};
  shader.fragmentShader=shader.fragmentShader
    .replace('uniform vec3 rider;','uniform vec3 rider;uniform sampler2D railTrace;uniform vec4 railTraceBounds;')
+   .replace('1.-exp(-.000041*d*d)','1.-exp(-.000012*d*d)')
    .replace('float froth=clamp(',`
      vec2 traceUV=(vec2(p.x,-p.z)-railTraceBounds.xy)*railTraceBounds.zw;
      float traceEdge=smoothstep(0.,.045,min(min(traceUV.x,traceUV.y),min(1.-traceUV.x,1.-traceUV.y)));

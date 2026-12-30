@@ -3,8 +3,8 @@
 // Each material supplies base color, roughness and a derivative-filtered
 // micro-height field to Three's standard PBR lighting path.
 function riderSurface(mat,kind){
-  mat.customProgramCacheKey=()=> 'lipline-wet-surface-4:'+kind;
-  const seaShade={value:0};mat.userData.seaShade=seaShade;
+  mat.customProgramCacheKey=()=> 'lipline-wet-surface-85:'+kind;
+  const seaShade={value:0};mat.userData.seaShade=seaShade;mat.envMapIntensity=kind==='slick'?.80:kind==='human'?.38:.53;
   const skinReady={value:0},skinSampler={value:null};
   if(kind==='human'){
     mat.userData.skinReady=skinReady;
@@ -127,7 +127,7 @@ function riderSurface(mat,kind){
       float fineHair=grSin(p.x*1120.+p.z*490.+4.*grNoise(p*53.));
       vec3 hair=vec3(.053,.028,.013)*(.67+.22*darkHair+.15*fineHair+.28*grain);
       diffuseColor.rgb=mix(mix(skin,cloth,suitMask),hair,hairMask);
-      gearRough=mix(mix(.54+.14*mottle-.24*droplet,.56+.12*grain-.06*neopreneFold,suitMask),.34+.13*grain,hairMask);
+      gearRough=mix(mix(.49+.14*mottle-.26*droplet-.10*seaShade,.56+.12*grain-.06*neopreneFold-.06*seaShade,suitMask),.34+.13*grain,hairMask);
       gearHeight=skinMask*(pores*.00011+droplet*.00065+.0008*scap-.00055*spine+cuff*.0015)+suitMask*(fabric*.00013+neopreneFold*.00055+seamAll*.0011+zipper*.001)+hairMask*(darkHair*.0008+fineHair*.00014);
     `;
     else if(kind==='deck')surface=`
@@ -157,6 +157,16 @@ function riderSurface(mat,kind){
       diffuseColor.rgb*=.76+.20*grain-.15*ribs;
       gearRough=.57+.16*grain;gearHeight=grain*.00023+ribs*.00065;
     `;
+    // Skin-only diffuse transmission approximation under the same
+    // world-space sun. Soft grazing red scattering, no painted red rims
+    // on shorts, eyes, hair or the leash cuff.
+    if(kind==='human')shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
+      vec3 skinSun=normalize((viewMatrix*vec4(.62,.34,-.76,0.)).xyz);
+      vec3 skinEye=normalize(vViewPosition);
+      float wrapScatter=pow(clamp(.68-dot(normal,skinSun),0.,1.),2.);
+      float forwardScatter=pow(max(0.,dot(skinEye,-skinSun)),3.);
+      float thinSkin=(.32+.68*smoothstep(.22,.40,abs(vRiderRest.x)))*skinMask*(1.-eyeMask)*(1.-cuff);
+      reflectedLight.directDiffuse+=diffuseColor.rgb*vec3(.42,.16,.085)*thinSkin*(.13*wrapScatter+.25*forwardScatter)*(1.-.48*seaShade);`);
     shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\n'+surface+'\ndiffuseColor.rgb*=mix(vec3(1.),vec3(.68,.91,.82),seaShade);')
       .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=clamp(gearRough,.20,.85);')
       .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\nnormal=grBump(-vViewPosition,normal,gearHeight);');

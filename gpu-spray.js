@@ -22,7 +22,7 @@ function buildGPUWaveSpray(scene,mobile){
     uniforms:{historyMap:{value:tex},time:{value:0},pixels:{value:800},originTime:{value:0},mistGain:{value:0}},
     vertexShader:`
       attribute vec4 particle;uniform sampler2D historyMap;uniform float time,pixels,originTime,mistGain;
-      varying float opacity,elongation,sparkle,mist,mistSeed;varying vec2 axis;
+      varying float opacity,elongation,sparkle,mist,mistSeed,backlight,lightPath;varying vec2 axis;
       float hash(float n){return fract(sin(n*127.1+13.7)*43758.5453);}
       void main(){
         float id=particle.x+.5;mistSeed=particle.w*37.+particle.y*11.;
@@ -34,7 +34,7 @@ function buildGPUWaveSpray(scene,mobile){
         vec4 em=texture2D(historyMap,vec2(id/512.,row));
         vec4 meta=texture2D(historyMap,vec2((id+256.)/512.,row));
         if(born<originTime||em.w<.05||age<0.){
-          gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=1.;opacity=0.;axis=vec2(0.,1.);elongation=1.;sparkle=0.;mist=0.;return;}
+          gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=1.;opacity=0.;axis=vec2(0.,1.);elongation=1.;sparkle=0.;mist=0.;backlight=0.;lightPath=0.;return;}
         float a=hash(particle.w*533.+cycle*1.27+id*.34);
         float b=hash(particle.y*457.+cycle*.83+id*.17);
         float c=hash(particle.z*317.+cycle*.45+id*.71);
@@ -44,7 +44,7 @@ function buildGPUWaveSpray(scene,mobile){
         float rad=mix(.0024,.020,pow(a,2.8))*(.8+.35*power);
         // A small subset of the *measured* energetic impact emitters
         // produce turbulent airborne mist, not a solid painted wall.
-        mist=mistGain*impact*step(.39,power)*step(.64,a);
+        mist=mistGain*impact*step(.37,power)*step(.58,a);
         float burst=impact*step(.78,b);
         rad+=burst*.019*c;rad=mix(rad,.14+.28*b*b,mist);
         vec3 v=vec3(.45+b*2.2,mix(.7+c*3.1,3.5+c*5.2,impact)*power,(a-.48)*2.65);
@@ -57,25 +57,32 @@ function buildGPUWaveSpray(scene,mobile){
         float drag=.65+min(3.,.018/max(.003,rad))+mist*2.0;
         float flight=(1.-exp(-drag*age))/drag;
         // Closed form solution of dv/dt=-drag*v+gravity.
-        vec3 gravity=vec3(0.,-9.81,0.);
+        vec3 gravity=vec3(0.,-9.81*(1.-.64*mist),0.); // net gravity plus turbulent air lift on mist
         vec3 world=start+v*flight+gravity*((age-flight)/drag);
         world+=mist*vec3(sin(age*6.+id)*.13,sin(age*4.+cycle)*.10,cos(age*5.+id)*.14)*age;
         vec3 velocity=v*exp(-drag*age)+gravity*flight;
+        // The same solar vector as the sky/wave, forward Mie scattering
+        // brightens fine airborne spray seen against the sun.
+        vec3 toEye=normalize(cameraPosition-world);
+        float mu=dot(toEye,-normalize(vec3(.62,.34,-.76)));
+        float g=.55;
+        backlight=clamp((1.-g*g)/pow(max(.10,1.+g*g-2.*g*mu),1.5)*.34,0.,1.35);
+        lightPath=length(cameraPosition-world);
         vec4 view=modelViewMatrix*vec4(world,1.);
         if(view.z>-.6||world.y<(mistGain>.5?em.y-mix(3.5,1.1,impact):-.8)){
-          gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=1.;opacity=0.;axis=vec2(0.,1.);elongation=1.;sparkle=0.;mist=0.;return;}
+          gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=1.;opacity=0.;axis=vec2(0.,1.);elongation=1.;sparkle=0.;mist=0.;backlight=0.;lightPath=0.;return;}
         gl_Position=projectionMatrix*view;
         vec3 mv=mat3(modelViewMatrix)*velocity;
         vec2 motion=mv.xy-mv.z*view.xy/view.z;
         axis=length(motion)>.1?normalize(motion):vec2(0.,1.);
-        elongation=1.+min(2.3,length(motion)*.135)*(1.-.40*mist);
+        elongation=1.+min(2.65,length(motion)*.18)*(1.-.65*mist);
         float diameter=rad*pixels/max(.6,-view.z);
         gl_PointSize=clamp(diameter*elongation,1.,mix(13.,${mobile?'40.':'58.'},mist));
         opacity=smoothstep(.05,.34,power)*smoothstep(.02,.09,age)*(1.-smoothstep(life*.63,life,age))*
           smoothstep(.8,2.7,-view.z)*min(1.,diameter*diameter)*(.68+.24*c);
         opacity*=mix(1.+.20*burst,.31*(1.-smoothstep(.22,.76,age)),mist);sparkle=step(.87,b)*(1.-mist);
       }`,
-    fragmentShader:`varying float opacity,elongation,sparkle,mist,mistSeed;varying vec2 axis;
+    fragmentShader:`varying float opacity,elongation,sparkle,mist,mistSeed,backlight,lightPath;varying vec2 axis;
       float salt(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
       float cloud(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(salt(i),salt(i+vec2(1,0)),f.x),mix(salt(i+vec2(0,1)),salt(i+1.),f.x),f.y);}
       void main(){
@@ -91,9 +98,15 @@ function buildGPUWaveSpray(scene,mobile){
         }
         if(core<.008)discard;
         float light=exp(-dot(q-vec2(-.10,.12),q-vec2(-.10,.12))*28.);
-        vec3 c=mix(vec3(.46,.71,.84),vec3(.99,1.06,1.08),.35+.65*light);
-        c+=vec3(.34,.26,.12)*sparkle*light; c=mix(c,vec3(.82,.90,.94)*(.86+.14*light),mist*.7);
-        gl_FragColor=vec4(pow(c,vec3(2.2)),opacity*core);
+        // Translucent cool droplet body, warmer specular rim and
+        // optically thin, forward-scattering fine mist. Avoid white discs.
+        float rim=exp(-pow((d-.31)*12.,2.))*light;
+        vec3 c=mix(vec3(.49,.69,.79),vec3(.91,.98,1.02),.24+.67*light);
+        c+=vec3(.34,.26,.12)*(sparkle*light+.38*rim);
+        c=mix(c,vec3(.84,.90,.93)*(.80+.20*light)+vec3(.17,.12,.07)*backlight,mist*.82);
+        c+=vec3(.15,.13,.09)*backlight*(.45+.55*light);
+        c=mix(c,vec3(.72,.82,.88),1.-exp(-lightPath*.0035));
+        gl_FragColor=vec4(pow(max(c,vec3(0.)),vec3(2.2)),opacity*core*(.88+.12*backlight));
       }`});
   const points=new THREE.Points(g,mat);points.frustumCulled=false;points.renderOrder=4;points.name='GPU wave particles';scene.add(points);
   let prev=null,lastTick=-1,originTime=0,clock=0;

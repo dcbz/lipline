@@ -13,9 +13,19 @@ function coast(scene,options={}) {
  }
  void main(){
  vec3 d=normalize(dir);
- vec3 c=mix(vec3(.77,.86,.92),vec3(.14,.39,.73),pow(clamp(d.y+.07,0.,1.),.49));
- float sunDot=max(0.,dot(d,normalize(vec3(.62,.34,-.76))));
- c+=vec3(.36,.23,.11)*pow(sunDot,23.)+vec3(.72,.49,.24)*pow(sunDot,280.)+vec3(3.1,2.5,1.65)*smoothstep(.99985,.99994,sunDot);
+ // Compact analytic atmosphere: longer low-altitude optical path,
+ // wavelength-selective Rayleigh scatter and a narrower Mie sun halo.
+ float altitude=max(.015,d.y+.035);
+ float airMass=1./(altitude+.14);
+ float sunDot=dot(d,normalize(vec3(.62,.34,-.76)));
+ float rayleigh=.75*(1.+sunDot*sunDot);
+ float g=.76,mie=(1.-g*g)/pow(max(.045,1.+g*g-2.*g*sunDot),1.5);
+ vec3 tau=vec3(.115,.24,.49)*airMass;
+ vec3 scattered=(1.-exp(-tau))*vec3(.46,.67,.94)*rayleigh;
+ vec3 horizon=vec3(.73,.83,.87)*(1.-exp(-airMass*.23));
+ vec3 c=mix(vec3(.22,.42,.67),horizon,smoothstep(1.6,5.6,airMass))+scattered*.43;
+ c+=vec3(.26,.18,.10)*mie*.075*(1.-exp(-airMass*.8));
+ c+=vec3(3.1,2.5,1.65)*smoothstep(.99985,.99994,sunDot);
  // Broad cumulus clusters, billowing sunlit edges and shadowed bases.
  vec2 p=d.xz/max(.10,d.y+.07)*vec2(1.18,1.36);
  vec2 wind=vec2(fbm(p*.72+3.),fbm(p*.69+61.))-.5;
@@ -113,7 +123,29 @@ function coast(scene,options={}) {
     }).catch(e=>console.warn('PBR fallback for '+id,e.message));
     pending.push(task);
   }
-  pbr(stone,'stone',.92);
+  // Wet porous surfaces: scan albedo/normal/roughness remain independent
+  // PBR channels; a height-based wetness layer darkens and smooths the
+  // splash zone. No texture duplication, extra downloads or geometry edits.
+  function wetCoast(material,amount,level){
+    material.customProgramCacheKey=()=> 'wet-coast-85:'+amount+':'+level;
+    material.onBeforeCompile=shader=>{
+      shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vCoastWorld;')
+        .replace('#include <begin_vertex>',`#include <begin_vertex>
+        vec4 coastPoint=vec4(transformed,1.);
+        #ifdef USE_INSTANCING
+          coastPoint=instanceMatrix*coastPoint;
+        #endif
+        vCoastWorld=(modelMatrix*coastPoint).xyz;`);
+      shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vCoastWorld;')
+        .replace('#include <color_fragment>',`#include <color_fragment>
+        float waterline=${level.toFixed(2)}+.20*sin(vCoastWorld.z*.38)+.11*sin(vCoastWorld.z*1.47+vCoastWorld.x*.8);
+        float wetness=${amount.toFixed(2)}*(1.-smoothstep(waterline-.25,waterline+.70,vCoastWorld.y));
+        diffuseColor.rgb*=mix(vec3(1.),vec3(.49,.57,.60),wetness);`)
+        .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,max(.20,roughnessFactor*.35),wetness);');
+    };
+    material.envMapIntensity=.72;
+  }
+  wetCoast(stone,.85,.30);pbr(stone,'stone',.92);
 
   // Break the repeating silhouette of rounded rocks/canopies so they
   // read as natural fractured shapes rather than plastic spheres.
@@ -335,6 +367,7 @@ function coast(scene,options={}) {
       '#include <map_fragment>\n diffuseColor.rgb = pow(max(diffuseColor.rgb, vec3(0.0)), vec3(0.73)) * vec3(1.10,1.015,0.93);');
   };
   cliffMaterial.customProgramCacheKey=()=> 'coastal-sandstone-warm-v2';
+  wetCoast(cliffMaterial,.80,.20);wetCoast(beachMaterial,.92,.14);
   pbr(cliffMaterial,'cliff',1.18);pbr(beachMaterial,'sand',.55);
   // Shoreline is x≈15 in the physics coordinate system. The incident
   // swell travels +x and z follows the beach, away from the cross-shore

@@ -15,3 +15,23 @@ for(const [mobile,hdr] of [[false,true],[true,true],[true,false]]){
  assert.ok(passes[3].shader.includes('texture2D(depthMap')&&passes[4].shader.includes('srgb'));
  console.log({mobile,hdr,depth:light.depth,scene:[world.width,world.height],bloom:passes[0].target.width,passes:passes.length});
 }
+
+// Motion blur must be actual camera reprojection and must reset on
+// start, resized surfaces, large camera movement, wipeout, and no depth.
+for(const hdr of [true,false]){
+ const passes=[],renderer={capabilities:{isWebGL2:hdr},getContext:()=>({getExtension:n=>hdr&&n==='EXT_color_buffer_float'}),getDrawingBufferSize:v=>v.set(390,844),setRenderTarget:t=>{renderer.target=t},render:s=>passes.push(s.children[0].material)};
+ const light=env.build(renderer,true),cam=new THREE.PerspectiveCamera(62,390/844,.035,600);
+ cam.position.set(0,1,2);cam.lookAt(0,1,-8);light.resize();
+ const step=frame=>{light.finish(cam,frame);return passes.at(-1).uniforms;};
+ assert.equal(step({dt:1/60,speed:11}).motionGain.value,0);
+ cam.position.z-=.1;cam.lookAt(0,1,-8);
+ const active=step({dt:1/60,speed:11});
+ assert.equal(active.motionGain.value,hdr?1:0);
+ assert.ok(active.maxBlurPx.value<=4);
+ assert.ok(active.inverseVP.value.elements.every(Number.isFinite));
+ assert.equal(step({dt:1/60,speed:11,reset:true}).motionGain.value,0);
+ assert.equal(step({dt:1/60,speed:11}).motionGain.value,0);
+ cam.position.z-=6;assert.equal(step({dt:1/60,speed:11}).motionGain.value,0);
+ light.resize();assert.equal(step({dt:1/60,speed:11}).motionGain.value,0);
+}
+console.log('Depth-aware bounded motion blur resets and depth fallback passed');

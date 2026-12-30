@@ -929,12 +929,15 @@ const BreakView = (() => {
     renderer.outputEncoding = THREE.sRGBEncoding;
     const scene = new THREE.Scene(),
       camera = new THREE.PerspectiveCamera(60, 1, 0.035, 600);
-    scene.fog = new THREE.FogExp2(0xb4d4e6, 0.0031);
-    scene.add(new THREE.HemisphereLight(0xfff4e6, 0x7baac1, 0.70));
+    scene.fog = new THREE.FogExp2(0xb4d4e6, 0.0018);
+    // Low-resolution prefiltered environment for the existing PBR maps.
+    // Keep direct solar lighting and the analytical sky authoritative.
+    try{if(renderer.capabilities.isWebGL2&&renderer.getContext().getExtension('EXT_color_buffer_float'))scene.environment=makeCoastalEnvironment(renderer).texture;}catch(e){console.warn('Ambient PBR fallback',e.message);}
+    scene.add(new THREE.HemisphereLight(0xfff4e6, 0x7baac1, 0.62));
     const sun = new THREE.DirectionalLight(0xffe1b8, 1.48);
     sun.position.set(6.2, 3.4, -7.6);
     scene.add(sun);
-    const rim = new THREE.DirectionalLight(0xffdec0, 0.51);
+    const rim = new THREE.DirectionalLight(0xffdec0, 0.43);
     rim.position.set(-4, 5, 3);
     scene.add(rim);
     const options=new URLSearchParams(location.search);
@@ -1086,7 +1089,7 @@ const BreakView = (() => {
         camera.layers.enable(0);
         renderer.autoClear=true;
       }
-      lighting.finish(camera);
+      lighting.finish(camera,{dt,speed:Math.hypot(r.vx||0,r.vz||0),reset:snap||menu||r.wide||!!r.crash||!!r.groundLost});
       // Start the next compressed download after the first complete frame.
       if(canRotate()&&!prefetch)queue();
     };

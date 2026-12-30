@@ -572,6 +572,31 @@ const CFDWave=(()=>{
       }
       return total;
     }
+    hasReachableShoulder(x,y,z,vx,vz){
+      if(!this.data.sectionRunout||this.finished(x,z))return false;
+      // Distinguish a local patch of foam from the final closeout.
+      // Search only a continuous, board-reachable lower-surface corridor
+      // in the recorded future water. Never alter board position/velocity.
+      const start=this.time,maxV=11.3*Math.sqrt(this.waveScale);
+      const initial=z,sz=Math.max(2.5,vz),horizons=[.28,.56,.84,1.12,1.40];
+      for(const goal of [-maxV,-maxV*.5,0,maxV*.5,maxV])for(const factor of [.68,1,1.18]){
+        let prev=y,ok=true;
+        for(const t of horizons){
+          if(start+t>this.data.frames.at(-1).time*TIME)break;
+          const xx=x+vx*t+(goal-vx)*Math.max(0,t-.18)*(1-Math.exp(-t*3))*.62,zz=initial+sz*factor*t;
+          if(outside(this.data,xx,zz)>.02||this.hitsBreakwall(xx,zz)){ok=false;break;}
+          const h=this.heightAt(xx,zz,t),ap=this.apertureAt(xx,zz,t);
+          // A sudden rising upper skin or a half-metre roof cannot be
+          // used as a shortcut through collapsing water.
+          if(h-prev>1.5||h-prev< -1.65||(ap>.07&&ap<.70)){ok=false;break;}
+          const f=frameAt(this.data,start+t),row=rowAt(this.data,f,zz),foam=foamAt(this.data,row,xx,zz);
+          const slope=(this.heightAt(xx+.26,zz,t)-this.heightAt(xx-.26,zz,t))/.52;
+          if(t>=.56&&foam<.37&&((ap<.30&&slope<-.23)||(ap>1.35&&this.forwardOpenAt(xx,zz,t))))return true;
+          prev=h;
+        }
+      }
+      return false;
+    }
     launchRamp(x,z){const w=this.sample(x,z),off=x-this.ridge(z);const slope=Math.max(0,-w.sx);
       const clear=this.aperture(x,z),side=clear<.30?clamp(slope*.9,0,2):0;
       return {height:side,side,end:this.terminalFoam(x,z)>.4?side:0,energy:clamp(slope*.6),peak:off};}

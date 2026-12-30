@@ -7,7 +7,8 @@ const expected={
  'aframe-107':'420476624dd34214b8efddbacd630a966edc2f4e4daae3ee2aba5fac1a3b8ab3',
  'aframe-1035':'c94a330c072e4e9b13455e7f42242e2c70943f907da7f96760223474fa5ef60e',
  'aframe-hi':'9f0cb1c25aedd63aeb0bb56dfe126746c876bbe702d751a3ec6b7b05d9c0994d',
- 'aframe-sidewash':'e872ca41efd99a479871b495dbbe2e590200ea82cb16b5c96ff8676207b2406a'
+ 'aframe-sidewash':'e872ca41efd99a479871b495dbbe2e590200ea82cb16b5c96ff8676207b2406a',
+ 'aframe-multi':'d319cb248e5f0ce6e1c8ec16aaddd67a948d62d8fcd6401a5c4bd29ccc5502cb'
 };
 let fault=null;
 global.fetch=async(url,{signal})=>{
@@ -41,6 +42,7 @@ async function verify(stem){
  // flow, mesh and contact-order digest for the new physical recording.
  const desktop=await C.load(undefined,'aframe-hi',{required:true,compactStream:false});await C.warmContacts(desktop);
  assert.equal(hash(desktop),expected['aframe-hi']);
+ const multi=await C.load(undefined,'aframe-multi',{required:true,compactStream:false});await C.warmContacts(multi);assert.equal(hash(multi),expected['aframe-multi']);
  for(const stem of Object.keys(expected))await verify(stem);
 
  for(const mode of [{name:'aframe-107-motion.gz',code:503},{name:'aframe-1035-look.gz',truncated:true},{name:'aframe-107-normals.gz',truncated:true},{name:'aframe-1035.cfd3.gz',truncated:true}]){

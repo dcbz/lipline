@@ -299,8 +299,25 @@
       const landedFoam=sea.data?.trackIncident&&r.rideTime>1.6&&!r.groundLost&&
         end>.26&&sea.lip(r.z).endFoam>.32&&sea.aperture(r.x,r.z)<.25&&
         Math.abs(r.y-sea.height(r.x,r.z))<.28&&r.vx>=-.35&&!r.lip;
-      if(!r.air&&!r.backflipRecovery&&(r.closeoutLanded||r.outerLanded||end>.63||landedFoam||(sea.cfd&&sea.finished(r.x,r.z))||r.rideTime>r.spot.length+2.4)){
+      const hardEnd=r.outerLanded||(sea.cfd&&sea.finished(r.x,r.z))||r.rideTime>r.spot.length+2.4;
+      const localEnd=r.closeoutLanded||end>.63||landedFoam;
+      let nextShoulder=false;
+      if(localEnd&&!hardEnd&&!r.air&&!r.backflipRecovery&&sea.data?.sectionRunout){
+        if(!r.sectionLookTime||r.t-r.sectionLookTime>.10){
+          r.sectionLookTime=r.t;r.sectionLook=sea.hasReachableShoulder(r.x,r.y,r.z,r.vx,r.vz);
+        }
+        nextShoulder=!!r.sectionLook;
+        if(nextShoulder)r.closeoutLanded=false;
+      }
+      if(!r.air&&!r.backflipRecovery&&(hardEnd||localEnd&&!nextShoulder)){
         r.outerLanding=!!r.outerLanded;
+        // The multi-section recording can finish on a genuinely unbroken
+        // diminishing shoulder rather than a closeout. Call that a clean
+        // runout, not an invented foam wall; an actual foamy lip still
+        // uses the ordinary closeout and wipeout states.
+        if(sea.cfd&&sea.data?.sectionRunout&&sea.finished(r.x,r.z)&&
+          sea.aperture(r.x,r.z)<.25&&sea.terminalFoam(r.x,r.z)<.30&&
+          Math.abs(r.y-sea.height(r.x,r.z))<.50)r.cleanExit=true;
         r.phase='wash';r.phaseTime=0;r.surfaceSpinning=false;r.surfaceAngle=0;r.airStyle=0;r.lip=0;r.inTube=false;
         runout(r,dt);return;
       }
@@ -1043,7 +1060,18 @@
       // The widened recording contains real landing water beyond the
       // previous shore edge. After a clean landing, retain the backward
       // recovery and run out on that surface, never clamp back to x=15.
-      if(!sea.data?.rampControl?.wideLanding||(!r.backflipRecovery&&!r.inTube&&sea.aperture(r.x,r.z)<.2&&Math.abs(r.y-sea.height(r.x,r.z))<.4)){
+      let continuing=false;
+      if(sea.data?.sectionRunout&&r.x<sea.shoreLimit()-.85){
+        const here=sea.sample(r.x,r.z);
+        // Do not end at the old small-wave shore plane when the actual
+        // recorded wider face is still steep and planing water is ahead.
+        // It is still an ordinary ride: contact, lip and wipeout tests run.
+        if(!r.sectionLookTime||r.t-r.sectionLookTime>.10){
+          r.sectionLookTime=r.t;r.sectionLook=sea.hasReachableShoulder(r.x,r.y,r.z,r.vx,r.vz);
+        }
+        continuing=!!r.sectionLook||here.sx<-.22&&sea.aperture(r.x,r.z)<.25&&sea.terminalFoam(r.x,r.z)<.38;
+      }
+      if(!continuing&&(!sea.data?.rampControl?.wideLanding||(!r.backflipRecovery&&!r.inTube&&sea.aperture(r.x,r.z)<.2&&Math.abs(r.y-sea.height(r.x,r.z))<.4))){
         r.phase='wash';r.phaseTime=0;r.closeoutLanded=true;
         if(sea.data?.rampControl?.wideLanding)r.cleanExit=sea.terminalFoam(r.x,r.z)<.3;
         return;

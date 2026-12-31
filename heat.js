@@ -45,7 +45,7 @@ function retryGraphics(){
   try{
     const canvas=el('c'),loaded=canvas?.dataset?.recording;
     const recording=loaded||handoff?.recording||SwellTransition.entryRecording(location.href);
-    const target=SwellTransition.graphicsRecoveryUrl(entryHref||location.href,recording,playing||pending||!!handoff);
+    const target=SwellTransition.graphicsRecoveryUrl(entryHref||location.href,recording,playing||pending||!!handoff,canvas?.dataset?.fallback==='1'||!!handoff?.single);
     if(target===location.href)location.reload();else location.replace(target);
     leavingHandoff=true;return true;
   }catch{
@@ -129,7 +129,7 @@ function start() {
   audioStart();
   if (!render) {
     pending = true;
-    el('tag').textContent = 'Loading the break…';
+    el('tag').textContent = el('c')?.dataset?.loadLabel||'Loading the break…';
     return;
   }
   // Retry resets scoring and controls in the already loaded swell.
@@ -197,7 +197,7 @@ function finish() {
     best = Math.max(points, Number(localStorage.getItem(name)) || 0);
     localStorage.setItem(name, best);
   } catch {}
-  el('tag').textContent = points.toLocaleString('en-US') + ' pts · Best ' + best.toLocaleString('en-US');
+  el('tag').textContent = points.toLocaleString('en-US') + ' pts · Best ' + best.toLocaleString('en-US')+(el('c')?.dataset?.fallback==='1'?' · Backup wedge':'');
   el('btnStart').querySelector('strong').textContent='Retry';
   el('btnStart').querySelector('span').textContent='40-second heat · repeat the break';
   el('hud').hidden = true;
@@ -430,12 +430,14 @@ if(!leavingHandoff&&!pausedHandoff)BreakView.create(el('c'))
   .then((draw) => {
     if(leavingHandoff)return;
     render = draw;
+    const backup=el('c')?.dataset?.fallback==='1';
+    if(el('waveStatus'))el('waveStatus').hidden=!backup;
     if(handoff)resumeHeat(handoff);
     else{
       // Remove the transient restart/recovery parameters after the
       // renderer has bound the correct recording, even in fallback.
       if(entryHref)try{history.replaceState(null,'',entryHref)}catch{}
-      if(pending)start();else el('tag').textContent='THE WEDGE';
+      if(pending)start();else el('tag').textContent=backup?'BACKUP WEDGE · Main swell unavailable. Refresh to try it again.':'THE WEDGE';
     }
     requestAnimationFrame(loop);
   })
@@ -445,6 +447,10 @@ if(!leavingHandoff&&!pausedHandoff)BreakView.create(el('c'))
     if(!e.waveLoad){
       showGraphicsRecovery('Graphics could not start. Restart this swell with the lighter renderer.');
       return;
+    }
+    if(el('c')?.dataset){
+      el('c').dataset.loadStage='WAVE LOAD FAILED';
+      el('c').dataset.loadLabel='Could not load the wedge.';
     }
     if(handoff){
       if(SwellTransition.canRecover(handoff)&&retryWide())return;

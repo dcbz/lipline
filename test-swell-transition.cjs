@@ -23,6 +23,13 @@ assert.equal(graphics.origin,'https://example.test');
 const menuRecovery=new URL(T.graphicsRecoveryUrl('https://example.test/lipline/?single=1','aframe-multi'));
 assert.equal(menuRecovery.searchParams.get('single'),'1');
 assert.equal(menuRecovery.searchParams.has('restart'),false);
+const safeBackup=new URL(T.graphicsRecoveryUrl('https://example.test/lipline/?v=main','aframe-107',true,true));
+assert.equal(safeBackup.searchParams.get('swell'),'aframe-107');
+assert.equal(safeBackup.searchParams.get('single'),'1');
+assert.equal(safeBackup.searchParams.get('gfx'),'safe');
+assert.equal(safeBackup.searchParams.get('restart'),'1');
+assert.equal(new URL(T.cleanEntry(safeBackup.href)).searchParams.get('gfx'),'safe');
+assert.equal(T.entryRecording(T.cleanEntry(safeBackup.href)),T.defaultRecording);
 
 (async()=>{
  const orig=global.fetch;let cancelled=0;

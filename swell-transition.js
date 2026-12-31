@@ -48,8 +48,11 @@ const SwellTransition=(()=>{
   }
   // Graphics recovery is distinct from a network/recording fallback:
   // restart the exact resident recording, not the canonical first wave.
-  function graphicsRecoveryUrl(href,recording,start=false){
+  function graphicsRecoveryUrl(href,recording,start=false,backup=false){
     const u=new URL(cleanEntry(href));
+    // Keep a backup's provenance through an exceptional GPU restart.
+    // Refresh still returns to the requested main recording, now safe.
+    if(backup&&recording===fallbackRecording){u.searchParams.set('gfx','safe');return recoveryUrl(u.href,start);}
     if(ids.includes(recording)){
       u.searchParams.set('volume','cfd');u.searchParams.set('big','1');u.searchParams.set('swell',recording);
     }

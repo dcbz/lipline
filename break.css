@@ -506,3 +506,17 @@ a {
   font-weight: 500;
   line-height: 1.45;
 }
+
+/* Only shown after an exceptional network fallback, never for the main ride. */
+#waveStatus {
+  position: fixed;
+  top: calc(var(--top) + 1.7 * var(--unit));
+  left: var(--left);
+  font: 700 clamp(10px, 1vw, 14px)/1.25 Arial, sans-serif;
+  letter-spacing: .03em;
+  padding: .35em .6em;
+  color: #ffe4ae;
+  background: #122d3dcf;
+  border: 1px solid #e1c18b70;
+  pointer-events: none;
+}

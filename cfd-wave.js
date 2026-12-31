@@ -210,7 +210,8 @@ const CFDWave=(()=>{
     if(options.signal?.aborted)controller.abort();
     else options.signal?.addEventListener('abort',abort,{once:true});
     const timer=setTimeout(abort,options.timeout??45000);
-    const get=async(path)=>{const r=await fetch(base+path,{signal:controller.signal});if(!r.ok)throw Error('Missing CFD asset '+path);return r.arrayBuffer();};
+    const total=1+Number(withMotion)+Number(stem==='hollow'||isWedgeRecording(stem))+Number(isWedgeRecording(stem));let downloaded=0;
+    const get=async(path)=>{const r=await fetch(base+path,{signal:controller.signal});if(!r.ok)throw Error('Missing CFD asset '+path);const bytes=await r.arrayBuffer();options.onStage?.('archives',++downloaded,total);return bytes;};
     const optional=async(path)=>{try{return await get(path);}catch(e){console.warn('CFD companion unavailable',e);return null;}};
     try{
       const [bytes,motion,look,normals]=await Promise.all([
@@ -238,21 +239,27 @@ const CFDWave=(()=>{
     if(options.signal?.aborted)abort();else options.signal?.addEventListener('abort',abort,{once:true});
     const timer=setTimeout(abort,options.timeout??45000);
     const get=async name=>{const r=await fetch(base+name,{signal:controller.signal});if(!r.ok){const error=new Error('Missing CFD asset '+name);if(name.includes('.cfd3.gz')&&r.status===404)error.code='CFD_COMPACT_MISSING';throw error;}return r;};
+    let primaryReady=false,detailReady=0;
+    const detailStatus=()=>{if(primaryReady&&detailReady<3)options.onStage?.('details',detailReady,3);};
     const optional=async name=>{try{
       const r=await get(name);
       // These companions are gzip archives, not HTTP Content-Encoding.
       // Stream directly into the final decoded buffers: avoid retaining
       // all three compressed downloads or copying them into Blob objects.
-      if(r.body&&typeof DecompressionStream!=='undefined')
-        return await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
-      return await unpack(await r.arrayBuffer());
+      const bytes=r.body&&typeof DecompressionStream!=='undefined'
+        ?await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+        :await unpack(await r.arrayBuffer());
+      detailReady++;detailStatus();return bytes;
     }catch(e){console.warn('CFD companion unavailable',e);return null;}};
     try{
       // Decode the primary from the live response rather than keeping
       // a full compressed ArrayBuffer next to all decoded 3-D frames.
-      const primary=(async()=>{const r=await get(stem+'.cfd3.gz?v=codec1');return r.body?decodeBundleReadable(r.body,true,options.onProgress):decodeBundleStream(await r.arrayBuffer(),options.onProgress);})();
+      const primary=(async()=>{const r=await get(stem+'.cfd3.gz?v=codec1');const data=await (r.body?decodeBundleReadable(r.body,true,options.onProgress):decodeBundleStream(await r.arrayBuffer(),options.onProgress));primaryReady=true;detailStatus();return data;})();
       const [data,motion,look,normals]=await Promise.all([primary,optional(stem+'-motion.gz?v=cfd49'),optional(stem+'-look.gz?v=cfd49'),optional(stem+'-normals.gz?v=cfd52')]);
       if(options.required&&(!motion||!look||!normals))throw Error('Incomplete recorded wave');
+      // All required files have arrived. From here the remaining work
+      // attaches decoded details locally rather than waiting for network.
+      options.onStage?.('prepare');
       // Already uncompressed, attach directly without making another copy.
       return await finishSwell(data,{stem,motion,look,normals});
     }finally{clearTimeout(timer);abort();options.signal?.removeEventListener('abort',abort);}
@@ -263,6 +270,7 @@ const CFDWave=(()=>{
     if(!data){
       const asset=await fetchSwell(base,stem,S>1.3,options);
       if(options.required&&(!asset.motion||!asset.look||!asset.normals))throw Error('Incomplete recorded wave');
+      options.onStage?.('prepare');
       data=await openSwell(asset);
     }
     if(options.required&&(!data.bakedFoam||data.frames.some(f=>!f.normals||!f.motionPrev||!f.motionNext)))throw Error('Incomplete decoded wave');

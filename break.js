@@ -936,9 +936,13 @@ const BreakView = (() => {
     // Do the large streamed decode and contact-index construction before
     // allocating GPU render targets, PBR textures, PMREM or the rider rig.
     // WebKit on phones shares a small memory budget for all of these.
-    const bootStage=(message)=>{canvas.dataset.loadStage=message;const tag=document.getElementById('tag');if(tag&&!document.getElementById('startOverlay')?.hidden)tag.textContent=message;};
+    // A temporary network-failure route is not the requested default.
+    // Deliberately selecting this recording with single=1 is not a fallback.
+    const backup=initialStem===SwellTransition.fallbackRecording&&options.get('single')==='1'&&options.has('entry');
+    canvas.dataset.fallback=backup?'1':'0';
+    const bootStage=(message)=>{canvas.dataset.loadStage=message;canvas.dataset.loadLabel=backup?'BACKUP WEDGE · '+message:message;const tag=document.getElementById('tag');if(tag&&!document.getElementById('startOverlay')?.hidden)tag.textContent=canvas.dataset.loadLabel;};
     bootStage('DOWNLOADING THE WAVE…');
-    let volume=options.get('volume')==='cfd'&&typeof CFDWave!=='undefined'?await CFDWave.load(undefined,initialStem,{required:initialStem!=='aframe'&&CFDWave.isWedgeRecording(initialStem),timeout:memoryConstrained&&CFDWave.isWedgeRecording(initialStem)?120000:60000,compactStream:memoryConstrained,onProgress:(done,count)=>bootStage(done===count?'PREPARING WAVE DETAIL…':'LOADING WAVE · '+Math.floor(done/count*100)+'%')}).catch(e=>{e.waveLoad=true;throw e;}):experimental&&options.get('volume')!=='shell'&&typeof UnifiedWave!=='undefined'?await UnifiedWave.load():experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
+    let volume=options.get('volume')==='cfd'&&typeof CFDWave!=='undefined'?await CFDWave.load(undefined,initialStem,{required:initialStem!=='aframe'&&CFDWave.isWedgeRecording(initialStem),timeout:memoryConstrained&&CFDWave.isWedgeRecording(initialStem)?120000:60000,compactStream:memoryConstrained,onProgress:(done,count)=>bootStage(done===count?'CHECKING WAVE DETAIL…':'LOADING WAVE · '+Math.floor(done/count*100)+'%'),onStage:(stage,done,count)=>bootStage(stage==='details'?'DOWNLOADING WAVE DETAIL · '+done+'/'+count:stage==='archives'?'DOWNLOADING WAVE FILES · '+done+'/'+count:'PREPARING WAVE DETAIL…')}).catch(e=>{e.waveLoad=true;throw e;}):experimental&&options.get('volume')!=='shell'&&typeof UnifiedWave!=='undefined'?await UnifiedWave.load():experimental&&typeof VolumeWave!=='undefined'?await VolumeWave.load():null;
     if(volume?.kind==='cfd'){bootStage('PREPARING WAVE PHYSICS…');CFDWave.activate(volume);if(CFDWave.scale>1.3&&typeof CFDFoam!=='undefined')CFDFoam.build(volume);await CFDWave.warmContacts(volume);}
     if(volume?.kind==='union')UnifiedWave.activate(volume);
     // Let the decoder's temporary buffers be collected before WebGL
@@ -1122,7 +1126,10 @@ const BreakView = (() => {
         renderer.autoClear=true;
       }
       lighting.finish(camera,{dt,speed:Math.hypot(r.vx||0,r.vz||0),reset:snap||menu||r.wide||!!r.crash||!!r.groundLost});
-      if(bootTracked&&!renderer.getContext().isContextLost()){try{sessionStorage.removeItem(bootKey);}catch{}bootTracked=false;canvas.dataset.loadStage='PLAYABLE';}
+      if((bootTracked||canvas.dataset.loadStage!=='PLAYABLE')&&!renderer.getContext().isContextLost()){
+        if(bootTracked)try{sessionStorage.removeItem(bootKey);}catch{}
+        bootTracked=false;canvas.dataset.loadStage='PLAYABLE';
+      }
       // Start the next compressed download after the first complete frame.
       if(canRotate()&&!prefetch)queue();
     };

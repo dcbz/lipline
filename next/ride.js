@@ -221,6 +221,10 @@
   }
   function step(r, c, dt) {
     const { sea } = r;
+    // The long multi-section recording was calibrated with greater
+    // planing drive than the reflected wedge. Keep its existing speed
+    // envelope as automatic trim, not a player-operated turbo.
+    if(c.trim&&!r.air&&!r.crash&&!c.dive)c={...c,up:true,boost:true};
     sea.advance(dt);
     r.t += dt;
     const award = (s, pts) => {

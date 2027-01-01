@@ -4,7 +4,7 @@ if(typeof navigator!=='undefined'&&navigator.maxTouchPoints>0)document.documentE
 const keys = new Set(),
   tg = { active: false, x: 0, y: 0, id: -1 },
   input = {};
-let goPointer=-1;
+let goPointer=-1, pumpStart=-1;
 let mouse = 0,
   mouseAt = -1000,
   lip = false, lipPointer = -1,
@@ -224,7 +224,7 @@ function resetControls() {
   simAccumulator = 0;
   keys.clear();
   tg.active = go = lip = legs = legsTap = false;
-  legsPointer = lipPointer = goPointer = -1;
+  legsPointer = lipPointer = goPointer = -1; pumpStart=-1;
   tg.id = -1;
   tg.x = tg.y = mouse = 0;
   el('joy').hidden = true;
@@ -252,7 +252,7 @@ addEventListener('pointerdown', (e) => {
   if (button) {
     button.setPointerCapture(e.pointerId);
     button.classList.add('dn');
-    if(button.id==='btnGo'){go=true;goPointer=e.pointerId;}
+    if(button.id==='btnGo'){go=true;goPointer=e.pointerId;if(state.phase==='ride'&&!state.air&&!state.crash)pumpStart=state.rideTime;}
     if (button.id === 'btnLip') {lip = true;lipPointer=e.pointerId;}
     if (button.id === 'btnLegs') {legs = legsTap = true; legsPointer=e.pointerId;}
     if (button.id === 'btnR') retryWave();
@@ -309,20 +309,38 @@ function controls() {
   const v=tg.active?axis(tg.y):0;
   input.railAnalog=tg.active?(v>0?-.90*v:-.50*v):null;
   input.downFace = down('KeyW', 'ArrowUp') || tg.y < -0.26;
-  input.up = input.downFace || go;
+  input.up = input.downFace || (go && (state.phase==='paddle'||state.phase==='drop'));
   input.back = down('KeyS', 'ArrowDown') || tg.y > 0.26;
-  input.boost = down('ShiftLeft', 'ShiftRight') || go;
+  input.boost = false;
+  // Preserve the longer recording's calibrated planing pace without
+  // requiring an accelerator button. Manual pump strokes replace it.
+  input.trim = !!state.sea?.data?.sectionRunout&&!state.air&&!state.crash;
   input.dive = keys.has('Space'); // a full down-stick must still climb, never duck-dive
   input.lip = lip;
   input.lipHeld = keys.has('KeyE') || lipPointer>=0;
   input.legs = legs || keys.has('KeyF');
   input.legsTap = legsTap;
+  // A physical rail pump, never a throttle: down the face, reload
+  // the inside rail, then trim. A short tap completes one stroke.
+  // Manual steering, an armed ramp, fins or an airborne rider wins.
+  const pumpAllowed=state.phase==='ride'&&!state.air&&!state.crash&&!state.lipQueue&&!state.lip&&!input.lip&&!input.lipHeld&&!input.legs&&!input.dive&&!input.downFace&&!input.back&&Math.abs(input.steer)<.14&&Math.abs(input.railAnalog||0)<.14;
+  if(!pumpAllowed)pumpStart=-1;
+  if(pumpAllowed&&pumpStart>=0){
+    let age=state.rideTime-pumpStart;
+    if(age>=.72&&go){pumpStart=state.rideTime;age=0;}
+    if(age<.72){
+      input.railAnalog=age<.28?.48:age<.58?-.62:0;
+      input.downFace=age<.28;
+      input.back=age>=.28&&age<.58;
+      input.up=false;input.trim=false; // pump energy is earned by the measured face work
+    }else pumpStart=-1;
+  }
 }
 function hud(r) {
   el('speed').textContent = Math.round((r.sea?.cfd?Math.hypot(r.vx,r.vz):r.speed) * 3.6);
   el('score').textContent = Math.floor(total + r.points).toLocaleString('en-US');
   el('timer').textContent = '00:' + String(Math.ceil(clock)).padStart(2, '0');
-  el('power').style.clipPath = 'inset(0 ' + (100 - 100 * r.boost) + '% 0 0)';
+  el('power').style.clipPath = 'inset(0 ' + (100 - 100 * Line.clamp((r.pumpEnergy||0)/1.4)) + '% 0 0)';
   const msg = el('centerMsg');
   const guide = el('joyGuide');
   if(guide){guide.hidden=tg.active||!!r.air||!!r.crash||r.phase==='wash'||!!waveEnd;
@@ -338,12 +356,16 @@ function hud(r) {
   lipButton.textContent=r.air&&r.airTrick==='invert'&&!r.invertReleased?'RELEASE':
     r.air&&r.airTrick==='roll'&&!r.trickDone?'ARS':
     r.air?(input.downFace?'ROLL':input.back?'BACKFLIP':input.steer<-.32?'FWD 360':input.steer>.32?'REV 360':'INVERT'):r.lip>0||r.lipQueue>0||input.lipHeld?'ARMED':'LIP';
-  el('btnGo').textContent=r.phase==='paddle'?'PADDLE':'GO';
+  const pumpButton=el('btnGo'),paddling=r.phase==='paddle'||r.phase==='drop';
+  pumpButton.textContent=paddling?'PADDLE':'PUMP';
+  pumpButton.setAttribute('aria-label',paddling?'Kick fins to catch the wave':'Pump down then up the face for speed');
+  pumpButton.hidden=!!r.air||!!r.crash||r.phase==='wash';
+  pumpButton.classList.toggle('ready',!paddling&&!!r.pumpFlash);
   // Give the player a stable, actionable instruction after dropping in.
   if(!waveEnd&&!r.crash&&!r.air&&!r.flash&&r.phase==='ride'&&!r.cue)
     msg.textContent=r.inTube?(r.openBarrel===false?'EXIT CLOSING — DRIVE OUT':(touchHUD?'BARREL — PUMP UP / DOWN':'BARREL — PUMP W / S')):'HOLD LIP TO LOAD THE RAMP';
   if(touchHUD&&!waveEnd&&!r.crash&&!r.air&&!r.flash&&r.phase==='ride'){
-    // The long wedge has a tested neutral GO → LIP line. Teach it at
+    // The long wedge has a tested neutral trim → LIP line. Teach it at
     // barrel entry, before the camera can see the exposed ramp. Don't ask
     // for manual stick input on a line which needs neither a drag nor a tap.
     // Preserve danger cues, post-air feedback and manual rail instructions.
@@ -351,14 +373,14 @@ function hud(r) {
     const neutralLongLine=longLine&&!tg.active&&!r.manualPumpSeen&&!r.launchDiagnostics&&
       !(r.danger>.05)&&!r.surfaceSpinning&&!input.steer;
     if(neutralLongLine){
-      if(input.lipHeld||r.lipQueue>0)msg.textContent=r.sea?.data?.sectionRunout?'HOLD GO + LIP — RAMP AHEAD':'LIP QUEUED — RIDE TO THE RAMP';
-      else if(r.inTube&&r.openBarrel!==false)msg.textContent=r.sea?.data?.sectionRunout?'BARREL — HOLD GO + LIP':'BARREL — TAP LIP FOR AIR';
-      else if(!r.tube)msg.textContent=r.sea?.data?.sectionRunout?'HOLD GO — ENTER BARREL':'PADDLE IN — TAP LIP ANYTIME';
-      else msg.textContent=r.sea?.data?.sectionRunout?'HOLD GO — DRIVE OUT':'DRIVE OUT — TAP LIP';
+      if(input.lipHeld||r.lipQueue>0)msg.textContent=r.sea?.data?.sectionRunout?'LIP QUEUED — RAMP AHEAD':'LIP QUEUED — RIDE TO THE RAMP';
+      else if(r.inTube&&r.openBarrel!==false)msg.textContent=r.sea?.data?.sectionRunout?'BARREL — TAP LIP FOR AIR':'BARREL — TAP LIP FOR AIR';
+      else if(!r.tube)msg.textContent=r.sea?.data?.sectionRunout?'RIDE THE BARREL':'PADDLE IN — TAP LIP ANYTIME';
+      else msg.textContent=r.sea?.data?.sectionRunout?'PUMP OR TAP LIP':'DRIVE OUT — TAP LIP';
     }else if(input.lipHeld&&r.rampAssisting)msg.textContent='HOLD DOWN — RAMP AHEAD';
     else if(/^(LIP ARMED|HOLD LIP|RAMP AHEAD|CARVE UP|CLOSEOUT RAMP)/.test(msg.textContent)&&!r.rampAssisting)msg.textContent=input.lipHeld?'PULL STICK DOWN':'HOLD LIP + PULL DOWN';
   }
-  if(r.lipQueue>0&&!r.lipQueueActive&&!r.crash&&!r.air&&!r.flash)msg.textContent=r.sea?.data?.sectionRunout?'LIP BUFFERED — HOLD GO':'LIP QUEUED — RIDE THE FACE';
+  if(r.lipQueue>0&&!r.lipQueueActive&&!r.crash&&!r.air&&!r.flash)msg.textContent=r.sea?.data?.sectionRunout?'LIP BUFFERED — RIDE THE FACE':'LIP QUEUED — RIDE THE FACE';
   if(!r.crash&&!r.air&&!r.flash&&!r.lipQueue&&!r.surfaceSpinning&&r.sea?.data?.rampControl?.wideLanding&&r.phase==='ride'&&r.rideTime<1.45&&Math.abs(r.carveEnergy)>.20&&!r.spinCooldown)msg.textContent='RELEASE + TAP FINS TO SPIN';
   if(r.takeoffBuffered&&!r.crash&&!r.air)msg.textContent=r.phase==='ride'?'LIP BUFFERED — DRIVE OUT':'HOLD LIP — CATCHING WAVE';
   const available=!r.crash&&(!r.phase||r.phase==='ride');
@@ -368,6 +390,7 @@ function hud(r) {
   legButton.classList.toggle('ready', available&&((r.air&&(!r.airTrick||r.airTrick==='roll'&&!r.trickDone))||(!r.air && !r.surfaceSpinning && !r.spinCooldown && Math.abs(r.carveEnergy)>((r.sea?.data?.trackIncident&&r.sea?.data?.rampControl?.wideLanding) ? .20 : .29))));
   legButton.classList.toggle('lifted',r.legs>.45);
   legButton.setAttribute('aria-pressed',String(r.legs>.45));
+  if(!r.air&&!r.crash&&!r.flash&&!r.lipQueue&&r.pumpFlash>.05&&r.phase==='ride')msg.textContent='PUMP — SPEED GAINED';
   if(changingSwell)msg.textContent='LOADING NEXT SWELL';
 }
 let last = 0, simAccumulator = 0;

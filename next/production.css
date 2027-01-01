@@ -2,3 +2,8 @@
 .edition + #tag{margin-top:.5em;}
 
 .buildNumber{font-size:9px;letter-spacing:.025em;vertical-align:super;color:#8af7e8;font-weight:700;}
+
+/* Actual earned rail-pump energy, not a nitro reserve. */
+#gauge {padding-left:2.3em;}
+.pumpLabel {position:absolute;left:.35em;top:.18em;font-size:.55em;letter-spacing:.05em;color:#e3fff9;transform:skewX(25deg);}
+#btnGo[hidden] {display:none!important;}

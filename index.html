@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no" />
     <meta name="theme-color" content="#072837" />
     <title>LIPLINE — Reflected Wedge</title>
-    <link rel="stylesheet" href="break.css?v=cfd88-loading" /><link rel="stylesheet" href="next/production.css?v=cfd89-reflection" />
+    <link rel="stylesheet" href="break.css?v=cfd88-loading" /><link rel="stylesheet" href="next/production.css?v=cfd90-pump" />
   </head>
   <body>
     <canvas id="c" aria-label="Bodyboard along the breakwall"></canvas>
@@ -13,32 +13,32 @@
     <main id="startOverlay">
       <div class="menu">
         <h1>LIPLINE</h1>
-        <p class="edition">BUILD 89 · REFLECTED WEDGE</p><p id="tag">THE WEDGE</p>
+        <p class="edition">BUILD 90 · RAIL PUMP</p><p id="tag">THE WEDGE</p>
         <nav aria-label="Start game">
           <button id="btnStart" data-spot="wedge"><strong>Ride the wedge</strong><span>40-second heat · repeat the break</span></button>
         </nav>
         <p class="pc">
           A / D or mouse: carve · W: paddle / drop · S: climb<br /><b>Pump W / S</b> down and up the face for speed.<br />
-          Hold E to load the ramp (S for manual climb) · E in air: invert · F: fins / roll · Shift: boost<br />
+          Hold E to load the ramp (S for manual climb) · E in air: invert · F: fins / roll<br />
           S + E: backflip · F then E/F: ARS<br />
           Carve + F: spin · R: retry wave · N: next swell · C: camera
         </p>
         <p class="phone">
           Drag left/right to carve · pull down to climb<br /><b>Pump up / down</b> to build speed through the barrel.<br />
-          <b>GO</b> paddle / drive · On the long wedge, tap <b>LIP</b> once to queue the actual ramp. GO is optional on the first swell.<br />
-          <b>LIP</b> loads the actual ramp · pull down to climb manually · carve then release and tap <b>FINS</b> to spin (easiest without GO) / roll<br />
+          <b>PADDLE</b> catches the wave · <b>PUMP</b> performs a down/up rail stroke. Hold to repeat, or use the stick.<br />
+          <b>LIP</b> loads the actual ramp · pull down to climb manually · carve then release and tap <b>FINS</b> to spin / roll<br />
           In air: Down + LIP: backflip · ROLL then ARS: combo<br />
           Tap ↻ to retry instantly · NEXT loads a different swell.
         </p>
       </div>
     </main>
     <div id="hud" hidden>
-      <div id="scoreboard"><span class="logo">LIPLINE <sup class="buildNumber">89</sup></span><i></i><span id="score">0</span></div>
+      <div id="scoreboard"><span class="logo">LIPLINE <sup class="buildNumber">90</sup></span><i></i><span id="score">0</span></div>
       <div id="waveStatus" hidden role="status" aria-label="Main swell unavailable. Refresh the page to try it again.">BACKUP WEDGE</div>
       <div id="timer" class="plate">00:40</div>
       <div id="velocity" class="plate"><span id="speed">32</span> KM/H</div>
-      <div id="gauge" aria-label="Boost">
-        <svg viewBox="0 0 60 76" aria-hidden="true"><path d="M39 4 L5 44 H26 L16 72 L56 30 H35 Z" /></svg>
+      <div id="gauge" aria-label="Pump energy">
+        <span class="pumpLabel" aria-hidden="true">PUMP</span>
         <div id="power"></div>
       </div>
       <div id="centerMsg"></div>
@@ -47,7 +47,7 @@
       <div class="phone">
         <div id="joyGuide" aria-hidden="true"><span>↑</span><span>CARVE</span><span>↓</span></div>
         <div id="joy" hidden><div id="knob"></div></div>
-        <button id="btnGo">GO</button><button id="btnLip">LIP</button>
+        <button id="btnGo" aria-label="Kick fins to catch the wave">PADDLE</button><button id="btnLip">LIP</button>
         <button id="btnR" aria-label="Retry current wave">↻</button>
         <button id="btnNext" aria-label="Load next swell">NEXT</button>
         <button id="btnCam" aria-label="Switch camera">◩</button>
@@ -63,7 +63,7 @@
     </div>
     <script src="three.min.js?v=cfd49"></script>
     <script src="ocean.js?v=cfd49"></script>
-    <script src="next/ride.js?v=cfd89-reflection"></script>
+    <script src="next/ride.js?v=cfd90-pump"></script>
     <script src="rider-human.js?v=cfd71"></script>
     <script src="next/surfer.js?v=slice2"></script>
     <script src="volume-wave.js?v=cfd49"></script>
@@ -79,6 +79,6 @@
     <script src="next/swell-transition.js?v=cfd89-reflection"></script>
     <script src="next/break.js?v=slice2"></script>
     <script src="render-state.js?v=cfd52"></script>
-    <script src="next/heat.js?v=cfd89-reflection"></script>
+    <script src="next/heat.js?v=cfd90-pump"></script>
   </body>
 </html>

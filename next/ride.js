@@ -145,7 +145,7 @@
       const pathRate=clamp((h2-support)/horizon*.65+(h1-support)/(horizon*.5)*.35,-7,10.5);
       const rate=r.supportRate??pathRate;
       r.supportRate=rate+(pathRate-rate)*Math.min(1,dt*12);
-      const spinContact=r.surfaceSpinning&&r.sea.data?.sectionRunout&&Math.abs(support-priorGround)<.15&&r.sea.aperture(r.x,r.z)>1.30;
+      const spinContact=r.surfaceSpinning&&r.sea.data?.rampControl?.wideLanding&&Math.abs(support-priorGround)<.15&&r.sea.aperture(r.x,r.z)>1.30;
       const desired=clamp(r.supportRate*(spinContact?.92:.65)+(surface-r.y-.04)*(spinContact?42:30),-8,11);
       const v=prev+clamp((desired-prev)*20,spinContact?-70:-55,spinContact?70:55)*dt;
       r.y+=clamp(v*dt,-.14,.14);r.boardVy=v;
@@ -233,6 +233,7 @@
     r.ramp = -1; r.rampType = '';r.rampApproach=false;
     if(r.crash){tumble(r,dt);return;}
     const accessible=sea.data?.sectionRunout&&sea.data?.trackIncident;
+    const spinAssist=accessible||!!(sea.data?.trackIncident&&sea.data?.rampControl?.wideLanding);
     // Retain a real player request until a physical opening is reached.
     // The button cannot launch a board before the actual lower-surface ramp.
     if(accessible&&!r.air){
@@ -245,6 +246,16 @@
         if(ready){c={...c,lip:!!c.lip||!r.lipQueueActive,lipHeld:true,back:true,railAnalog:Math.min(c.railAnalog??0,-.90)};r.lipQueueActive=true;}
         else{r.lip=0;c={...c,lip:false,lipHeld:false};r.lipQueueActive=false;}
       }else if(override||!r.lipQueue)r.lipQueueActive=false;
+    }
+    // The larger reflected wedge already has a measured shoulder route.
+    // Remember a short lip tap as a held rail request so mobile players
+    // need not keep two thumbs on the screen throughout the whole tube.
+    if(!accessible&&sea.data?.trackIncident&&sea.data?.rampControl?.wideLanding&&!r.air){
+      const cancel=c.dive||c.legsTap||c.legs||c.downFace||c.railAnalog>.22||c.steer>.55;
+      if(cancel)r.lipQueue=0;
+      else if(c.lip||c.lipHeld)r.lipQueue=5.0;
+      else r.lipQueue=Math.max(0,(r.lipQueue||0)-dt);
+      if(r.lipQueue>0&&!cancel&&!c.lipHeld)c={...c,lipHeld:true};
     }
     // The board must first catch the swell and settle onto the steepening
     // face. A player holding the controls while paddling should not arm
@@ -362,12 +373,12 @@
     const legEdge = !!c.legsTap || (pressed && !r.legHeld);
     r.legHeld = pressed;
     if (legEdge) r.legTap = .40;
-    if(accessible){if(legEdge)r.spinRequest=.72;else r.spinRequest=Math.max(0,(r.spinRequest||0)-dt);}
+    if(spinAssist){if(legEdge)r.spinRequest=.72;else r.spinRequest=Math.max(0,(r.spinRequest||0)-dt);}
     const lift = pressed || r.legTap > 0 || r.surfaceSpinning;
     r.legs += ((lift ? 1 : 0) - r.legs) * Math.min(1, dt * 14);
     if (!r.air) {
       const backwardRecovery=r.backflipRecovery>0;
-      const drive = c.up && !c.dive&&!(accessible&&r.surfaceSpinning),
+      const drive = c.up && !c.dive&&!(spinAssist&&r.surfaceSpinning),
         boost = drive && c.boost && r.boost > 0.005;
       r.boost = clamp(r.boost + dt * (boost ? -0.29 : c.boost ? 0 : 0.13));
       // Rail control is in the moving wave's coordinate system. The thumb
@@ -385,15 +396,15 @@
         requested=-Math.max(-requested,.90*clamp((-requested-.25)/.34));
       // Grounded fins and loaded rails build angular momentum. Lifting
       // the legs reduces the resisting moment from the fins.
-      if (!r.surfaceSpinning && (r.legs < .55||accessible&&r.spinRequest>0&&Math.abs(requested)>.22))
+      if (!r.surfaceSpinning && (r.legs < .55||spinAssist&&r.spinRequest>0&&Math.abs(requested)>.22))
         r.carveEnergy += (requested - r.carveEnergy) * Math.min(1, dt * (Math.abs(requested) > .15 ? 5.8 : 3.0));
-      if ((legEdge||accessible&&r.spinRequest>0) && !r.surfaceSpinning && !r.spinCooldown && r.speed > 5.8 &&
-          Math.abs(r.carveEnergy) > (accessible?.20:.29) && off > (accessible?-.1:1.0) && off < (accessible?9.2*ds:9.2) && r.duck < .25) {
+      if ((legEdge||spinAssist&&r.spinRequest>0) && !r.surfaceSpinning && !r.spinCooldown && r.speed > 5.8 &&
+          Math.abs(r.carveEnergy) > (spinAssist?.20:.29) && off > (spinAssist?-.1:1.0) && off < (spinAssist?9.2*ds:9.2) && r.duck < .25) {
         r.surfaceSpinning = true;
         r.spinDirection = Math.sign(r.carveEnergy);
         r.surfaceAngle = 0;
-        r.surfaceOmega = r.spinDirection * ((accessible?7.2:5.9) + Math.abs(r.carveEnergy) * (accessible?2.4:2.0) + .07 * (r.speed - 8));
-        if(accessible)r.spinRequest=0;
+        r.surfaceOmega = r.spinDirection * ((spinAssist?7.2:5.9) + Math.abs(r.carveEnergy) * (spinAssist?2.4:2.0) + .07 * (r.speed - 8));
+        if(spinAssist)r.spinRequest=0;
         r.carveEnergy = 0;
         r.legTap = .4;
       }
@@ -493,7 +504,7 @@
         }else if(r.lip>0)railFloor=Math.max(.40,lipLine-.58);
       }
       r.lineTarget=clamp(r.lineTarget+intent*railRate*dt,railFloor,10.3*ds);
-      if(accessible&&r.surfaceSpinning){
+      if(spinAssist&&r.surfaceSpinning){
         // A tucked board continues sliding along the real lower face.
         // Give it finite rail traction instead of freezing a stale crest offset.
         r.lineTarget+=clamp(sea.preferredLine(r.z)-r.lineTarget,-3.0*vs*dt,3.0*vs*dt);
@@ -512,7 +523,7 @@
       // reflection. Capture that energy into down-line speed before the peak.
       const ahead=sea.sample(r.x+r.vx*.12,r.z+Math.max(0,r.vz)*.17);
       const currentZ=sea.data?.wall?sea.sidewashAt?.(r.x,r.z,r.vx,r.vz)??0:0;
-      const positiveFlow=accessible&&(r.surfaceSpinning||r.spinRequest>0)?Math.max(0,currentZ):Math.max(0,water.sideUz,ahead.sideUz);
+      const positiveFlow=spinAssist&&(r.surfaceSpinning||r.spinRequest>0)?Math.max(0,currentZ):Math.max(0,water.sideUz,ahead.sideUz);
       const carried=clamp(currentZ/2.2)*(1-r.cutback)*clamp((-water.sx+.38)/.52);
       r.sidewashCarry=(r.sidewashCarry||0)+(carried-(r.sidewashCarry||0))*Math.min(1,dt*5);
       const reflect=Math.max(water.rebound,ahead.rebound);
@@ -543,8 +554,8 @@
       }
       const pumpAssist=sea.data?.trackIncident?clamp((r.pumpEnergy||0)/1.4):0;
       targetSpeed+=pumpAssist*4.5*(1-r.cutback);
-      if(accessible&&r.surfaceSpinning)targetSpeed-=.65;
-      if(accessible&&r.spinRequest>0)targetSpeed-=.4;
+      if(spinAssist&&r.surfaceSpinning)targetSpeed-=.65;
+      if(spinAssist&&r.spinRequest>0)targetSpeed-=.4;
       // Different physical swell recordings carry their own measured
       // approach calibration. The proven default has no override.
       const rampControl=sea.data?.rampControl;
@@ -751,7 +762,7 @@
           desiredVx+=(best-desiredVx)*clamp(rampControl.railSafety,0,.95);
         }
       }
-      if(accessible&&!r.lipQueue&&!r.lip&&!c.dive&&!r.dryShoulderReady&&r.inTube&&(r.surfaceSpinning||r.tube>.28&&Math.abs(requested)<.15)){
+      if((spinAssist&&r.surfaceSpinning||accessible&&r.tube>.28&&Math.abs(requested)<.15)&&!r.lipQueue&&!r.lip&&!c.dive&&!r.dryShoulderReady&&r.inTube){
         const q=sea.rampGuideAt?.(sea.time-dt);
         if(q&&Math.hypot(q[1]-r.x,q[2]-r.z)<15){
           const strength=r.surfaceSpinning?.90:.84;
@@ -760,7 +771,7 @@
           r.vz+=clamp((q[2]-r.z)*30+(q[4]-r.vz)*4,-32,32)*strength*dt;
         }
       }
-      if(accessible&&!c.dive&&(r.inTube||guardedClimb||r.surfaceSpinning)&&(!r.lip||guardedClimb)){
+      if((accessible||spinAssist&&r.surfaceSpinning)&&!c.dive&&(r.inTube||guardedClimb||r.surfaceSpinning)&&(!r.lip||guardedClimb)){
         const h=.16,px=r.x+(r.vx*.45+desiredVx*.55)*h,pz=r.z+r.vz*h;
         const risk=(vx)=>{
           let cost=0,old=r.y;
@@ -791,7 +802,7 @@
       // A loaded rail retains lateral authority for a short time after
       // a pump, letting a rider trim out without holding the LIP button.
       const pumpRail=pumpAssist>.08&&!r.pumpEscaped&&r.tube>.5?pumpAssist*.73:0;
-      const authority=(10+90*clamp(Math.max(Math.abs(intent),pumpRail,accessible&&r.surfaceSpinning?.38:0)/.80))*vs;
+      const authority=(10+90*clamp(Math.max(Math.abs(intent),pumpRail,spinAssist&&r.surfaceSpinning?.38:0)/.80))*vs;
       const ax=sea.cfd?clamp(rawAx,-authority,authority):rawAx;
       r.vx = clamp(r.vx + ax * dt, -10.0, sea.cfd?11.3*vs:7.3);
       if(backwardRecovery){

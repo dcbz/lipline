@@ -73,7 +73,7 @@ function buildCFDWater(scene,mobile,data,shader){
  // toward the neighbouring measured surface by a bounded local normal
  // displacement. Tracked waves also interpolate the continuous lower
  // contact interface; retain the measured motion beside the rider.
- const smoothMotion=!!data.frames[0].motionPrev, optical=!!data.frames[0].foamMap,long=data.bounds[3]>11;
+ const smoothMotion=!!data.frames[0].motionPrev, optical=!!data.frames[0].foamMap,long=data.bounds[3]>11, measuredFlow=!!(data.trackIncident&&smoothMotion&&optical);
  if(smoothMotion){
    shader.extensions.derivatives=true;
    shader.uniforms.frameMotion={value:0};shader.uniforms.motionScale={value:CFDWave.scale*.001};
@@ -93,6 +93,22 @@ function buildCFDWater(scene,mobile,data,shader){
      .replace('float rough=.085+.13*small.x;', 'float rough=.145+.12*small.x+.07*(1.-nearFade);')
      .replace('0.,1.6);','0.,.95);')
      .replace('vec2 flow2=uv2+warp*(.46+.37*current.b);','vec2 warp2=vec2(brush(uv2*vec2(.44,.31)),brush(uv2*vec2(.37,.47)+19.))-0.5;vec2 flow2=uv2+warp2*(.46+.37*current.b);');
+ }
+ // Recorded velocity has three signed components. In physical mode
+ // encode XYZ (rather than a preclassified sidewash value), and derive
+ // the direction gate after temporal interpolation. The 2D lower-skin
+ // current describes the water; the roof uses measured mesh motion.
+ if(measuredFlow){
+   shader.uniforms.surfaceFrameSeconds={value:(data.step||.0625)*CFDWave.timeScale};
+   shader.vertexShader=shader.vertexShader
+      .replace('attribute vec3 motionPrev,motionNext;','attribute vec3 motionPrev,motionNext;varying vec3 vSurfaceVelocity;uniform float surfaceFrameSeconds;')
+      .replace('float edge=min(min(position.x-motionBounds.x','vSurfaceVelocity=(motionNext-motionPrev)*vec3(motionScale,motionScale,-motionScale)/max(.035,2.*surfaceFrameSeconds);float edge=min(min(position.x-motionBounds.x');
+   shader.fragmentShader=shader.fragmentShader
+      .replace('uniform sampler2D flowMap,flowNeighbour;','varying vec3 vSurfaceVelocity;uniform sampler2D flowMap,flowNeighbour;')
+      .replace('vec2 velocity=(current.rg-.5)*12.;',
+        'vec2 velocity=(current.rg-.5)*24.;float verticalVelocity=(current.b-.5)*24.;float downline=max(0.,velocity.y);current.b=clamp(downline*smoothstep(.12,.91,downline/(abs(velocity.x)+.30))/'+(3*CFDWave.timeScale).toFixed(6)+',0.,1.);')
+      .replace('vec2 advection=velocity+vec2(.32+vSurf.y*1.38,.16);','vec2 advection=velocity;')
+      .replace('advection=clamp(advection,vec2(-4.),vec2(5.));','advection=clamp(advection,vec2(-8.),vec2(8.));');
  }
  // Actual lip thickness drives sunlight transmission. A clean thick
  // wave is blue, the thinning ceiling glows turquoise, and whitewater
@@ -180,6 +196,29 @@ function buildCFDWater(scene,mobile,data,shader){
    // The original foam shader uses the flow variables later; restore
    // only the world-based coordinate for that separate visual channel.
    shader.fragmentShader=shader.fragmentShader.replace('vec3 sun=normalize','vec2 uv=vec2(p.x+.25*p.y,-p.z)-velocity*phase*.8;vec2 uv2=vec2(p.x+.25*p.y,-p.z)-velocity*phase2*.8+vec2(.48,.36);vec3 sun=normalize');
+ }
+ // No invented shoreward/downward sweep across the face. Displace
+ // ripples along the actual signed flow, and blend the moving roof's
+ // measured *normal* velocity into the upper-skin transport. Keep the
+ // noise coordinates fixed-metric so oblique sidewash cannot pinch a seam.
+ if(measuredFlow){
+   shader.fragmentShader=shader.fragmentShader
+     .replace('vec3 drift=vec3(advection.x,-.25-vSurf.y*.58,-advection.y);',`
+       vec3 fluid=vec3(velocity.x,verticalVelocity,-velocity.y);
+       vec3 tangentFlow=fluid-raw*dot(fluid,raw);
+       float roofMotion=smoothstep(.17,.82,vInner);
+       vec3 drift=mix(fluid,tangentFlow+raw*clamp(dot(vSurfaceVelocity,raw),-8.,8.),roofMotion);
+       drift=clamp(drift,vec3(-8.),vec3(8.));
+     `)
+     .replace('vec3 wide=vec3(w.x,w.yz),mid=vec3(m.x,m.yz),small=vec3(s.x,s.yz);',`
+       // Directional streaks are filtered over a short local distance,
+       // never a rotation of absolute world coordinates.
+       float aligned=smoothstep(.10,.65,current.b)*nearFade;
+       vec3 flowDir=normalize(tangentFlow+vec3(.0001,0.,.0001));
+       vec4 alongFlow=mix(volumeGrad((q1-.46*flowDir)*2.12*axis),volumeGrad((q2-.46*flowDir)*2.12*axis),blendFlow);
+       m=mix(m,.5*(m+alongFlow),aligned*.82);
+       vec3 wide=vec3(w.x,w.yz),mid=vec3(m.x,m.yz),small=vec3(s.x,s.yz);
+     `);
  }
  // The sunlit wedge has a luminous blue-green face, with the
  // reflected sky, cross-flow ripples and real entrained air kept distinct.
@@ -376,14 +415,14 @@ function buildCFDWater(scene,mobile,data,shader){
       const z=optical?0:CFDWave.worldZ(v.z+j*v.step),row=optical?null:CFDWave.fieldRow(data,frame,z);
       for(let i=0;i<v.nx;i++){
        const index=j*v.nx+i,q=index*4,k=index*5,x=optical?0:CFDWave.worldX(v.x+i*v.step);
-       buf[q]=Math.round(255*clamp(.5+v.values[k+1]*.001*CFDWave.timeScale/12));
-       buf[q+1]=Math.round(255*clamp(.5+v.values[k+3]*.001*CFDWave.timeScale/12));
+       buf[q]=Math.round(255*clamp(.5+v.values[k+1]*.001*CFDWave.timeScale/(measuredFlow?24:12)));
+       buf[q+1]=Math.round(255*clamp(.5+v.values[k+3]*.001*CFDWave.timeScale/(measuredFlow?24:12)));
        // The directional streak channel is the same forward component
        // used for rider carry, not every velocity in the shoreward surge.
        // Keep RG signed flow untouched; B now emphasizes oblique +Z flow.
        const ux=v.values[k+1]*.001*CFDWave.timeScale,uz=v.values[k+3]*.001*CFDWave.timeScale;
        const side=clamp((uz/(Math.abs(ux)+.30)-.12)/.79);
-       buf[q+2]=Math.round(255*clamp(Math.max(0,uz)*side*side*(3-2*side)/(3*CFDWave.timeScale)));
+       buf[q+2]=Math.round(255*clamp(measuredFlow?.5+v.values[k+2]*.001*CFDWave.timeScale/24:Math.max(0,uz)*side*side*(3-2*side)/(3*CFDWave.timeScale)));
        buf[q+3]=optical?(frame.foamMap?.[index]||0):Math.round(255*clamp(CFDWave.foamAt(data,row,x,z)));
       }
     }

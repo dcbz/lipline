@@ -4,9 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no" />
     <meta name="theme-color" content="#072837" />
-    <title>LIPLINE — Production Slice</title>
+    <title>LIPLINE — Reflected Wedge</title>
     <base href="../" />
-    <link rel="stylesheet" href="break.css?v=cfd88-loading" /><link rel="stylesheet" href="next/production.css?v=slice1" />
+    <link rel="stylesheet" href="break.css?v=cfd88-loading" /><link rel="stylesheet" href="next/production.css?v=cfd89-reflection" />
   </head>
   <body>
     <canvas id="c" aria-label="Bodyboard along the breakwall"></canvas>
@@ -14,7 +14,7 @@
     <main id="startOverlay">
       <div class="menu">
         <h1>LIPLINE</h1>
-        <p class="edition">PRODUCTION SLICE · RAIL CONTROL</p><p id="tag">THE WEDGE</p>
+        <p class="edition">BUILD 89 · REFLECTED WEDGE</p><p id="tag">THE WEDGE</p>
         <nav aria-label="Start game">
           <button id="btnStart" data-spot="wedge"><strong>Ride the wedge</strong><span>40-second heat · repeat the break</span></button>
         </nav>
@@ -26,15 +26,15 @@
         </p>
         <p class="phone">
           Drag left/right to carve · pull down to climb<br /><b>Pump up / down</b> to build speed through the barrel.<br />
-          <b>GO</b> paddle / drive · On the long wedge, hold GO and tap or hold <b>LIP</b> early to queue the ramp.<br />
-          <b>LIP</b> loads the ramp · pull down to climb manually · carve then release and tap <b>FINS</b> to spin (easiest without GO) / roll<br />
+          <b>GO</b> paddle / drive · On the long wedge, tap <b>LIP</b> once to queue the actual ramp. GO is optional on the first swell.<br />
+          <b>LIP</b> loads the actual ramp · pull down to climb manually · carve then release and tap <b>FINS</b> to spin (easiest without GO) / roll<br />
           In air: Down + LIP: backflip · ROLL then ARS: combo<br />
           Tap ↻ to retry instantly · NEXT loads a different swell.
         </p>
       </div>
     </main>
     <div id="hud" hidden>
-      <div id="scoreboard"><span class="logo">LIPLINE</span><i></i><span id="score">0</span></div>
+      <div id="scoreboard"><span class="logo">LIPLINE <sup class="buildNumber">89</sup></span><i></i><span id="score">0</span></div>
       <div id="waveStatus" hidden role="status" aria-label="Main swell unavailable. Refresh the page to try it again.">BACKUP WEDGE</div>
       <div id="timer" class="plate">00:40</div>
       <div id="velocity" class="plate"><span id="speed">32</span> KM/H</div>
@@ -64,7 +64,7 @@
     </div>
     <script src="three.min.js?v=cfd49"></script>
     <script src="ocean.js?v=cfd49"></script>
-    <script src="next/ride.js?v=slice3-controls"></script>
+    <script src="next/ride.js?v=cfd89-reflection"></script>
     <script src="rider-human.js?v=cfd71"></script>
     <script src="next/surfer.js?v=slice2"></script>
     <script src="volume-wave.js?v=cfd49"></script>
@@ -72,14 +72,14 @@
     <script src="cfd-ramp-guide.js?v=cfd53"></script>
     <script src="cfd-wave.js?v=cfd88-loading"></script>
     <script src="cfd-foam.js?v=cfd80-whitewater"></script>
-    <script src="next/cfd-water.js?v=slice2"></script>
+    <script src="next/cfd-water.js?v=cfd89-reflection"></script>
     <script src="water.js?v=cfd49"></script>
     <script src="coast.js?v=cfd85-realism"></script>
     <script src="lighting.js?v=cfd86-mobile"></script>
     <script src="gpu-spray.js?v=cfd85-realism"></script>
-    <script src="swell-transition.js?v=cfd88-loading"></script>
+    <script src="next/swell-transition.js?v=cfd89-reflection"></script>
     <script src="next/break.js?v=slice2"></script>
     <script src="render-state.js?v=cfd52"></script>
-    <script src="next/heat.js?v=slice3-controls"></script>
+    <script src="next/heat.js?v=cfd89-reflection"></script>
   </body>
 </html>

@@ -347,24 +347,25 @@ function hud(r) {
     // barrel entry, before the camera can see the exposed ramp. Don't ask
     // for manual stick input on a line which needs neither a drag nor a tap.
     // Preserve danger cues, post-air feedback and manual rail instructions.
-    const longLine=r.sea?.data?.sectionRunout&&r.sea.data.rampControl?.wideLanding;
+    const longLine=r.sea?.data?.trackIncident&&r.sea.data.rampControl?.wideLanding;
     const neutralLongLine=longLine&&!tg.active&&!r.manualPumpSeen&&!r.launchDiagnostics&&
       !(r.danger>.05)&&!r.surfaceSpinning&&!input.steer;
     if(neutralLongLine){
-      if(input.lipHeld)msg.textContent='HOLD GO + LIP — RAMP AHEAD';
-      else if(r.inTube&&r.openBarrel!==false)msg.textContent='BARREL — HOLD GO + LIP';
-      else if(!r.tube)msg.textContent='HOLD GO — ENTER BARREL';
-      else msg.textContent='HOLD GO — DRIVE OUT';
+      if(input.lipHeld||r.lipQueue>0)msg.textContent=r.sea?.data?.sectionRunout?'HOLD GO + LIP — RAMP AHEAD':'LIP QUEUED — RIDE TO THE RAMP';
+      else if(r.inTube&&r.openBarrel!==false)msg.textContent=r.sea?.data?.sectionRunout?'BARREL — HOLD GO + LIP':'BARREL — TAP LIP FOR AIR';
+      else if(!r.tube)msg.textContent=r.sea?.data?.sectionRunout?'HOLD GO — ENTER BARREL':'PADDLE IN — TAP LIP ANYTIME';
+      else msg.textContent=r.sea?.data?.sectionRunout?'HOLD GO — DRIVE OUT':'DRIVE OUT — TAP LIP';
     }else if(input.lipHeld&&r.rampAssisting)msg.textContent='HOLD DOWN — RAMP AHEAD';
     else if(/^(LIP ARMED|HOLD LIP|RAMP AHEAD|CARVE UP|CLOSEOUT RAMP)/.test(msg.textContent)&&!r.rampAssisting)msg.textContent=input.lipHeld?'PULL STICK DOWN':'HOLD LIP + PULL DOWN';
   }
-  if(r.lipQueue>0&&!r.lipQueueActive&&!r.crash&&!r.air&&!r.flash)msg.textContent='LIP BUFFERED — HOLD GO';
+  if(r.lipQueue>0&&!r.lipQueueActive&&!r.crash&&!r.air&&!r.flash)msg.textContent=r.sea?.data?.sectionRunout?'LIP BUFFERED — HOLD GO':'LIP QUEUED — RIDE THE FACE';
+  if(!r.crash&&!r.air&&!r.flash&&!r.lipQueue&&!r.surfaceSpinning&&r.sea?.data?.rampControl?.wideLanding&&r.phase==='ride'&&r.rideTime<1.45&&Math.abs(r.carveEnergy)>.20&&!r.spinCooldown)msg.textContent='RELEASE + TAP FINS TO SPIN';
   if(r.takeoffBuffered&&!r.crash&&!r.air)msg.textContent=r.phase==='ride'?'LIP BUFFERED — DRIVE OUT':'HOLD LIP — CATCHING WAVE';
   const available=!r.crash&&(!r.phase||r.phase==='ride');
   const legButton=el('btnLegs');
   legButton.textContent=r.air?(r.airTrick==='roll'&&!r.trickDone?'ARS':'ROLL'):'FINS';
   legButton.setAttribute('aria-label',r.air?(r.airTrick==='roll'&&!r.trickDone?'Add ARS spin':'Barrel roll'):'Lift fins');
-  legButton.classList.toggle('ready', available&&((r.air&&(!r.airTrick||r.airTrick==='roll'&&!r.trickDone))||(!r.air && !r.surfaceSpinning && !r.spinCooldown && Math.abs(r.carveEnergy)>((r.sea?.data?.sectionRunout&&r.sea?.data?.trackIncident) ? .20 : .29))));
+  legButton.classList.toggle('ready', available&&((r.air&&(!r.airTrick||r.airTrick==='roll'&&!r.trickDone))||(!r.air && !r.surfaceSpinning && !r.spinCooldown && Math.abs(r.carveEnergy)>((r.sea?.data?.trackIncident&&r.sea?.data?.rampControl?.wideLanding) ? .20 : .29))));
   legButton.classList.toggle('lifted',r.legs>.45);
   legButton.setAttribute('aria-pressed',String(r.legs>.45));
   if(changingSwell)msg.textContent='LOADING NEXT SWELL';
